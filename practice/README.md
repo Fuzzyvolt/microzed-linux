@@ -4,7 +4,7 @@ Write real code, run it against tests, then compare it with a model solution. Th
 
 | Part | Folder | Runs on | What it covers |
 |---|---|---|---|
-| 1 | [`c-katas/`](c-katas/) | Mint laptop (gcc, make) | ring buffer, byte order, CRC-16/CRC-32, frame check, register fields, tick timers and debounce, non-blocking state machine |
+| 1 | [`c-katas/`](c-katas/) | Mint laptop (gcc, make) | 01–07: ring buffer, byte order, CRC-16/CRC-32, frame check, register fields, tick timers and debounce, non-blocking state machine. 08–11: firmware image check and A/B rollback, Modbus RTU, fixed-point sensor maths, partial `read()`/`write()` |
 | 2 | [`linux/`](linux/README.md) | MicroZed (cross-compiled on the laptop) | XADC through IIO sysfs, libgpiod and `poll()` on edges, BusyBox init script and respawn, misc character driver, platform driver and device tree |
 | 3 | [`freertos/`](freertos/README.md) | Mint laptop (FreeRTOS POSIX simulator) | tasks, queue from an ISR, mutex, task notification, delay-until, event-group watchdog |
 
@@ -87,5 +87,5 @@ Go through this before you run `make diff`, and again in an interview before you
 
 ## What was tested where
 
-- **C katas**: every model solution passes its tests with `-Wall -Wextra -Wconversion` and no warnings. This was checked with gcc 16 (MSYS2, Windows) and with gcc 9 on Ubuntu 20.04 (WSL) with ASan and UBSan. 24 deliberately injected classic bugs (forgotten `rb->tail = next`, cast before shift, `len - 2` underflow, `now >= start + period` and others) were each caught by the tests with a clear message.
+- **C katas**: every model solution passes its tests with `-Wall -Wextra -Wconversion` and no warnings. This was checked with gcc 16 (MSYS2, Windows) and with gcc 9 on Ubuntu 20.04 (WSL) with ASan and UBSan. 56 deliberately injected classic bugs were each caught by the tests with a clear message: 24 in katas 01–07 and 32 in katas 08–11. They include a forgotten `rb->tail = next`, cast before shift, `len - 2` underflow, `now >= start + period`, a Modbus CRC in the wrong byte order, a 32-bit overflow in calibration, and a partial write that doesn't advance the buffer.
 - **Linux and FreeRTOS parts**: these were not compiled. There was no ARM toolchain, kernel tree or FreeRTOS source on the machine they were written on. Their READMEs list what to check first.
