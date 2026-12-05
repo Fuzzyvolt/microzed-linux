@@ -4,7 +4,7 @@ Write real code, run it against tests, then compare it with a model solution. Th
 
 | Part | Folder | Runs on | What it covers |
 |---|---|---|---|
-| 1 | [`c-katas/`](c-katas/) | Mint laptop (gcc, make) | 01–07: ring buffer, byte order, CRC-16/CRC-32, frame check, register fields, tick timers and debounce, non-blocking state machine. 08–11: firmware image check and A/B rollback, Modbus RTU, fixed-point sensor maths, partial `read()`/`write()` |
+| 1 | [`c-katas/`](c-katas/) | Mint laptop (gcc, make) | 01–07: ring buffer, byte order, CRC-16/CRC-32, frame check, register fields, tick timers and debounce, non-blocking state machine. 08–11: firmware image check and A/B rollback, Modbus RTU, fixed-point sensor maths, partial `read()`/`write()`. 12–14: data shared with an interrupt (critical sections, 64-bit timer read, C11 atomics), bug hunt with strace/gdb/valgrind/addr2line, startup code and memory sections |
 | 2 | [`linux/`](linux/README.md) | MicroZed (cross-compiled on the laptop) | XADC through IIO sysfs, libgpiod and `poll()` on edges, BusyBox init script and respawn, misc character driver, platform driver and device tree |
 | 3 | [`freertos/`](freertos/README.md) | Mint laptop (FreeRTOS POSIX simulator) | tasks, queue from an ISR, mutex, task notification, delay-until, event-group watchdog |
 
@@ -56,9 +56,9 @@ git restore --source=main exercise.c
 | `make diff` | a kata folder | show your code next to the model solution |
 | `make` | `c-katas/` | run all katas against your code |
 | `make solutions` | `c-katas/` | run all katas against the model solutions (checks that the kit itself works) |
-| `make SAN=` | anywhere | build without the sanitizers (faster, but hides some bugs) |
+| `make SAN=` | anywhere | build without the sanitizers (faster, but hides some bugs). Kata 12 also needs `TSAN=` |
 
-On Linux, the katas build with AddressSanitizer and UndefinedBehaviorSanitizer. A read past the end of a buffer, or a shift that overflows an `int`, then stops the test with a line number instead of passing by luck.
+On Linux, the katas build with AddressSanitizer and UndefinedBehaviorSanitizer (kata 12's queue test uses ThreadSanitizer instead, and kata 13 uses none, on purpose). A read past the end of a buffer, or a shift that overflows an `int`, then stops the test with a line number instead of passing by luck.
 
 ## Self-review checklist
 
@@ -88,4 +88,5 @@ Go through this before you run `make diff`, and again in an interview before you
 ## What was tested where
 
 - **C katas**: every model solution passes its tests with `-Wall -Wextra -Wconversion` and no warnings. This was checked with gcc 16 (MSYS2, Windows) and with gcc 9 on Ubuntu 20.04 (WSL) with ASan and UBSan. 56 deliberately injected classic bugs were each caught by the tests with a clear message: 24 in katas 01–07 and 32 in katas 08–11. They include a forgotten `rb->tail = next`, cast before shift, `len - 2` underflow, `now >= start + period`, a Modbus CRC in the wrong byte order, a 32-bit overflow in calibration, and a partial write that doesn't advance the buffer.
+- **Katas 12–14** (added 2026-12-05): checked with gcc 13.3 on Ubuntu 24.04 (x86_64) with the sanitizers. 27 more injected bugs (13, 5 and 9) were each caught, for example a critical section with `irq_enable()` that breaks nesting, a 64-bit timer read without the retry, publishing the queue index before the data (reported by ThreadSanitizer), and `<=` on the linker's end symbols. Kata 13's tool steps (strace, the gdb watchpoint, valgrind, addr2line) were run as written in its README. Its "on the board" notes were not tested: strace, gdb and valgrind are not in the board's Buildroot config yet.
 - **Linux and FreeRTOS parts**: these were not compiled. There was no ARM toolchain, kernel tree or FreeRTOS source on the machine they were written on. Their READMEs list what to check first.

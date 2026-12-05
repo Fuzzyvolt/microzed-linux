@@ -2,3 +2,5 @@
 test_exercise
 test_solution
 *.exe
+test_*_exercise
+test_*_solution

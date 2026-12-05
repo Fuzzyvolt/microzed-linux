@@ -4,7 +4,7 @@
 #   make solutions  the model solutions (all must pass: a quick check of the kit itself)
 #   make clean
 
-KATAS := $(sort $(wildcard 0*-*))
+KATAS := $(sort $(wildcard [0-9][0-9]-*))
 
 .PHONY: all solutions clean
 
