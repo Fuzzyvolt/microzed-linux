@@ -1,0 +1,30 @@
+#!/bin/sh
+# templogd (starter) - log the XADC readings every INTERVAL seconds.
+#
+# Goal: run exercise 01's xadc_read every INTERVAL seconds and send each
+# output line to syslog with logger, tag "templogd".
+# Stay in the foreground: do NOT add "&" to the main loop or fork yourself.
+# (Why? README, "Concept".)
+#
+# Compare when done: diff -u templogd solution/templogd
+
+XADC_READ=${XADC_READ:-/usr/bin/xadc_read}
+INTERVAL=${INTERVAL:-10}
+TAG=templogd
+
+# TODO: a function that logs "stopping" and exits 0, and a "trap" that
+#       calls it on TERM and INT.
+
+# TODO: log one "started" line with the pid ($$) and the interval.
+
+while true; do
+	# TODO: if $XADC_READ is executable, run it and pipe its output
+	#       (stdout and stderr) into: logger -t $TAG
+	#       otherwise log an error line.
+	echo "TODO: run $XADC_READ and log its output"
+
+	# TODO (after the rest works): plain "sleep" delays the trap until it
+	#       ends. Try "sleep $INTERVAL &" followed by "wait $!" and see
+	#       how fast "kill" works with each.
+	sleep "$INTERVAL"
+done

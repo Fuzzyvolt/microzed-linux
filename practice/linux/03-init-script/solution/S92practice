@@ -1,0 +1,114 @@
+#!/bin/sh
+# S92practice (model solution) - start/stop templogd (practice exercise 03).
+#
+# /etc/init.d/rcS runs every /etc/init.d/S??* script with "start" at boot,
+# in name order; rcK runs them with "stop" at shutdown, in reverse order.
+# 92 = after the network (S40network) and httpd (S90), before S95adcserve.
+#
+#   /etc/init.d/S92practice start|stop|restart|status
+
+DAEMON=/usr/bin/templogd
+NAME=templogd
+PIDFILE=/var/run/templogd.pid
+
+# Optional settings (INTERVAL=...), the same way S95adcserve reads its file.
+if [ -f /etc/default/practice ]; then
+	. /etc/default/practice
+	export INTERVAL
+fi
+
+# True (0) if the pid file names a running templogd.
+# Checking the command line, not only "kill -0", catches a stale pid file
+# whose number now belongs to some other process.
+is_running() {
+	if [ ! -f "$PIDFILE" ]; then
+		return 1
+	fi
+	PID=$(cat "$PIDFILE")
+	if [ ! -r "/proc/$PID/cmdline" ]; then
+		return 1
+	fi
+	# cmdline is NUL-separated: "/bin/sh\0/usr/bin/templogd\0".
+	# 2>/dev/null first: the process can exit between the test above and
+	# this line, and the shell would print "can't open".
+	CMDLINE=$(tr '\0' ' ' 2>/dev/null < "/proc/$PID/cmdline")
+	case "$CMDLINE" in
+		*"$NAME"*)
+			return 0
+			;;
+	esac
+	return 1
+}
+
+start() {
+	printf "Starting %s: " "$NAME"
+	if is_running; then
+		echo "already running (pid $(cat "$PIDFILE"))"
+		return 0
+	fi
+	# -S start, -b put it in the background (templogd itself stays in the
+	# foreground), -m write its pid to -p PIDFILE, -x the program to run.
+	if start-stop-daemon -S -b -m -p "$PIDFILE" -x "$DAEMON"; then
+		echo "OK"
+	else
+		echo "FAIL"
+		return 1
+	fi
+}
+
+stop() {
+	printf "Stopping %s: " "$NAME"
+	if ! is_running; then
+		echo "not running"
+		rm -f "$PIDFILE"
+		return 0
+	fi
+	# -K stop, matched by the pid file only. No -x here: templogd is a
+	# shell script, so /proc/<pid>/exe is /bin/busybox (the shell), and
+	# "-x /usr/bin/templogd" would never match the running process.
+	start-stop-daemon -K -p "$PIDFILE"
+
+	# Wait up to 5 s for it to exit, so "restart" does not start a second
+	# copy while the first one is still shutting down. (Whole seconds:
+	# BusyBox sleep may be built without fractions.)
+	TRIES=0
+	while is_running && [ $TRIES -lt 5 ]; do
+		sleep 1
+		TRIES=$((TRIES + 1))
+	done
+	if is_running; then
+		echo "FAIL (still running)"
+		return 1
+	fi
+	rm -f "$PIDFILE"
+	echo "OK"
+}
+
+status() {
+	if is_running; then
+		echo "$NAME is running (pid $(cat "$PIDFILE"))"
+		return 0
+	fi
+	echo "$NAME is not running"
+	return 3	# LSB convention for "not running"
+}
+
+case "$1" in
+	start)
+		start
+		;;
+	stop)
+		stop
+		;;
+	restart)
+		stop
+		start
+		;;
+	status)
+		status
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart|status}"
+		exit 1
+		;;
+esac
