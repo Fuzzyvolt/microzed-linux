@@ -1,0 +1,91 @@
+# Practice kit: embedded C, embedded Linux, FreeRTOS
+
+Write real code, run it against tests, then compare it with a model solution. There are three parts, to do in this order:
+
+| Part | Folder | Runs on | What it covers |
+|---|---|---|---|
+| 1 | [`c-katas/`](c-katas/) | Mint laptop (gcc, make) | ring buffer, byte order, CRC-16/CRC-32, frame check, register fields, tick timers and debounce, non-blocking state machine |
+| 2 | [`linux/`](linux/README.md) | MicroZed (cross-compiled on the laptop) | XADC through IIO sysfs, libgpiod and `poll()` on edges, BusyBox init script and respawn, misc character driver, platform driver and device tree |
+| 3 | [`freertos/`](freertos/README.md) | Mint laptop (FreeRTOS POSIX simulator) | tasks, queue from an ISR, mutex, task notification, delay-until, event-group watchdog |
+
+Each exercise folder holds:
+- a header or README with the concept and a small diagram
+- `exercise.c` (or a starter file) with `TODO`s. It compiles as it is, and the tests fail until you fill it in.
+- the tests, or an expected-output section for the Linux and FreeRTOS parts
+- `solution.c` (or `solution/`), the model answer, in the same folder. Don't open it until you are done or stuck.
+
+## Getting started (laptop)
+
+```bash
+cd ~/microzed-linux && git pull
+```
+
+Keep your answers off `main` by working on your own branch:
+
+```bash
+git switch -c my-answers
+```
+
+Run the first kata:
+
+```bash
+cd ~/microzed-linux/practice/c-katas/01-ring-buffer && make
+```
+
+## How to work one exercise
+
+1. Read the header (`ring_buffer.h` and so on) and the folder's `README.md`.
+2. Write `exercise.c`, then run `make`. Each check prints `PASS` or `FAIL` with what was expected and what came back, for example `FAIL  rb_get after wrap: expected 0x42, got 0x00`.
+3. Fix the code until it prints `all good`. Don't edit the test.
+4. Do the "Check yourself" questions out loud, as if in an interview.
+5. Compare with the model answer: run `make diff`, or `diff -u exercise.c solution.c`. Your code doesn't have to match. Look for edge cases you missed.
+6. Commit your answer on `my-answers`.
+
+To do a kata again from scratch later, restore the starter file:
+
+```bash
+git restore --source=main exercise.c
+```
+
+### Useful make targets (C katas)
+
+| Command | Where | Does |
+|---|---|---|
+| `make` | a kata folder | build your `exercise.c` with the tests and run them |
+| `make solution` | a kata folder | the same with the model `solution.c` |
+| `make diff` | a kata folder | show your code next to the model solution |
+| `make` | `c-katas/` | run all katas against your code |
+| `make solutions` | `c-katas/` | run all katas against the model solutions (checks that the kit itself works) |
+| `make SAN=` | anywhere | build without the sanitizers (faster, but hides some bugs) |
+
+On Linux, the katas build with AddressSanitizer and UndefinedBehaviorSanitizer. A read past the end of a buffer, or a shift that overflows an `int`, then stops the test with a line number instead of passing by luck.
+
+## Self-review checklist
+
+Go through this before you run `make diff`, and again in an interview before you say "done":
+
+- [ ] **Edge cases**: 0, 1, the maximum, exactly full, one too many. Empty input. A `NULL` or zero length, if the API allows it.
+- [ ] **Unsigned arithmetic**: every `a - b` on `size_t` or `uint32_t`. Could `b > a`? Check before you subtract.
+- [ ] **Wrap-around**: ring indices back to 0, and tick counters past 0xFFFFFFFF. Use `now - start >= period`, never `now >= start + period`.
+- [ ] **Casts and shifts**: cast to the wider type *before* shifting (`(uint32_t)b << 24`). `(uint8_t)(x >> 8)`, not `(uint8_t)x >> 8`. No shift by 32.
+- [ ] **Stored results**: every computed new value is written back (`rb->tail = next`, `start += period`).
+- [ ] **volatile**: on variables shared with an ISR or another thread, and on hardware registers. Not as a replacement for a lock.
+- [ ] **Return values**: every function's return is checked, and every path returns something. Kernel code returns the byte count or a negative `-Exxx`.
+- [ ] **Read-modify-write**: clear, then set. One read and one write. Is it safe if an ISR touches the same register?
+- [ ] **No blocking where it is not allowed**: no waiting in an ISR, a state machine step or a kernel spinlock.
+- [ ] **One-pass trace**: run your code by hand once with the smallest interesting input (for example a 2-byte frame, or the tick at 0xFFFFFFF0).
+- [ ] **Answer the question asked**: reread the TODO or the question before explaining your code.
+
+## Sources (read these alongside; the exercises are original)
+
+- Bootlin free training materials, slides and labs: [Embedded Linux](https://bootlin.com/training/embedded-linux/), [Linux kernel and driver development](https://bootlin.com/training/kernel/) (bootlin.com/training)
+- Linux kernel documentation: [docs.kernel.org](https://docs.kernel.org/)
+- libgpiod: [libgpiod.readthedocs.io](https://libgpiod.readthedocs.io/) (v2). The board has v1; see `linux/02-gpio-libgpiod/README.md`.
+- FreeRTOS: [Mastering the FreeRTOS Real Time Kernel](https://github.com/FreeRTOS/FreeRTOS-Kernel-Book) (free book) and the API reference on freertos.org (Documentation → Kernel → API reference). Each exercise README links the pages it uses.
+- ST HAL: UM1725 (STM32F4 HAL and LL drivers description) on st.com, for `HAL_GetTick`, `MODIFY_REG`, BSRR
+- CRC parameters and check values: [CRC catalogue](https://reveng.sourceforge.io/crc-catalogue/)
+
+## What was tested where
+
+- **C katas**: every model solution passes its tests with `-Wall -Wextra -Wconversion` and no warnings. This was checked with gcc 16 (MSYS2, Windows) and with gcc 9 on Ubuntu 20.04 (WSL) with ASan and UBSan. 24 deliberately injected classic bugs (forgotten `rb->tail = next`, cast before shift, `len - 2` underflow, `now >= start + period` and others) were each caught by the tests with a clear message.
+- **Linux and FreeRTOS parts**: these were not compiled. There was no ARM toolchain, kernel tree or FreeRTOS source on the machine they were written on. Their READMEs list what to check first.

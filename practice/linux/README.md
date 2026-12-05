@@ -1,0 +1,100 @@
+# Embedded Linux practice on the MicroZed
+
+Five short exercises, each in its own folder, from user space down to a device tree driver. Each folder has a README (concept first, then what to write, commands, expected output, questions, common mistakes), a starter file with `TODO`s that already compiles, a model solution, and a Makefile.
+
+| # | Folder | You write | Runs as |
+|---|---|---|---|
+| 01 | `01-xadc-iio/` | C program: find the XADC by name in IIO sysfs, print °C and VCCINT | user program |
+| 02 | `02-gpio-libgpiod/` | blink LED D3; wait for PB1 edges with `poll()` (libgpiod v1); optional v2 port | user program |
+| 03 | `03-init-script/` | `/etc/init.d/S92practice` for a small logging daemon, then the `inittab` respawn alternative | shell scripts |
+| 04 | `04-misc-driver/` | misc character driver `/dev/practice`: read/write, `*ppos`, `copy_*_user`, mutex | kernel module |
+| 05 | `05-platform-driver-dt/` | platform driver bound by a device tree node, probe reads properties | kernel module + `.dtb` edit |
+
+Do them in order. 03 uses the program from 01. 04 is the first kernel module; 05 adds the device tree on top of it.
+
+## Before you start
+
+- The board is booted and on the network at `10.0.0.134` (change with `BOARD=...` on any `make` command).
+- SSH works without a password from the laptop. If `make push` asks for one:
+
+  **laptop**:
+
+  ```bash
+  ssh-copy-id root@10.0.0.134
+  ```
+
+- The Buildroot build in `~/br-microzed` is complete (the cross compiler `~/br-microzed/host/bin/arm-linux-gcc` and the kernel tree in `~/br-microzed/build/linux-*` exist). The module Makefiles use the same pattern as `microzed/modules/hello/Makefile`.
+- Get the files:
+
+  **laptop**:
+
+  ```bash
+  cd ~/microzed-linux && git pull
+  ```
+
+Every Makefile has the same targets:
+- `make`: build your version (the starter you edit)
+- `make solution`: build the model solution instead
+- `make push` / `make push-solution`: build, then `scp -O` to the board, into `/root/exNN/` (03 installs into `/usr/bin` and `/etc/init.d`)
+
+## GPIO ownership (exercise 02)
+
+At boot, `S30myled` loads the `myled_irq` driver, which owns LED D3 (line 47) and PB1 (line 51). A user program cannot request those lines while the driver holds them ("Device or resource busy"). Before exercise 02:
+
+**board**:
+
+```bash
+/etc/init.d/S30myled stop
+```
+
+After it (the web page LED buttons need the driver):
+
+**board**:
+
+```bash
+/etc/init.d/S30myled start
+```
+
+## Comparing with the solution
+
+User programs (the solution sits next to the starter):
+
+**laptop**:
+
+```bash
+cd ~/microzed-linux/practice/linux/01-xadc-iio && diff -u xadc_read.c solution.c
+```
+
+Kernel modules (the solution is in its own folder, because Kbuild builds one folder at a time):
+
+**laptop**:
+
+```bash
+cd ~/microzed-linux/practice/linux/04-misc-driver && diff -u practice.c solution/practice.c
+```
+
+Run your version first and compare its behaviour with the README's "Expected output"; read the diff after.
+
+## Logs on this board
+
+- Kernel messages (`pr_info`, `dev_info`, driver errors): `dmesg`.
+- User-space `logger` messages: `/var/log/messages` (BusyBox syslogd, started by `S01syslogd`). Use `tail`. `logread` is not in Buildroot's default BusyBox config.
+- There is no `journalctl` (that is systemd; this board runs BusyBox init).
+
+## What could not be tested
+
+The kit was written without the board, the ARM toolchain or the kernel tree. In detail:
+- **Nothing was cross-compiled or run on the board.** The first `make` on the laptop is the real compile test, especially for the two kernel modules (04, 05), which were not compiled at all.
+- 01: compiled with the laptop's gcc and run against a fake IIO tree (`make native`); output as expected.
+- 02: syntax-checked against the libgpiod v1.6 and v2 prototypes; not run on GPIO hardware or on gpio-sim.
+- 03: tested in a BusyBox 1.30 shell on a PC (start, stop, restart, status, stale pid file). Not tested: init respawn, syslogd output on the board.
+- 05: `add-practice-node.sh` tested on a small test `.dtb`, not on the board's `system.dtb`. The `.dtb` file name (`system.dtb`) is Buildroot's default for Zynq; check your `extlinux.conf`.
+- Board facts taken from Buildroot's defaults, not from your board: `S01syslogd` present, no `logread`, `FEATURE_KILL_REMOVED=y`. The first command of exercise 03 checks them.
+
+## Further reading
+
+- Bootlin, free training material (slides and labs): "Embedded Linux system development", https://bootlin.com/training/embedded-linux/ and "Linux kernel and driver development", https://bootlin.com/training/kernel/
+- Kernel driver model: https://docs.kernel.org/driver-api/driver-model/index.html
+- IIO sysfs ABI: https://www.kernel.org/doc/Documentation/ABI/testing/sysfs-bus-iio
+- libgpiod: v2 docs https://libgpiod.readthedocs.io/, v1 header https://git.kernel.org/pub/scm/libs/libgpiod/libgpiod.git/tree/include/gpiod.h?h=v1.6.x
+- gpio-sim: https://docs.kernel.org/admin-guide/gpio/gpio-sim.html

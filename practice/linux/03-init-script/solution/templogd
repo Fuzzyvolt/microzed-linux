@@ -1,0 +1,48 @@
+#!/bin/sh
+# templogd (model solution) - log the XADC readings every INTERVAL seconds.
+#
+# Runs exercise 01's xadc_read and sends each output line to syslog with
+# logger, tag "templogd". On the board syslogd writes them to
+# /var/log/messages.
+#
+# It stays in the foreground on purpose, and never forks itself:
+# - the init script backgrounds it with start-stop-daemon -b
+# - an /etc/inittab "respawn" entry needs it in the foreground, because
+#   init restarts it when the process it started exits.
+
+XADC_READ=${XADC_READ:-/usr/bin/xadc_read}
+INTERVAL=${INTERVAL:-10}
+TAG=templogd
+
+SLEEP_PID=""
+
+on_stop() {
+	logger -t $TAG "stopping (pid $$)"
+	# Do not leave the sleep running for up to INTERVAL seconds.
+	if [ -n "$SLEEP_PID" ]; then
+		kill "$SLEEP_PID" 2>/dev/null
+	fi
+	exit 0
+}
+
+# SIGTERM is what start-stop-daemon -K and kill send by default.
+trap on_stop TERM INT
+
+logger -t $TAG "started (pid $$), every $INTERVAL s, using $XADC_READ"
+
+while true; do
+	if [ -x "$XADC_READ" ]; then
+		# logger with no message reads stdin and logs each line.
+		"$XADC_READ" 2>&1 | logger -t $TAG
+	else
+		logger -t $TAG "error: $XADC_READ not found"
+	fi
+
+	# "sleep" in the foreground would delay the trap until it ends: the
+	# shell runs a trap only between commands. Sleeping in the background
+	# and waiting for it lets SIGTERM interrupt "wait" at once.
+	sleep "$INTERVAL" &
+	SLEEP_PID=$!
+	wait "$SLEEP_PID"
+	SLEEP_PID=""
+done

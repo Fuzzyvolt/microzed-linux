@@ -1,0 +1,12 @@
+# Add this line to the board's /etc/inittab, right after the line
+#   ::sysinit:/etc/init.d/rcS
+# then tell init to re-read the file:  kill -HUP 1
+#
+# Format: <id>:<runlevels>:<action>:<process>
+#   id empty        -> the process uses init's console for stdin/stdout
+#   runlevels empty -> BusyBox init ignores this field anyway
+#   respawn         -> start it, and start it again whenever it exits
+#
+# Use EITHER this line OR /etc/init.d/S92practice, never both: you would
+# get two templogd processes.
+::respawn:/usr/bin/templogd

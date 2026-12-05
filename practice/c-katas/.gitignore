@@ -1,0 +1,4 @@
+# Test programs built by make
+test_exercise
+test_solution
+*.exe

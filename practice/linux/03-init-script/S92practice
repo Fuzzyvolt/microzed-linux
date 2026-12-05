@@ -1,0 +1,63 @@
+#!/bin/sh
+# S92practice (starter) - start/stop templogd (practice exercise 03).
+#
+#   /etc/init.d/S92practice start|stop|restart|status
+#
+# Compare when done: diff -u S92practice solution/S92practice
+
+DAEMON=/usr/bin/templogd
+NAME=templogd
+PIDFILE=/var/run/templogd.pid
+
+# Return 0 if the pid file names a running templogd, 1 otherwise.
+is_running() {
+	# TODO: no pid file -> return 1
+	# TODO: read the pid; check that /proc/<pid>/cmdline exists and
+	#       contains "templogd" (a stale pid file can point at another
+	#       process that reused the number)
+	return 1
+}
+
+start() {
+	printf "Starting %s: " "$NAME"
+	# TODO: if is_running, say "already running" and return 0
+	# TODO: start it in the background and write the pid file with
+	#       start-stop-daemon (-S -b -m -p "$PIDFILE" -x "$DAEMON");
+	#       print OK or FAIL
+	echo "TODO"
+}
+
+stop() {
+	printf "Stopping %s: " "$NAME"
+	# TODO: if not running, say so, remove a leftover pid file, return 0
+	# TODO: stop it with start-stop-daemon -K -p "$PIDFILE"
+	#       (why not -x "$DAEMON" here? README, "Common mistakes")
+	# TODO: wait a few seconds until is_running is false, then remove
+	#       the pid file; print OK or FAIL
+	echo "TODO"
+}
+
+status() {
+	# TODO: print "running (pid N)" and return 0, or "not running" and return 3
+	echo "TODO"
+}
+
+case "$1" in
+	start)
+		start
+		;;
+	stop)
+		stop
+		;;
+	restart)
+		stop
+		start
+		;;
+	status)
+		status
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart|status}"
+		exit 1
+		;;
+esac
