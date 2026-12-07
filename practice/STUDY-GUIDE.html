@@ -84,7 +84,7 @@ th{font-weight:600;font-size:14px;color:var(--mute)}
 .note{font-size:14px;color:var(--mute);max-width:75ch}
 footer{font-size:14px;color:var(--mute)}
 @media(max-width:900px){.top,.sec-head{grid-template-columns:minmax(0,1fr)}.topic{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:640px){.fig{min-height:520px}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:640px){.fig{min-height:600px}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:600px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:6.5em;margin-inline-start:-7em;color:var(--mute);font-size:13px}}
 @media(prefers-reduced-motion:reduce){.meter i{transition:none}}
 </style>
@@ -100,16 +100,16 @@ footer{font-size:14px;color:var(--mute)}
     <p class="lede">An overview of every exercise in <code>microzed-linux/practice</code>, so you know what each one teaches before you write any code. The kit covers C that talks to hardware, bare metal on an STM32, FreeRTOS and embedded Linux down to kernel drivers. The gap check at the end lists what an embedded job also expects.</p>
    </div>
    <div class="stats">
-    <div><b>14</b><span>C katas</span></div>
-    <div><b>6</b><span>STM32 projects</span></div>
+    <div><b>16</b><span>C katas</span></div>
+    <div><b>11</b><span>STM32 projects</span></div>
     <div><b>6</b><span>FreeRTOS</span></div>
-    <div><b>5</b><span>Linux</span></div>
-    <div class="prog"><div class="meter"><i id="bar"></i></div><small id="cnt">0 of 31 read</small></div>
+    <div><b>6</b><span>Linux</span></div>
+    <div class="prog"><div class="meter"><i id="bar"></i></div><small id="cnt">0 of 39 read</small></div>
    </div>
   </div>
   <div class="mapbox">
-   <p>The suggested path from the kit's README: ten steps that switch between tracks, with each step building on the ones before it. A station turns orange once you tick every topic in it. Click a station to jump to it.</p>
-   <div class="fig"><svg id="map" role="img" aria-label="Route map of the ten-step suggested path across the C, STM32, Linux and FreeRTOS tracks"></svg></div>
+   <p>The suggested path from the kit's README: twelve steps that switch between tracks, with each step building on the ones before it. A station turns orange once you tick every topic in it. Click a station to jump to it.</p>
+   <div class="fig"><svg id="map" role="img" aria-label="Route map of the twelve-step suggested path across the C, STM32, Linux and FreeRTOS tracks"></svg></div>
   </div>
  </div>
 </header>
@@ -226,6 +226,18 @@ read(...)           -&gt;   0  end of file, stop</pre><p class="trap"><b>Trap:</
    <div><pre>} &gt;RAM AT&gt; FLASH   /* runs in RAM, stored in flash */
 flash = text + data;  RAM = data + bss + stack + heap</pre><p class="trap"><b>Trap:</b> <code>&lt;=</code> on the end symbols, and <code>memcpy</code> of <code>edata - sdata</code>: pointer subtraction counts words, not bytes.</p></div>
   </article>
+
+  <article class="topic" id="k15"><h3><span class="n">15</span><span class="t">Structs, packing, unions, a command table</span><label><input type="checkbox" data-t="k15">Read</label></h3>
+   <div><p class="k">Each field starts at a multiple of its alignment, and the struct size rounds up to its largest alignment. So <code>{u8, u32, u8}</code> is 12 bytes, and putting the biggest field first makes it 8. Never <code>memcpy</code> a struct onto a wire: the padding and the CPU byte order go with it. Unions give tagged messages and type punning. A <code>const</code> array of function pointers replaces a long <code>switch</code>.</p></div>
+   <div><pre>struct { uint8_t f; uint32_t v; uint8_t c; }   /* sizeof 12, not 6 */
+if (type &gt;= table_len || table[type] == NULL) return CMD_ERR_UNKNOWN;</pre><p class="trap"><b>Trap:</b> taking the address of a packed member. The pointer promises an alignment the data doesn't have, and an <code>LDRD</code> or <code>LDM</code> through it faults.</p><p class="ask">Ask yourself: why are bit-fields fine for flags in RAM, but wrong for a register or wire layout?</p></div>
+  </article>
+
+  <article class="topic" id="k16"><h3><span class="n">16</span><span class="t">Settings in flash that survive a power cut</span><label><input type="checkbox" data-t="k16">Read</label></h3>
+   <div><p class="k">Flash erases a whole sector to 0xFF, and programming only clears bits. The STM32H7 programs each 32-byte flash word once per erase. So each save appends a new record (magic, version, sequence number, payload, CRC), and the valid record with the highest sequence number wins. When a sector is full, the store erases the other one. The CRC is written last, so a torn record simply doesn't count. A fake flash in the test enforces the rules and cuts the power mid-write.</p></div>
+   <div><pre>[seq 7 ok][seq 8 ok][seq 9 TORN][FF..]
+  -&gt; load 8, next save: slot 3, seq 10</pre><p class="trap"><b>Trap:</b> appending right after the newest valid record. A torn record's flash words are already spent, so append after the last <em>used</em> slot.</p><p class="ask">Ask yourself: with only one sector, what is lost if the power fails right after the erase?</p></div>
+  </article>
  </div>
 </section>
 
@@ -265,6 +277,37 @@ flash = text + data;  RAM = data + bss + stack + heap</pre><p class="trap"><b>Tr
    <div><p class="k">The stack is a fixed 8 KB in DTCM, and an overflow silently overwrites whatever lies below it. Classify addresses with the linker symbols, paint the stack, and measure the high-water mark while <code>dig()</code> recurses. This is the same technique as FreeRTOS's <code>uxTaskGetStackHighWaterMark</code>.</p></div>
    <div><p class="trap"><b>Trap:</b> painting over your own stack frame, comparing pointers to different objects (compare <code>uintptr_t</code> values instead), and writing <code>_sdata</code> when you mean <code>&amp;_sdata</code>.</p></div>
   </article>
+
+  <article class="topic" id="s07"><h3><span class="n">07</span><span class="t">ADC + DMA double buffer, and the D-cache</span><label><input type="checkbox" data-t="s07">Read</label></h3>
+   <div><p class="k">TIM6 starts an ADC3 scan of the internal temperature sensor and VREFINT 1000 times a second, and the DMA writes the results round a circular buffer with no CPU work per sample. Half-transfer and transfer-complete interrupts say which half is full, so the CPU reads one half while the DMA fills the other: kata 01's ring buffer in hardware. The M7 reads RAM through a data cache the DMA doesn't update, so the buffer must sit in RAM the DMA can reach (not DTCM), own whole 32-byte lines, and be invalidated before each read.</p></div>
+   <div><pre>SCB_InvalidateDCache_by_Addr(&amp;buf[half * HALF_LEN], HALF_BYTES);
+half_average(&amp;buf[half * HALF_LEN], &amp;avg);</pre><p class="trap"><b>Trap:</b> forget the invalidate and you read old samples from the cache. They look plausible, so the temperature just stops changing.</p><p class="ask">Ask yourself: for a buffer the CPU fills and the DMA sends out, which cache operation do you need, and before or after starting the DMA?</p></div>
+  </article>
+
+  <article class="topic" id="s08"><h3><span class="n">08</span><span class="t">I²C master driver</span><label><input type="checkbox" data-t="s08">Read</label></h3>
+   <div><p class="k">I²C is two open-drain wires with pull-ups. Devices only pull low, so they never fight, and an address nobody owns simply isn't ACKed. On the H7 you describe a whole transfer in one <code>CR2</code> write (address, direction, byte count, AUTOEND, START), then feed <code>TXDR</code> on TXIS and read <code>RXDR</code> on RXNE. A register read is a write of the register number, a repeated START, then the read. The target is the board's audio codec, so no wiring is needed.</p></div>
+   <div><pre>I2C4-&gt;CR2 = (addr7 &lt;&lt; 1) | I2C_CR2_RD_WRN | (len &lt;&lt; I2C_CR2_NBYTES_Pos)
+          | I2C_CR2_AUTOEND | I2C_CR2_START;</pre><p class="trap"><b>Trap:</b> after a NACK the hardware also sends a STOP, so a wait that checks STOPF before NACKF reports every address as present. Check errors first, and put a timeout on every wait.</p><p class="ask">Ask yourself: a device was cut off mid-byte and holds SDA low. Why doesn't resetting the MCU fix it, and why up to 9 clocks?</p></div>
+  </article>
+
+  <article class="topic" id="s09"><h3><span class="n">09</span><span class="t">Flash driver, reset cause, watchdog</span><label><input type="checkbox" data-t="s09">Read</label></h3>
+   <div><p class="k">Kata 16's settings store, now on real flash. Unlock the flash with two keys, erase a sector, wait, check the error flags, and program each 32-byte flash word as eight 32-bit writes. <code>RCC-&gt;RSR</code> says why the chip reset: almost every reset also sets PINRSTF, so test it last, and clear the flags with RMVF. The IWDG runs from its own clock and must be kicked in time; only a reset stops it. The board counts its boots and logs each reset cause.</p></div>
+   <div><pre>IWDG1-&gt;KR = 0xCCCC; IWDG1-&gt;KR = 0x5555;
+IWDG1-&gt;PR = 3; IWDG1-&gt;RLR = 999;      /* about 1 s */
+while (IWDG1-&gt;SR) {}  IWDG1-&gt;KR = 0xAAAA;</pre><p class="trap"><b>Trap:</b> starting a 1 s watchdog before a sector erase. The erase takes longer, and the CPU stalls during it, so it can't kick.</p><p class="ask">Ask yourself: your device resets every 30 minutes and the cause says IWDG. What do you add to find where it was stuck?</p></div>
+  </article>
+
+  <article class="topic" id="s10"><h3><span class="n">10</span><span class="t">PWM out, input capture in</span><label><input type="checkbox" data-t="s10">Read</label></h3>
+   <div><p class="k">A timer counts 0..ARR at timer clock / (PSC+1). In PWM mode 1 the pin is high while CNT &lt; CCR, so ARR sets the frequency and CCR the duty. A second timer in PWM input mode sends one pin to two capture channels: the rising edge stores the period and resets the counter, the falling edge stores the high time. An interrupt counts counter wraps for slow signals, and a timeout turns "no edges" into "no signal". One jumper wire, D5 to D3.</p></div>
+   <div><pre>TIM1-&gt;BDTR |= TIM_BDTR_MOE;           /* advanced timer: outputs on */
+ticks = wraps * 65536u + TIM2-&gt;CCR1;   /* period of a slow signal */</pre><p class="trap"><b>Trap:</b> TIM1 and TIM8 output nothing until <code>BDTR.MOE</code> is set, and 100 % duty needs CCR = ARR + 1, not ARR.</p><p class="ask">Ask yourself: at 0 % duty no interrupt ever runs. How does your reader know its last measurement is stale?</p></div>
+  </article>
+
+  <article class="topic" id="s11"><h3><span class="n">11</span><span class="t">Bootloader: check the image, then jump</span><label><input type="checkbox" data-t="s11">Read</label></h3>
+   <div><p class="k">A bootloader in sector 0 checks each slot's image before it trusts it: kata 08's header and CRC, a length that fits the slot, a sane initial SP and reset vector. It picks the newer valid image. To start the app it stops SysTick and the NVIC, points VTOR at the app's vector table, loads MSP from word 0 and branches to word 1. With no valid image it stays put and blinks red.</p></div>
+   <div><pre>SCB-&gt;VTOR = vectors; __DSB(); __ISB();
+__asm volatile("msr msp, %0\n bx %1" :: "r"(t[0]), "r"(t[1]));</pre><p class="trap"><b>Trap:</b> forgetting VTOR (or letting the app's own start-up set it back to 0x08000000), leaving SysTick running into the app, and branching to the <em>address</em> of word 1 instead of its content.</p><p class="ask">Ask yourself: slot B's app is linked at 0x08080400. Why can't it run from slot A, and how does MCUboot get around that?</p></div>
+  </article>
  </div>
 </section>
 
@@ -272,7 +315,7 @@ flash = text + data;  RAM = data + bss + stack + heap</pre><p class="trap"><b>Tr
  <div class="wrap">
   <div class="sec-head">
    <h2>Embedded Linux: from user space down to a driver</h2>
-   <p class="where">Runs on the MicroZed (Zynq-7000, two Cortex-A9 cores), Buildroot, BusyBox init. Cross-compiled on the laptop and copied over with <code>make push</code>. Not compiled for ARM yet, so expect to fix the first build.</p>
+   <p class="where">Runs on the MicroZed (Zynq-7000, two Cortex-A9 cores), Buildroot, BusyBox init. Cross-compiled on the laptop and copied over with <code>make push</code>. Exercises 01–05 haven't been compiled for ARM yet, so expect to fix the first build. 06 was compiled against Linux 6.8 for ARM.</p>
   </div>
 
   <article class="topic" id="l01"><h3><span class="n">01</span><span class="t">XADC through IIO sysfs</span><label><input type="checkbox" data-t="l01">Read</label></h3>
@@ -298,6 +341,12 @@ flash = text + data;  RAM = data + bss + stack + heap</pre><p class="trap"><b>Tr
   <article class="topic" id="l05"><h3><span class="n">05</span><span class="t">Platform driver and device tree</span><label><input type="checkbox" data-t="l05">Read</label></h3>
    <div><p class="k">At boot, every device tree node with a <code>compatible</code> property (and no <code>status = "disabled"</code>) becomes a platform device. Your driver's <code>of_match_table</code> binds to <code>"fabio,practice"</code>. <code>probe()</code> reads the properties and exposes them in sysfs. Then you break the match from both sides to see what happens.</p></div>
    <div><p class="trap"><b>Trap:</b> naming the driver the same as the node lets it bind by name anyway, a typo in <code>compatible</code> fails silently, and an edited <code>.dtb</code> can be lost if you skip <code>sync; umount</code>.</p></div>
+  </article>
+
+  <article class="topic" id="l06"><h3><span class="n">06</span><span class="t">Threaded IRQ, wait queue, poll and ioctl</span><label><input type="checkbox" data-t="l06">Read</label></h3>
+   <div><p class="k">The hard handler runs at once with interrupts off: it takes a timestamp and returns <code>IRQ_WAKE_THREAD</code>. The thread may sleep, so it debounces and queues the event in a kfifo. Data shared with the hard handler needs a spinlock, taken with <code>spin_lock_irq()</code> in process context, and nothing that sleeps (like <code>copy_to_user</code>) while it is held. <code>read()</code> sleeps in <code>wait_event_interruptible()</code>, <code>.poll</code> registers the wait queue and reports <code>EPOLLIN</code>, and <code>ioctl</code> uses <code>_IOR</code>/<code>_IOW</code> numbers.</p></div>
+   <div><pre>ret = wait_event_interruptible(pb-&gt;wq, !kfifo_is_empty(&amp;pb-&gt;events));
+if (ret) return -ERESTARTSYS;</pre><p class="trap"><b>Trap:</b> a plain <code>spin_lock()</code> in <code>read()</code> on a lock the hard handler also takes works for weeks, until the IRQ lands on the same CPU while the lock is held and that CPU spins forever.</p><p class="ask">Ask yourself: without <code>poll_wait()</code> in <code>.poll</code>, when does a user's <code>poll()</code> wake up after a press?</p></div>
   </article>
  </div>
 </section>
@@ -345,7 +394,7 @@ flash = text + data;  RAM = data + bss + stack + heap</pre><p class="trap"><b>Tr
  <div class="wrap">
   <div class="sec-head">
    <h2>Gap check: what an embedded job also expects</h2>
-   <p class="where">The kit covers the hard core well: interrupts, timing, memory, debugging, an RTOS and Linux drivers. What's missing is mostly the everyday peripheral buses, MCU flash and DMA, and the bench and process skills around the code.</p>
+   <p class="where">The kit covers the hard core well: interrupts, timing, memory, debugging, an RTOS and Linux drivers. What's left is mostly SPI and CAN, low power, and the bench and process skills around the code.</p>
   </div>
   <div class="tally" id="tally"></div>
   <div class="scroll">
@@ -377,28 +426,28 @@ flash = text + data;  RAM = data + bss + stack + heap</pre><p class="trap"><b>Tr
 <script>
 {
 const gaps=[
- ['C for embedded: bits, endianness, fixed point, CRC','yes','Katas 02, 03, 05, 10','Add structs: padding, alignment, <code>__attribute__((packed))</code>, unions, bit-fields and why they aren\'t portable, function-pointer tables.'],
+ ['C for embedded: bits, endianness, fixed point, CRC, structs','yes','Katas 02, 03, 05, 10, 15',''],
  ['Interrupts and concurrency','yes','Kata 01, 12 · STM32 03, 04 · FreeRTOS 02','Read about NVIC priority grouping and interrupt latency on the M7.'],
  ['Timing, state machines, non-blocking design','yes','Katas 06, 07 · STM32 01, 02 · FreeRTOS 05',''],
  ['Startup, linker scripts, memory','yes','Kata 14 · STM32 06','Write a linker script region by hand for a <code>.noinit</code> crash log.'],
  ['Debugging: gdb, watchpoints, fault analysis','yes','Kata 13 · STM32 05','Add a logic analyser to the toolbox (below).'],
  ['RTOS fundamentals','yes','FreeRTOS 01–06','Then: software timers, stream/message buffers, static allocation, running FreeRTOS on the H735 itself.'],
  ['Embedded Linux user space, init, logging','yes','Linux 01–03',''],
- ['Kernel drivers and device tree','yes','Linux 04, 05','Next: interrupts in a driver (<code>request_irq</code>, threaded IRQs), <code>ioctl</code>, <code>poll</code>. Your <code>myled-irq</code> module does some of this.'],
+ ['Kernel drivers and device tree','yes','Linux 04–06','Next: DMA in a driver (the FPGA projects), <code>mmap</code>, the IIO and input subsystems.'],
  ['UART and serial protocols','yes','STM32 03 · Kata 04, 09','Add RS-485 direction control and Modbus 3.5-character frame timing with the idle-line interrupt.'],
- ['Firmware update and bootloaders','part','Kata 08 (slot choice only)','Write a minimal STM32 bootloader: check the image, set VTOR and MSP, jump to the app. Look at MCUboot.'],
- ['Timers beyond the tick: PWM, input capture','part','STM32 04 uses timer interrupts','Dim an LED with PWM, measure a frequency with input capture.'],
- ['Hardware watchdog','part','FreeRTOS 06 (software only)','Enable the IWDG, read the reset cause from RCC, log it at boot.'],
+ ['Firmware update and bootloaders','yes','Kata 08 · STM32 11','Then: an updater over UART, MCUboot, the H7\'s ROM bootloader.'],
+ ['Timers beyond the tick: PWM, input capture','yes','STM32 04, 10',''],
+ ['Hardware watchdog and reset cause','yes','FreeRTOS 06 · STM32 09',''],
  ['Unit testing and test doubles','part','Every kata uses fakes and its own check.h','Learn Unity/Ceedling or CppUTest, with mocks of the HAL. Run the tests on every commit (CI).'],
  ['Build systems','part','Make throughout; Buildroot in the wider repo','CMake for firmware, and how STM32CubeIDE projects are structured. Yocto basics if a job uses it.'],
  ['Vendor HAL and CubeMX','part','Registers only, on purpose','Redo STM32 01–03 with the HAL to see what it generates. Most STM32 jobs use it.'],
- ['SPI and I²C','no','','Talk to a sensor breakout on the board\'s Arduino-style header: register reads, clock polarity and phase, I²C ACK/NACK and bus recovery.'],
+ ['SPI and I²C','part','STM32 08 (I²C; SPI in its README only)','Drive an SPI sensor breakout on the Arduino header: CS, CPOL/CPHA, full-duplex transfers.'],
  ['CAN bus','no','','Frames, IDs and arbitration, bit timing, error states. The H7 has FDCAN; a USB-CAN adapter on the laptop lets you watch traffic.'],
- ['ADC and DMA on the MCU','no','DMA appears only in the FPGA projects','ADC with timer trigger into a circular DMA buffer, half/full-transfer interrupts (a ring buffer in hardware).'],
- ['Caches and DMA coherency (Cortex-M7)','no','Kata 12 touches barriers','The H735 has caches: clean before a DMA transmit, invalidate after a receive, or use an MPU region that isn\'t cached.'],
- ['Internal flash and persistent settings','no','','Erase and program a sector, wear levelling, store settings with a CRC and version.'],
+ ['ADC and DMA on the MCU','yes','STM32 07 · DMA in the FPGA projects',''],
+ ['Caches and DMA coherency (Cortex-M7)','part','STM32 07 (invalidate after a receive)','Clean before a DMA transmit, and an MPU region that isn\'t cached.'],
+ ['Internal flash and persistent settings','yes','Kata 16 · STM32 09',''],
  ['Low power','no','','Sleep, Stop and Standby modes, wake-up sources, measuring current.'],
- ['Hardware and the bench','no','','Read a schematic and a datasheet\'s timing diagrams; use a scope and logic analyser on UART, SPI and I²C; pull-ups, open-drain, level shifting. You already do KiCad work, so build on that.'],
+ ['Hardware and the bench','part','STM32 08 (scope the I²C bus), 10 (one wire)','Read a schematic and a datasheet\'s timing diagrams; use a scope and logic analyser on UART, SPI and I²C; pull-ups, open-drain, level shifting. You already do KiCad work, so build on that.'],
  ['Code quality and safety','no','Compiler warnings and sanitizers only','Static analysis (cppcheck, clang-tidy), a MISRA C overview, code review habits.'],
  ['Security','no','Kata 08 asks the question','Signed images, secure boot, debug port lock (RDP on STM32).']
 ];
@@ -409,16 +458,18 @@ document.getElementById('tally').innerHTML=`<span><b>${cnt('yes')}</b>covered we
 
 const lanes=['C katas','STM32','Linux','FreeRTOS'],short=['C','MCU','Linux','RTOS'];
 const steps=[
- {l:0,t:'01–05',d:'Ring buffer to registers',ids:['k01','k02','k03','k04','k05']},
+ {l:0,t:'01–05, 15',d:'Ring buffer to structs',ids:['k01','k02','k03','k04','k05','k15']},
  {l:0,t:'13',d:'Bug hunt with tools',ids:['k13']},
  {l:0,t:'06–07',d:'Timers, state machine',ids:['k06','k07']},
  {l:1,t:'01–03',d:'Blinky, button, UART rx',ids:['s01','s02','s03']},
  {l:2,t:'01–03',d:'XADC, GPIO, init script',ids:['l01','l02','l03']},
- {l:0,t:'08–11',d:'FW, Modbus, maths, I/O',ids:['k08','k09','k10','k11']},
+ {l:0,t:'08–11, 16',d:'FW, Modbus, maths, I/O, flash',ids:['k08','k09','k10','k11','k16']},
  {l:0,t:'12, 14',d:'ISR data, startup',ids:['k12','k14']},
  {l:1,t:'04–06',d:'ISRs, HardFault, stack',ids:['s04','s05','s06']},
  {l:3,t:'01–06',d:'Tasks, queues, mutex',ids:['f01','f02','f03','f04','f05','f06']},
- {l:2,t:'04–05',d:'Driver, device tree',ids:['l04','l05']}
+ {l:2,t:'04–06',d:'Drivers, device tree, IRQ',ids:['l04','l05','l06']},
+ {l:1,t:'07–10',d:'ADC/DMA, I²C, flash, PWM',ids:['s07','s08','s09','s10']},
+ {l:1,t:'11',d:'Bootloader',ids:['s11']}
 ];
 let read={};
 try{read=JSON.parse(localStorage.getItem('sg-read')||'{}')}catch(e){read={}}
@@ -427,7 +478,7 @@ const draw=()=>{
  const W=svg.clientWidth,H=svg.clientHeight;if(!W||!H)return;
  const narrow=W<600;let pts=[],o='';
  if(!narrow){
-  const L=96,R=24,T=18,B=30,lh=(H-T-B)/4,sx=(W-L-R)/10;
+  const L=96,R=24,T=18,B=30,lh=(H-T-B)/4,sx=(W-L-R)/steps.length;
   lanes.forEach((n,i)=>{const y=T+lh*(i+.5);o+=`<line x1="${L-8}" x2="${W-R}" y1="${y}" y2="${y}" stroke="var(--rule)"/><text x="0" y="${y+5}" font-size="14" fill="var(--ink)" font-weight="500">${n}</text>`});
   pts=steps.map((s,i)=>[L+sx*(i+.5),T+lh*(s.l+.5)]);
   let d=`M${pts[0][0]},${pts[0][1]}`;
@@ -435,7 +486,7 @@ const draw=()=>{
   o+=`<path d="${d}" fill="none" stroke="var(--acc)" stroke-width="4" stroke-linejoin="round"/>`;
   steps.forEach((s,i)=>{const[x,y]=pts[i],done=s.ids.every(t=>read[t]);o+=`<g class="st" tabindex="0" role="link" aria-label="Step ${i+1}: ${lanes[s.l]} ${s.t}, ${s.d}" data-to="${s.ids[0]}"><circle cx="${x}" cy="${y}" r="14" fill="${done?'var(--acc)':'var(--panel)'}" stroke="var(--ink)" stroke-width="2"/><text x="${x}" y="${y+5}" text-anchor="middle" font-size="13" font-weight="600" fill="var(--ink)" stroke="none">${i+1}</text><text x="${x}" y="${y+34}" text-anchor="middle" font-size="13" fill="var(--mute)">${s.t}</text></g>`});
  }else{
-  const T=34,B=10,LW=Math.min(W*.42,170),cw=LW/4,rh=(H-T-B)/10;
+  const T=34,B=10,LW=Math.min(W*.42,170),cw=LW/4,rh=(H-T-B)/steps.length;
   short.forEach((n,i)=>{const x=cw*(i+.5);o+=`<line x1="${x}" x2="${x}" y1="${T-6}" y2="${H-B}" stroke="var(--rule)"/><text x="${x}" y="18" text-anchor="middle" font-size="13" font-weight="500" fill="var(--ink)">${n}</text>`});
   pts=steps.map((s,i)=>[cw*(s.l+.5),T+rh*(i+.5)]);
   let d=`M${pts[0][0]},${pts[0][1]}`;

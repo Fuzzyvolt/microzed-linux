@@ -4,10 +4,10 @@ Write real code, run it against tests, then compare it with a model solution. Th
 
 | Part | Folder | Runs on | What it covers |
 |---|---|---|---|
-| 1 | [`c-katas/`](c-katas/) | Mint laptop (gcc, make) | 01–07: ring buffer, byte order, CRC-16/CRC-32, frame check, register fields, tick timers and debounce, non-blocking state machine. 08–11: firmware image check and A/B rollback, Modbus RTU, fixed-point sensor maths, partial `read()`/`write()`. 12–14: data shared with an interrupt (critical sections, 64-bit timer read, C11 atomics), bug hunt with strace/gdb/valgrind/addr2line, startup code and memory sections |
-| 2 | [`linux/`](linux/README.md) | MicroZed (cross-compiled on the laptop) | XADC through IIO sysfs, libgpiod and `poll()` on edges, BusyBox init script and respawn, misc character driver, platform driver and device tree |
+| 1 | [`c-katas/`](c-katas/) | Mint laptop (gcc, make) | 01–07: ring buffer, byte order, CRC-16/CRC-32, frame check, register fields, tick timers and debounce, non-blocking state machine. 08–11: firmware image check and A/B rollback, Modbus RTU, fixed-point sensor maths, partial `read()`/`write()`. 12–14: data shared with an interrupt (critical sections, 64-bit timer read, C11 atomics), bug hunt with strace/gdb/valgrind/addr2line, startup code and memory sections. 15–16: struct padding, packing, unions and a function-pointer command table; settings in flash that survive a power cut |
+| 2 | [`linux/`](linux/README.md) | MicroZed (cross-compiled on the laptop) | XADC through IIO sysfs, libgpiod and `poll()` on edges, BusyBox init script and respawn, misc character driver, platform driver and device tree, button interrupt with blocking `read()`, `poll()` and `ioctl()` |
 | 3 | [`freertos/`](freertos/README.md) | Mint laptop (FreeRTOS POSIX simulator) | tasks, queue from an ISR, mutex, task notification, delay-until, event-group watchdog |
-| 4 | [`stm32/`](stm32/README.md) | STM32H735G-DK board (bare metal, built on the laptop) | 01–06: LEDs and the SysTick tick, button debounce, UART receive interrupt, data shared with an interrupt, HardFault handler, stack painting. Registers only, no HAL |
+| 4 | [`stm32/`](stm32/README.md) | STM32H735G-DK board (bare metal, built on the laptop) | 01–06: LEDs and the SysTick tick, button debounce, UART receive interrupt, data shared with an interrupt, HardFault handler, stack painting. 07–11: ADC with DMA and the D-cache, I²C, flash driver with reset cause and watchdog, PWM and input capture, a bootloader. Registers only, no HAL |
 
 Each exercise folder holds:
 - a header or README with the concept and a small diagram
@@ -19,18 +19,20 @@ Each exercise folder holds:
 
 Each step builds on the ones before it. Within a part, the exercise numbers are already in a working order (04 uses 03's CRC, 07 uses 06's timers, 12 rebuilds 01's ring buffer).
 
-1. **C katas 01–05**: ring buffer, byte order, CRC, frame check, register fields. The basics everything else uses.
+1. **C katas 01–05 and 15**: ring buffer, byte order, CRC, frame check, register fields, structs and packing. The basics everything else uses.
 2. **C kata 13**: bug hunt. It needs no other kata, and its tools (strace, gdb, valgrind, addr2line) help with every exercise after it.
 3. **C katas 06–07**: tick timers, state machine.
 4. **STM32 01–03**: LEDs and the tick, the button, UART receive. Katas 01, 05, 06 and 07 on a real chip with no OS. The one-time setup is in [`stm32/README.md`](stm32/README.md).
 5. **Linux 01–03**: XADC, GPIO, init script. User-space programs on the board, no harder than the katas so far.
-6. **C katas 08–11**: firmware image check, Modbus RTU, fixed point, partial I/O.
+6. **C katas 08–11 and 16**: firmware image check, Modbus RTU, fixed point, partial I/O, settings in flash.
 7. **C katas 12 and 14**: data shared with an interrupt; startup code, memory sections and stack painting.
 8. **STM32 04–06**: the same three ideas on the chip, right after the katas: real interrupts, real crashes, the real stack. 05 also uses kata 13's addr2line and watchpoints.
 9. **FreeRTOS 01–06**: tasks, queues, ISRs and mutexes follow directly from katas 06, 07 and 12, and kata 14's stack painting is what `uxTaskGetStackHighWaterMark` does.
-10. **Linux 04–05**: kernel modules and the device tree. The biggest step, so it comes last.
+10. **Linux 04–06**: kernel modules, the device tree, then a driver with an interrupt, `poll()` and `ioctl()`. The biggest step in Linux.
+11. **STM32 07–10**: ADC with DMA and the cache, I²C, flash and the watchdog, PWM and input capture. The everyday peripherals, on the chip you already know. Any order; 09 needs kata 16.
+12. **STM32 11**: a bootloader. It closes the loop on kata 08 and uses kata 14 and project 06, so it comes last.
 
-The FreeRTOS part has never been compiled, and the STM32 projects have never run on a board (see "What was tested where"). Expect to fix a build error or two at step 9, and to report a failing check or two at steps 4 and 8.
+The FreeRTOS part has never been compiled, and the STM32 projects have never run on a board (see "What was tested where"). Expect to fix a build error or two at step 9, and to report a failing check or two at steps 4, 8, 11 and 12.
 
 ## Getting started (laptop)
 
@@ -108,4 +110,7 @@ Go through this before you run `make diff`, and again in an interview before you
 - **C katas**: every model solution passes its tests with `-Wall -Wextra -Wconversion` and no warnings. This was checked with gcc 16 (MSYS2, Windows) and with gcc 9 on Ubuntu 20.04 (WSL) with ASan and UBSan. 56 deliberately injected classic bugs were each caught by the tests with a clear message: 24 in katas 01–07 and 32 in katas 08–11. They include a forgotten `rb->tail = next`, cast before shift, `len - 2` underflow, `now >= start + period`, a Modbus CRC in the wrong byte order, a 32-bit overflow in calibration, and a partial write that doesn't advance the buffer.
 - **Katas 12–14** (added 2026-12-05): checked with gcc 13.3 on Ubuntu 24.04 (x86_64) with the sanitizers. 27 more injected bugs (13, 5 and 9) were each caught, for example a critical section with `irq_enable()` that breaks nesting, a 64-bit timer read without the retry, publishing the queue index before the data (reported by ThreadSanitizer), and `<=` on the linker's end symbols. Kata 13's tool steps (strace, the gdb watchpoint, valgrind, addr2line) were run as written in its README. Its "on the board" notes were not tested: strace, gdb and valgrind are not in the board's Buildroot config yet.
 - **STM32 track** (added 2026-12-07): all six projects, exercise and solution, build with `arm-none-eabi-gcc` 13.2 (`-Wall -Wextra -Wconversion`) and no warnings, against ST's CMSIS headers. The vector table, the fault handler entry and the trigger functions were checked in the disassembly. The pure-logic checks of projects 01, 02, 03 and 05 (timers, debounce, presses, ring buffer, line editor, fault names: 70 checks) also pass when compiled for the laptop. **Nothing has run on the board yet**: if a check fails with `make flash-solution`, it's a bug in the kit, so paste the output.
-- **Linux and FreeRTOS parts**: these were not compiled. There was no ARM toolchain, kernel tree or FreeRTOS source on the machine they were written on. Their READMEs list what to check first.
+- **Katas 15–16** (added 2026-12-07): gcc 13.3 on Ubuntu 24.04 (x86_64) with the sanitizers, no warnings: 83 and 140 checks. 26 injected bugs (12 and 14) were each caught, for example `memcpy` of a struct onto the wire, a dispatch bounds check with `>` instead of `>=`, choosing the newest record by position instead of sequence number, and erasing the sector that holds the last good record. Kata 16's fake flash fails the test on any flash rule break (a 1 written over a 0, a flash word programmed twice) and cuts the power mid-write.
+- **STM32 07–11** (added 2026-12-07): exercise and solution build with no warnings, like 01–06. Laptop checks: 07's maths, DMA bookkeeping and register set-up against fake registers (55 checks, 15 injected bugs caught; the harness is not in the kit), 08's driver against a simulated I²C peripheral (79 checks, not in the kit), 09's reset-cause decoding (`make host`, 9 checks), 10's PSC/ARR and capture maths (`make host`, 36 checks, 19 injected bugs caught), 11's image wrapping and slot check (`make test`, 45 checks, 11 injected bugs caught). The memory placement (07's DMA buffer in AXI SRAM, 11's vector tables at the slot addresses) was checked in the map files. st.com was not reachable, so register facts come from ST's CMSIS headers and HAL source rather than RM0468; each README lists what to check. **Not run on a board.**
+- **Linux 06** (added 2026-12-07): starter and solution build with `W=1 -Werror` against Linux 6.8 for 32-bit ARM (`multi_v7_defconfig`) and x86 6.8/6.17 headers, and `sparse` is clean. The solution was run in QEMU (x86_64, lockdep on) with a simulated GPIO line: all 10 selftest checks pass with no lock warnings. Not run on the MicroZed or against its 6.12 kernel.
+- **Linux 01–05 and FreeRTOS**: these were not compiled. There was no ARM toolchain, kernel tree or FreeRTOS source on the machine they were written on. Their READMEs list what to check first.

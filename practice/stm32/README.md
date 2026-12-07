@@ -22,6 +22,13 @@ One USB cable does everything: the board's ST-LINK is a debugger, a flash progra
 | 04 | `04-isr-shared/` | a critical section with PRIMASK, a 64-bit timer from a 16-bit one | kata 12 |
 | 05 | `05-hardfault/` | a HardFault handler that tells you what crashed and where; gdb watchpoints on the real chip | kata 13 |
 | 06 | `06-memory/` | memory map, stack painting and high-water mark on the real stack | kata 14 |
+| 07 | `07-adc-dma/` | ADC3 calibration, timer-triggered scans, circular DMA with half/full interrupts, D-cache invalidate, VDDA and °C from factory calibration | katas 01, 10, 12 |
+| 08 | `08-i2c/` | an I²C master driver for I2C4 (the on-board audio codec): TIMINGR, read with repeated start, NACK and timeout handling, scan, stuck-bus recovery | katas 05, 06 |
+| 09 | `09-flash-watchdog/` | internal flash driver (erase, 32-byte flash words) under kata 16's settings store, reset cause from `RCC->RSR`, the IWDG | katas 14, 15, 16 |
+| 10 | `10-pwm-capture/` | PSC/ARR for a frequency, PWM on TIM1 (MOE), PWM input capture on TIM2 with counter wraps and a "no signal" timeout. One jumper wire, D5 to D3 | katas 05, 06, 10; project 04 |
+| 11 | `11-bootloader/` | a bootloader: check an A/B slot image (kata 08's header and CRC), then jump: SysTick and NVIC off, VTOR, MSP, Thumb-bit branch | katas 08, 14; projects 05, 06 |
+
+Only project 10 needs wiring (one jumper). Projects 09 and 11 both use flash sector 6: 09 erases it for its driver checks, which breaks 11's slot B image until you run `make flash` in 11 again.
 
 Each project works like a kata: a header and README explain the idea, `exercise.c` has the `TODO`s, `solution.c` is the model answer. The given `main.c` runs **self-checks on the board** and prints `PASS`/`FAIL` lines over the serial port, then runs a small demo.
 

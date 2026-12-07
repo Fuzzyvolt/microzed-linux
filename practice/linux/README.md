@@ -1,6 +1,6 @@
 # Embedded Linux practice on the MicroZed
 
-Five short exercises, each in its own folder, from user space down to a device tree driver. Each folder has a README (concept first, then what to write, commands, expected output, questions, common mistakes), a starter file with `TODO`s that already compiles, a model solution, and a Makefile.
+Six short exercises, each in its own folder, from user space down to a device tree driver. Each folder has a README (concept first, then what to write, commands, expected output, questions, common mistakes), a starter file with `TODO`s that already compiles, a model solution, and a Makefile.
 
 | # | Folder | You write | Runs as |
 |---|---|---|---|
@@ -9,8 +9,9 @@ Five short exercises, each in its own folder, from user space down to a device t
 | 03 | `03-init-script/` | `/etc/init.d/S92practice` for a small logging daemon, then the `inittab` respawn alternative | shell scripts |
 | 04 | `04-misc-driver/` | misc character driver `/dev/practice`: read/write, `*ppos`, `copy_*_user`, mutex | kernel module |
 | 05 | `05-platform-driver-dt/` | platform driver bound by a device tree node, probe reads properties | kernel module + `.dtb` edit |
+| 06 | `06-irq-poll-ioctl/` | PB1 interrupt: hard handler + IRQ thread with debounce, spinlock-protected kfifo of events, blocking `read()`, `poll()`, `ioctl()` | kernel module + `.dtb` edit |
 
-Do them in order. 03 uses the program from 01. 04 is the first kernel module; 05 adds the device tree on top of it.
+Do them in order. 03 uses the program from 01. 04 is the first kernel module; 05 adds the device tree on top of it; 06 adds an interrupt, a wait queue, `poll()` and `ioctl()` to 05.
 
 ## Before you start
 
