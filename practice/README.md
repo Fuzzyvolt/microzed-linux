@@ -1,6 +1,6 @@
 # Practice kit: embedded C, embedded Linux, FreeRTOS
 
-Write real code, run it against tests, then compare it with a model solution. There are three parts, to do in this order:
+Write real code, run it against tests, then compare it with a model solution. There are three parts. Don't do them one after the other: follow the [suggested path](#suggested-path) below, which mixes them.
 
 | Part | Folder | Runs on | What it covers |
 |---|---|---|---|
@@ -13,6 +13,21 @@ Each exercise folder holds:
 - `exercise.c` (or a starter file) with `TODO`s. It compiles as it is, and the tests fail until you fill it in.
 - the tests, or an expected-output section for the Linux and FreeRTOS parts
 - `solution.c` (or `solution/`), the model answer, in the same folder. Don't open it until you are done or stuck.
+
+## Suggested path
+
+Each step builds on the ones before it. Within a part, the exercise numbers are already in a working order (04 uses 03's CRC, 07 uses 06's timers, 12 rebuilds 01's ring buffer).
+
+1. **C katas 01–05**: ring buffer, byte order, CRC, frame check, register fields. The basics everything else uses.
+2. **C kata 13**: bug hunt. It needs no other kata, and its tools (strace, gdb, valgrind, addr2line) help with every exercise after it.
+3. **C katas 06–07**: tick timers, state machine.
+4. **Linux 01–03**: XADC, GPIO, init script. User-space programs on the board, no harder than the katas so far.
+5. **C katas 08–11**: firmware image check, Modbus RTU, fixed point, partial I/O.
+6. **C katas 12 and 14**: data shared with an interrupt; startup code, memory sections and stack painting.
+7. **FreeRTOS 01–06**: tasks, queues, ISRs and mutexes follow directly from katas 06, 07 and 12, and kata 14's stack painting is what `uxTaskGetStackHighWaterMark` does.
+8. **Linux 04–05**: kernel modules and the device tree. The biggest step, so it comes last.
+
+The FreeRTOS part has never been compiled (see "What was tested where"), so expect to fix a build error or two at step 7.
 
 ## Getting started (laptop)
 
