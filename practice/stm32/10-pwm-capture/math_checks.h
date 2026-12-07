@@ -133,6 +133,8 @@ static inline void math_checks_run(void)
                      mc_sample(640000u, 576000u, 10u, 1000u), 1050u, true, 100u, 900u);
     mc_check_compute("10 Hz, 90 %: high x 1000 = 5.76e9 needs 64 bits",
                      mc_sample(6400000u, 5760000u, 10u, 1000u), 1000u, true, 10u, 900u);
+    mc_check_compute("64003 ticks: 999.95 Hz rounds to 1000, not down to 999",
+                     mc_sample(64003u, 16000u, 10u, 1000u), 1000u, true, 1000u, 250u);
     mc_check_compute("3 ticks, 2 high: 666.7 rounds to 667, 21.33 MHz",
                      mc_sample(3u, 2u, 10u, 1000u), 1000u, true, 21333333u, 667u);
     mc_check_compute("exactly 200 ms (12 800 000 ticks): 5 Hz, still a signal",

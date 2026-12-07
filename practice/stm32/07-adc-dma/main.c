@@ -74,7 +74,7 @@ static void check_maths(void)
     check_i32("temp_mdegc: TS_CAL2 at 3.3 V -> 130.000 C", 130000, temp_mdegc(1025u, 3300u, 774u, 1025u));
     check_i32("temp_mdegc: 901 -> 80597.6, rounded to 80598", 80598, temp_mdegc(901u, 3300u, 774u, 1025u));
     check_i32("temp_mdegc: 851 at VDDA 3000 (scaled to 3.3 V first)", 29855, temp_mdegc(851u, 3000u, 774u, 1025u));
-    check_i32("temp_mdegc: 500 -> -79163.8, rounded away from 0", -79164, temp_mdegc(500u, 3300u, 774u, 1025u));
+    check_i32("temp_mdegc: 408 -> -115816.7, rounded away from 0", -115817, temp_mdegc(408u, 3300u, 774u, 1025u));
     check_i32("temp_mdegc: 4095 at 3600 mV (needs 64-bit maths)", 1501423, temp_mdegc(4095u, 3600u, 774u, 1025u));
     check_i32("temp_mdegc: TS_CAL2 <= TS_CAL1 -> TEMP_INVALID", TEMP_INVALID, temp_mdegc(900u, 3300u, 1025u, 774u));
 }
