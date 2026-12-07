@@ -126,7 +126,7 @@ x/x 0xE000ED08
 6. A CRC catches a damaged image, not a malicious one. Where in `boot_check_slot()` would a signature check go? Where does the public key live?
 
 ## Next steps
-- **MCUboot**: the open-source bootloader used by Zephyr, Mbed TLS and TF-M. Same ideas, done properly: a header in front of each image, signatures, slot swapping with a scratch area, and a "confirm" step with rollback (kata 08). Read its design document at docs.mcuboot.com.
+- **MCUboot**: the open-source bootloader used by Zephyr, Apache Mynewt and TF-M. Same ideas, done properly: a header in front of each image, signatures, slot swapping with a scratch area, and a "confirm" step with rollback (kata 08). Read its design document at docs.mcuboot.com.
 - **The H7's built-in ROM bootloader**: ST puts a bootloader in the chip's system memory. Start the chip with the BOOT0 pin high and it runs instead of your flash, and it can load firmware over UART, USB and other interfaces. STM32CubeProgrammer talks to it. AN2606 lists the pins for each chip.
 - **An updater**: receiving an image over the UART (XMODEM, for example) and writing it into the inactive slot. That needs the flash controller's erase and program sequence (RM0468, "Embedded flash memory"). Not in this project.
 
