@@ -1,0 +1,4 @@
+# ST's register headers, fetched by "make vendor"
+vendor/
+# build output of every project
+build/
