@@ -1,0 +1,3 @@
+# Build results of exercise 06 (the .ko and .o files are ignored by ../.gitignore)
+pbtest
+pbtest_native
