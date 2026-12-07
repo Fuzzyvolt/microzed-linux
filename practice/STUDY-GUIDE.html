@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Practice Kit Study Guide</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap">
+<style>
+/* VOICE everyday learning: a study companion, calm and exact
+   IDEA a precision instrument's reference card: a route through the kit's four tracks
+   PICTURE the suggested 10-step path drawn as a route map across four lanes; stations fill as you mark topics read
+   COLOUR aluminium ground, black ink, one orange pointer for the route and progress; night graphite
+   TYPE Geist 500 for headings, Geist for text, Geist Mono for code
+   LAYOUT title and progress across the top, route map full width under it; phone: title, vertical route, sections */
+:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--panel:light-dark(#ffffff,#1d1f22);--ink:light-dark(#111214,#ececee);--mute:light-dark(#55585e,#a3a6ad);--rule:light-dark(#c9cbcf,#33363b);--acc:#ff4f00;--acc-ink:light-dark(#c23a00,#ff7a3d);--code:light-dark(#f4f4f5,#191b1e)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Geist,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1,h2,h3{font-weight:500;letter-spacing:-.02em;line-height:1.05;margin:0}
+h1{font-size:clamp(32px,4.6vw,50px);text-wrap:balance;max-width:16ch}
+h2{font-size:clamp(26px,3vw,34px);margin-bottom:10px;text-wrap:balance}
+h3{font-size:20px;line-height:1.2}
+p{margin:0 0 10px}
+a{color:var(--acc-ink)}
+code,pre{font-family:"Geist Mono",ui-monospace,Menlo,Consolas,monospace;font-size:14px}
+code{overflow-wrap:anywhere}
+pre{background:var(--code);border:1px solid var(--rule);border-radius:6px;padding:10px 12px;margin:8px 0;overflow-x:auto;line-height:1.45}
+.lede{font-size:18px;max-width:62ch;margin-top:14px;color:var(--ink)}
+.top{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:28px;align-items:end}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--rule);border:1px solid var(--rule);border-radius:8px;overflow:hidden}
+.stats div{background:var(--panel);padding:12px 14px}
+.stats b{display:block;font-size:clamp(26px,3vw,34px);font-weight:500;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.stats span{font-size:13px;color:var(--mute)}
+.prog{grid-column:1/-1;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.meter{flex:1 1 200px;height:10px;background:var(--rule);border-radius:5px;overflow:hidden}
+.stats .meter{padding:0;background:var(--rule)}
+.meter i{display:block;height:100%;width:0;background:var(--acc);transition:width .4s}
+.prog small{font-size:14px;color:var(--mute);white-space:nowrap}
+.mapbox{margin-top:26px;background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:14px 14px 6px}
+.mapbox p{font-size:14px;color:var(--mute);margin:4px 4px 8px}
+.fig{position:relative;min-height:360px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+svg text{font-family:Geist,system-ui,sans-serif;paint-order:stroke;stroke:var(--panel);stroke-width:4px}
+.st{cursor:pointer}
+.st:hover circle,.st:focus circle{stroke:var(--acc);stroke-width:3}
+nav.scroll{display:flex;gap:6px;overflow-x:auto;padding:10px max(5vw,16px);background:var(--bg);border-block:1px solid var(--rule);z-index:5}
+nav.scroll a{flex:none;text-decoration:none;color:var(--ink);font-size:15px;padding:10px 14px;border-radius:6px;min-height:44px;display:flex;align-items:center}
+nav.scroll a:hover{background:var(--panel)}
+@media(min-width:900px){nav.scroll{position:sticky;top:0}}
+.sec-head{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px;align-items:end;margin-bottom:22px}
+.sec-head .where{font-size:15px;color:var(--mute);border-left:3px solid var(--acc);padding-left:12px}
+.topic{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 32px;padding:22px 0;border-top:1px solid var(--rule)}
+.topic h3{display:flex;gap:10px;align-items:flex-start;grid-column:1/-1}
+.topic h3 .n{font-family:"Geist Mono",monospace;font-size:14px;color:var(--mute);padding-top:4px;white-space:nowrap}
+.topic h3 label{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:14px;font-weight:400;color:var(--mute);letter-spacing:0;cursor:pointer;white-space:nowrap;min-height:44px;margin-top:-12px}
+.topic input{width:20px;height:20px;accent-color:var(--acc);cursor:pointer}
+.topic input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.topic.done h3 span.t{color:var(--mute)}
+.k{font-size:15px}
+.k b{font-weight:600}
+.trap{font-size:15px;margin-top:8px}
+.trap b{color:var(--acc-ink);font-weight:600}
+.ask{font-size:15px;color:var(--mute)}
+.threads{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:14px}
+.thread{background:var(--panel);border:1px solid var(--rule);border-radius:8px;padding:16px}
+.thread h3{font-size:18px;margin-bottom:6px}
+.thread p{font-size:15px}
+.thread .used{font-size:13px;color:var(--mute);margin:0}
+.dark{background:var(--panel)}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--rule)}
+th{font-weight:600;font-size:14px;color:var(--mute)}
+.pill{display:inline-block;font-size:13px;padding:2px 9px;border-radius:20px;white-space:nowrap;font-weight:500}
+.p-yes{background:var(--ink);color:var(--bg)}
+.p-part{border:1px solid var(--ink)}
+.p-no{background:var(--acc);color:#111}
+.tally{display:flex;gap:18px;flex-wrap:wrap;margin:6px 0 18px;font-size:15px}
+.tally b{font-size:26px;font-weight:500;margin-right:6px}
+.note{font-size:14px;color:var(--mute);max-width:75ch}
+footer{font-size:14px;color:var(--mute)}
+@media(max-width:900px){.top,.sec-head{grid-template-columns:minmax(0,1fr)}.topic{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:640px){.fig{min-height:520px}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:6.5em;margin-inline-start:-7em;color:var(--mute);font-size:13px}}
+@media(prefers-reduced-motion:reduce){.meter i{transition:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band">
+ <div class="wrap">
+  <div class="top">
+   <div>
+    <h1>Embedded practice kit: study guide</h1>
+    <p class="lede">An overview of every exercise in <code>microzed-linux/practice</code>, so you know what each one teaches before you write any code. The kit covers C that talks to hardware, bare metal on an STM32, FreeRTOS and embedded Linux down to kernel drivers. The gap check at the end lists what an embedded job also expects.</p>
+   </div>
+   <div class="stats">
+    <div><b>14</b><span>C katas</span></div>
+    <div><b>6</b><span>STM32 projects</span></div>
+    <div><b>6</b><span>FreeRTOS</span></div>
+    <div><b>5</b><span>Linux</span></div>
+    <div class="prog"><div class="meter"><i id="bar"></i></div><small id="cnt">0 of 31 read</small></div>
+   </div>
+  </div>
+  <div class="mapbox">
+   <p>The suggested path from the kit's README: ten steps that switch between tracks, with each step building on the ones before it. A station turns orange once you tick every topic in it. Click a station to jump to it.</p>
+   <div class="fig"><svg id="map" role="img" aria-label="Route map of the ten-step suggested path across the C, STM32, Linux and FreeRTOS tracks"></svg></div>
+  </div>
+ </div>
+</header>
+
+<nav class="scroll" aria-label="Sections">
+ <a href="#threads">Core ideas</a><a href="#katas">C katas</a><a href="#stm32">STM32</a><a href="#linux">Linux</a><a href="#freertos">FreeRTOS</a><a href="#gaps">Gap check</a><a href="#work">How to work</a>
+</nav>
+
+<main>
+<section class="band" id="threads">
+ <div class="wrap">
+  <div class="sec-head">
+   <h2>Seven rules show up in nearly every exercise</h2>
+   <p class="where">Learn these first. Most of the kit's traps break one of them, and interviewers ask about them because they cause real field bugs.</p>
+  </div>
+  <div class="threads">
+   <div class="thread"><h3>Wrap-safe time</h3><p>Tick counters overflow. Subtract, then compare: <code>(uint32_t)(now - start) &gt;= period</code>. Never <code>now &gt;= start + period</code>. Advance with <code>start += period</code> so the schedule doesn't drift.</p><p class="used">Kata 06, 07 · STM32 01, 02 · FreeRTOS 05</p></div>
+   <div class="thread"><h3>Unsigned underflow</h3><p><code>size_t</code> can't go negative: <code>len - 2</code> with <code>len = 1</code> is about 18 quintillion. Check <code>len &gt;= 2</code> first, then subtract.</p><p class="used">Kata 01, 04, 08, 09, 11 · Linux 04</p></div>
+   <div class="thread"><h3>Cast before shift</h3><p>A byte is promoted to a signed <code>int</code>, so <code>buf[0] &lt;&lt; 24</code> overflows when the byte is 0x80 or more. Write <code>(uint32_t)buf[0] &lt;&lt; 24</code>. Never shift by the type's full width.</p><p class="used">Kata 02, 05, 08, 12 · STM32 04</p></div>
+   <div class="thread"><h3>Read-modify-write</h3><p>To change one field: read once, clear the field, OR in the new value, write once. If an ISR touches the same register, use an atomic register (BSRR) or a critical section.</p><p class="used">Kata 05 · STM32 01, 02, 03</p></div>
+   <div class="thread"><h3>Sharing data with an ISR</h3><p><code>volatile</code> stops the compiler from caching a value. It doesn't make <code>x++</code> atomic or keep two stores in order. You also need a short critical section, a re-read loop, or one writer per index with acquire/release ordering.</p><p class="used">Kata 01, 12 · STM32 03, 04 · FreeRTOS 02</p></div>
+   <div class="thread"><h3>Never block where you can't</h3><p>ISRs, state machine steps and kernel spinlocks must not wait. Instead, hand the work over through a queue or notification, or check the clock and return.</p><p class="used">Kata 07 · FreeRTOS 02, 03 · Linux 04</p></div>
+   <div class="thread"><h3>Every return value counts</h3><p>A <code>write()</code> can take only some of the bytes, <code>copy_to_user</code> returns the bytes it could not copy, and <code>xQueueSendFromISR</code> can fail. Check each one and handle the partial case.</p><p class="used">Kata 11, 13 · Linux 04 · FreeRTOS 01, 02</p></div>
+  </div>
+ </div>
+</section>
+
+<section class="band dark" id="katas">
+ <div class="wrap">
+  <div class="sec-head">
+   <h2>C katas: the basics, tested on the laptop</h2>
+   <p class="where">Runs on the Mint laptop with gcc and make, under AddressSanitizer and UndefinedBehaviorSanitizer. Run <code>make</code> to test your code, <code>make diff</code> to compare it with the model answer. All solutions were checked on gcc.</p>
+  </div>
+
+  <article class="topic" id="k01"><h3><span class="n">01</span><span class="t">Ring buffer</span><label><input type="checkbox" data-t="k01">Read</label></h3>
+   <div><p class="k">This is the queue between a UART receive ISR (the producer) and the main loop (the consumer). The ISR is the only code that moves <code>head</code>, and the main loop is the only code that moves <code>tail</code>, so neither side needs a lock. One slot always stays empty so "full" and "empty" look different: 8 slots hold 7 bytes.</p></div>
+   <div><pre>data[head] = byte;      /* store first   */
+head = next;            /* then publish  */</pre><p class="trap"><b>Trap:</b> computing <code>next</code> without storing it, and <code>head - tail</code> underflowing after a wrap.</p><p class="ask">Ask yourself: what goes wrong if two ISRs at different priorities both call <code>rb_put</code>?</p></div>
+  </article>
+
+  <article class="topic" id="k02"><h3><span class="n">02</span><span class="t">Byte order</span><label><input type="checkbox" data-t="k02">Read</label></h3>
+   <div><p class="k">A protocol fixes the byte order on the wire, and the CPU has its own (Cortex-M and x86 are little-endian). Build and parse frames with shifts, never with <code>memcpy</code> or pointer casts. Shifts work on any CPU and at any alignment.</p></div>
+   <div><pre>buf[0] = (uint8_t)(v &gt;&gt; 24);              /* big-endian put */
+v = (uint32_t)buf[0] &lt;&lt; 24 | ...;         /* big-endian get */</pre><p class="trap"><b>Trap:</b> <code>(uint8_t)v &gt;&gt; 24</code> casts first, so the result is always 0. And <code>*(uint32_t*)&amp;buf[1]</code> is wrong twice: it ignores byte order and reads unaligned.</p></div>
+  </article>
+
+  <article class="topic" id="k03"><h3><span class="n">03</span><span class="t">CRC-16 and CRC-32</span><label><input type="checkbox" data-t="k03">Read</label></h3>
+   <div><p class="k">A CRC is the remainder of a polynomial division, computed bit by bit with shifts and XORs. Five parameters define a variant: width, polynomial, initial value, reflected or not, and final XOR. Always test against the check value, the CRC of <code>"123456789"</code>: 0x29B1 for CRC-16/CCITT-FALSE and 0xCBF43926 for CRC-32.</p></div>
+   <div><p class="trap"><b>Trap:</b> the wrong initial value or a missing final XOR (the check value catches both), and an update function that can't be fed in pieces.</p><p class="ask">Ask yourself: a lookup table costs 512 B to 1 KiB of flash. When is the bitwise loop the better choice?</p></div>
+  </article>
+
+  <article class="topic" id="k04"><h3><span class="n">04</span><span class="t">Frame check</span><label><input type="checkbox" data-t="k04">Read</label></h3>
+   <div><p class="k">A frame is the payload followed by a 2-byte CRC. The receiver must decide whether the frame is valid without ever reading outside the buffer, whatever <code>len</code> it is given. A 2-byte frame is legal: the payload is empty and the CRC of nothing is 0xFFFF.</p></div>
+   <div><pre>if (len &lt; 2) return false;      /* before len - 2 */
+if (out_size &lt; 2 || payload_len &gt; out_size - 2) ...</pre><p class="trap"><b>Trap:</b> <code>payload_len + 2 &gt; out_size</code> can wrap around. Move the arithmetic to the side that can't overflow.</p></div>
+  </article>
+
+  <article class="topic" id="k05"><h3><span class="n">05</span><span class="t">Register fields and BSRR</span><label><input type="checkbox" data-t="k05">Read</label></h3>
+   <div><p class="k">Peripheral registers pack several settings into one 32-bit word. To change one field, read the register once, clear the field, set the new value and write it back once. GPIO BSRR is write-only: a 1 in bits 0–15 sets that pin and a 1 in bits 16–31 resets it, with no read and no race.</p></div>
+   <div><pre>mask = ((1u &lt;&lt; w) - 1) &lt;&lt; shift;   /* w &lt; 32 ! */
+*reg = (*reg &amp; ~mask) | ((val &lt;&lt; shift) &amp; mask);</pre><p class="trap"><b>Trap:</b> <code>|=</code> without clearing first, <code>1u &lt;&lt; 32</code>, and <code>*bsrr |= bit</code>, which reads a write-only register.</p></div>
+  </article>
+
+  <article class="topic" id="k06"><h3><span class="n">06</span><span class="t">Tick timers and debounce</span><label><input type="checkbox" data-t="k06">Read</label></h3>
+   <div><p class="k">Non-blocking code never waits. It asks "has enough time passed since X?" against a 32-bit millisecond tick like <code>HAL_GetTick()</code>. A fake clock lets the test jump straight to the wrap at 0xFFFFFFFF, which takes 49.7 days on a real board. The debounce timer restarts on every bounce.</p></div>
+   <div><p class="trap"><b>Trap:</b> <code>start = now</code> instead of <code>start += period</code> (the schedule drifts), and <code>&gt;</code> instead of <code>&gt;=</code> (one tick late).</p><p class="ask">Ask yourself: if the main loop stalls for 1.3 s, how many times in a row does <code>every_500ms</code> fire? Is that right for a heartbeat LED?</p></div>
+  </article>
+
+  <article class="topic" id="k07"><h3><span class="n">07</span><span class="t">Non-blocking state machine</span><label><input type="checkbox" data-t="k07">Read</label></h3>
+   <div><p class="k">A gas sampling cycle: purge, open the valve, wait for the sensor, and go to a fault on timeout. <code>sm_step()</code> runs from the main loop, makes at most one transition, sets every output, and returns. Outputs come from the state alone (a Moore machine), which keeps it easy to test.</p></div>
+   <div><pre>while (1) { read_inputs(&amp;in); sm_step(&amp;sm,&amp;in,&amp;out);
+            write_outputs(&amp;out); other_work(); }</pre><p class="trap"><b>Trap:</b> not recording the entry time on a transition, and letting <code>sensor_ready</code> win over abort.</p></div>
+  </article>
+
+  <article class="topic" id="k08"><h3><span class="n">08</span><span class="t">Firmware image check and A/B rollback</span><label><input type="checkbox" data-t="k08">Read</label></h3>
+   <div><p class="k">Before writing a field update, check that the image is complete, meant for this hardware, uncorrupted and not an unwanted downgrade. Write it to the <em>inactive</em> slot and count boot attempts. If the new firmware never confirms itself, the bootloader rolls back.</p></div>
+   <div><p class="trap"><b>Trap:</b> trusting <code>hw_id</code> or <code>payload_len</code> before the header CRC has passed, and <code>24 + payload_len</code> wrapping on the Zynq's 32-bit <code>size_t</code>.</p><p class="ask">Ask yourself: a CRC catches corruption but not tampering. What would you add, and where does the key live?</p></div>
+  </article>
+
+  <article class="topic" id="k09"><h3><span class="n">09</span><span class="t">Modbus RTU, function 0x03</span><label><input type="checkbox" data-t="k09">Read</label></h3>
+   <div><p class="k">This is the serial protocol of industrial gear on RS-485. A master polls slaves by address, and function 0x03 reads a block of 16-bit holding registers. One frame uses two byte orders: register data is big-endian, while the CRC (CRC-16/MODBUS) goes low byte first.</p></div>
+   <div><pre>req  11 03 00 6B 00 03 76 87
+resp 11 03 06 AE41 5652 4340 49 AD
+exc  11 83 02 C1 34       (func | 0x80)</pre><p class="trap"><b>Trap:</b> trusting the reply's byte count without checking the real length, and allowing slave 0 or more than 125 registers.</p></div>
+  </article>
+
+  <article class="topic" id="k10"><h3><span class="n">10</span><span class="t">Fixed-point sensor maths</span><label><input type="checkbox" data-t="k10">Read</label></h3>
+   <div><p class="k">This converts ADC counts to mV, ppm or °C in integers, as you would on an MCU without an FPU. Multiply before you divide, use 64-bit intermediates where a product can pass 2³¹, round rather than truncate (negative numbers too), and saturate instead of wrapping. Q15 stores −1 to just under +1 in an <code>int16_t</code>.</p></div>
+   <div><pre>mv = raw * 3300 / 4095;     /* not raw/4095*3300 */
+q15: -1 x -1 = +1  -&gt;  saturate to 0x7FFF</pre><p class="ask">Ask yourself: why is a wrapped value worse than a saturated one in a control loop?</p></div>
+  </article>
+
+  <article class="topic" id="k11"><h3><span class="n">11</span><span class="t">Partial read() and write()</span><label><input type="checkbox" data-t="k11">Read</label></h3>
+   <div><p class="k">On pipes, sockets and serial ports, <code>write(fd, buf, 100)</code> may take only 37 bytes. A signal can cause <code>-1</code> with <code>EINTR</code>. <code>read()</code> returning 0 means end of file. Daemons need loops that handle all three cases.</p></div>
+   <div><pre>write(fd, buf, 100) -&gt; 100  all of it
+                    -&gt;  37  only part: call again
+                    -&gt;  -1  EINTR: nothing written, retry
+                    -&gt;  -1  EPIPE/EIO: real error
+read(...)           -&gt;   0  end of file, stop</pre><p class="trap"><b>Trap:</b> not moving the buffer pointer after a partial write, and treating <code>EINTR</code> as a real error.</p></div>
+  </article>
+
+  <article class="topic" id="k12"><h3><span class="n">12</span><span class="t">Data shared with an interrupt</span><label><input type="checkbox" data-t="k12">Read</label></h3>
+   <div><p class="k">This kata covers three plans. (1) A critical section: save the interrupt state, copy and reset, then restore the saved state rather than simply enabling interrupts. (2) A 64-bit timer read in two halves: read HI, LO, then HI again, and retry if HI changed. (3) A lock-free single-producer queue: write the data, then publish the index with <code>memory_order_release</code>, and read the index with <code>acquire</code>. A SIGALRM handler stands in for the ISR, and ThreadSanitizer catches races.</p></div>
+   <div><p class="trap"><b>Trap:</b> a plain <code>irq_enable()</code> at the end, which breaks a caller's critical section, and <code>hi &lt;&lt; 32</code> without casting <code>hi</code> to 64 bits first.</p><p class="ask">Ask yourself: on the dual-core Zynq, why isn't <code>local_irq_save</code> enough? Look up <code>spin_lock_irqsave</code>.</p></div>
+  </article>
+
+  <article class="topic" id="k13"><h3><span class="n">13</span><span class="t">Bug hunt with tools</span><label><input type="checkbox" data-t="k13">Read</label></h3>
+   <div><p class="k">The code is finished and compiles cleanly, but it has four bugs. Find each one with the named tool, not by reading. <b>strace</b> shows which path was really opened. A <b>gdb watchpoint</b> (<code>watch -l</code>) catches the write that corrupts a setting. <b>valgrind --track-fds</b> finds leaked file descriptors. <b>addr2line</b> turns a fault address into a source line.</p></div>
+   <div><p class="trap"><b>Trap:</b> fixing the crash the obvious way adds a file descriptor leak.</p><p class="ask">Ask yourself: why must you keep the ELF file of every firmware version you ship?</p></div>
+  </article>
+
+  <article class="topic" id="k14"><h3><span class="n">14</span><span class="t">Startup code, memory sections, stack painting</span><label><input type="checkbox" data-t="k14">Read</label></h3>
+   <div><p class="k">From reset to <code>main()</code>: the vector table supplies the initial SP and the address of <code>Reset_Handler</code>. The startup code then copies <code>.data</code> from flash to RAM and zeroes <code>.bss</code>. <code>const</code> data sits in flash, <code>.data</code> costs flash <em>and</em> RAM, and zero-initialised globals go to <code>.bss</code>. To measure stack use, fill the stack with a pattern ("paint" it) and count how many words are still untouched.</p></div>
+   <div><pre>} &gt;RAM AT&gt; FLASH   /* runs in RAM, stored in flash */
+flash = text + data;  RAM = data + bss + stack + heap</pre><p class="trap"><b>Trap:</b> <code>&lt;=</code> on the end symbols, and <code>memcpy</code> of <code>edata - sdata</code>: pointer subtraction counts words, not bytes.</p></div>
+  </article>
+ </div>
+</section>
+
+<section class="band" id="stm32">
+ <div class="wrap">
+  <div class="sec-head">
+   <h2>STM32: the same ideas on a chip with no OS</h2>
+   <p class="where">Runs on the STM32H735G-DK (Cortex-M7, 64 MHz). Registers only, no HAL. <code>make flash</code> over the on-board ST-LINK, then read the PASS/FAIL lines in <code>picocom</code>. These builds compile cleanly but haven't run on a board yet.</p>
+  </div>
+
+  <article class="topic" id="s01"><h3><span class="n">01</span><span class="t">Blinky from registers, SysTick tick</span><label><input type="checkbox" data-t="s01">Read</label></h3>
+   <div><p class="k">Turn on the GPIO port's clock in <code>RCC-&gt;AHB4ENR</code>, set two pins to output in <code>MODER</code>, and drive them through <code>BSRR</code>. The LEDs are active low. SysTick counts from LOAD down to 0, so <code>LOAD = 64 MHz / 1000 − 1</code> gives a 1 ms tick, and the handler increments a <code>volatile</code> counter.</p></div>
+   <div><p class="trap"><b>Trap:</b> forgetting the clock (register writes are ignored), <code>MODER = 0x50</code> (changes every pin), <code>LOAD = 64000</code> (tick slightly slow).</p><p class="ask">Ask yourself: on a battery product, what replaces a busy main loop? Look up <code>__WFI()</code>.</p></div>
+  </article>
+
+  <article class="topic" id="s02"><h3><span class="n">02</span><span class="t">Button: debounce, short and long press</span><label><input type="checkbox" data-t="s02">Read</label></h3>
+   <div><p class="k">Read PC13 with a pull-down, debounce it for 20 ms, tell a short press from a long one (800 ms), and step through LED modes. The logic functions take <code>now_ms</code> and the input as arguments: hardware stays at the edges and logic in the middle, so it can be tested off the chip.</p></div>
+   <div><p class="trap"><b>Trap:</b> <code>GPIOC-&gt;MODER = 0</code> turns the LED pins into inputs too, a long press also sends SHORT on release, and <code>mode + 1</code> arithmetic on an enum.</p></div>
+  </article>
+
+  <article class="topic" id="s03"><h3><span class="n">03</span><span class="t">UART receive interrupt</span><label><input type="checkbox" data-t="s03">Read</label></h3>
+   <div><p class="k">At 115200 baud a byte arrives every 87 µs, and the USART holds only one. The RXNE interrupt puts each byte into kata 01's ring buffer. The main loop feeds a line editor and a small command shell. The <code>busy</code> command shows that typing during a 3 s stall loses nothing.</p></div>
+   <div><p class="trap"><b>Trap:</b> forgetting <code>NVIC_EnableIRQ</code>, writing <code>CR1 = ...</code> instead of <code>|=</code>, and not clearing the overrun flag ORE (the IRQ fires forever and the board looks hung).</p></div>
+  </article>
+
+  <article class="topic" id="s04"><h3><span class="n">04</span><span class="t">ISR-shared data on real timers</span><label><input type="checkbox" data-t="s04">Read</label></h3>
+   <div><p class="k">This is kata 12 on hardware. TIM6 fires 20,000 times a second. The critical section saves PRIMASK, disables interrupts, then restores the saved value. A 64-bit microsecond clock is built from 16-bit TIM2 plus a wrap counter. The hardware flag <code>UIF</code> covers the gap between the counter wrapping and the ISR running.</p></div>
+   <div><p class="trap"><b>Trap:</b> <code>(uint64_t)(wraps &lt;&lt; 16)</code> shifts in 32 bits first, and clearing UIF in the reader steals the wrap from the ISR.</p><p class="ask">Ask yourself: PRIMASK blocks every interrupt. When would you use BASEPRI instead?</p></div>
+  </article>
+
+  <article class="topic" id="s05"><h3><span class="n">05</span><span class="t">HardFault handler</span><label><input type="checkbox" data-t="s05">Read</label></h3>
+   <div><p class="k">On a fault the CPU pushes r0–r3, r12, lr, pc and xPSR. The stacked pc shows <em>where</em> the fault happened, and CFSR, HFSR, BFAR and MMFAR show <em>why</em>. Print a report, then run <code>arm-none-eabi-addr2line</code> on the pc. You also set a DWT hardware watchpoint from gdb through OpenOCD.</p></div>
+   <div><p class="trap"><b>Trap:</b> writing the handler entry in plain C (the frame pointer ends up wrong), reading BFAR without checking its VALID bit, and calling <code>printf</code> in the handler.</p><p class="ask">Ask yourself: on this chip address 0 is RAM, so <code>*NULL = x</code> doesn't fault. What would make it fault?</p></div>
+  </article>
+
+  <article class="topic" id="s06"><h3><span class="n">06</span><span class="t">Memory map and real stack use</span><label><input type="checkbox" data-t="s06">Read</label></h3>
+   <div><p class="k">The stack is a fixed 8 KB in DTCM, and an overflow silently overwrites whatever lies below it. Classify addresses with the linker symbols, paint the stack, and measure the high-water mark while <code>dig()</code> recurses. This is the same technique as FreeRTOS's <code>uxTaskGetStackHighWaterMark</code>.</p></div>
+   <div><p class="trap"><b>Trap:</b> painting over your own stack frame, comparing pointers to different objects (compare <code>uintptr_t</code> values instead), and writing <code>_sdata</code> when you mean <code>&amp;_sdata</code>.</p></div>
+  </article>
+ </div>
+</section>
+
+<section class="band dark" id="linux">
+ <div class="wrap">
+  <div class="sec-head">
+   <h2>Embedded Linux: from user space down to a driver</h2>
+   <p class="where">Runs on the MicroZed (Zynq-7000, two Cortex-A9 cores), Buildroot, BusyBox init. Cross-compiled on the laptop and copied over with <code>make push</code>. Not compiled for ARM yet, so expect to fix the first build.</p>
+  </div>
+
+  <article class="topic" id="l01"><h3><span class="n">01</span><span class="t">XADC through IIO sysfs</span><label><input type="checkbox" data-t="l01">Read</label></h3>
+   <div><p class="k">The IIO framework creates a folder for each ADC device and a text file for each value. Reading a file triggers a hardware read at that moment. Find the device by its <code>name</code> file, never by assuming <code>iio:device0</code>. The rule is value = (raw + offset) × scale, in m°C or mV.</p></div>
+   <div><pre>(2600 + -2219) x 123.04 = 46879 m°C = 46.9 °C</pre><p class="trap"><b>Trap:</b> comparing <code>"xadc\n"</code> with <code>"xadc"</code>, and parsing the decimal scale with <code>atoi</code>.</p></div>
+  </article>
+
+  <article class="topic" id="l02"><h3><span class="n">02</span><span class="t">GPIO with libgpiod and poll()</span><label><input type="checkbox" data-t="l02">Read</label></h3>
+   <div><p class="k">A program requests GPIO lines from <code>/dev/gpiochip0</code>, and only one owner can hold a line. Blink LED D3, then wait for PB1 edges with <code>poll()</code> on the event file descriptor. The program sleeps without using the CPU and reads kernel timestamps. The board has libgpiod v1, and v2 is shown for comparison.</p></div>
+   <div><p class="trap"><b>Trap:</b> forgetting <code>S30myled stop</code> (EBUSY, because the driver owns the lines), and counting one rising edge as one press when the button bounces.</p></div>
+  </article>
+
+  <article class="topic" id="l03"><h3><span class="n">03</span><span class="t">Init script and respawn</span><label><input type="checkbox" data-t="l03">Read</label></h3>
+   <div><p class="k">BusyBox init reads <code>/etc/inittab</code>, then <code>rcS</code> runs each <code>S??*</code> script in name order. You write <code>S92practice</code> with start, stop and status, a pid file and <code>start-stop-daemon</code>. Then you try an inittab <code>respawn</code> line, which makes init restart the daemon when it dies.</p></div>
+   <div><p class="trap"><b>Trap:</b> <code>start-stop-daemon -x</code> on a shell script never matches, a daemon that forks under respawn ends up with many copies, and logs go to <code>/var/log/messages</code>, not <code>journalctl</code>.</p></div>
+  </article>
+
+  <article class="topic" id="l04"><h3><span class="n">04</span><span class="t">Misc character driver</span><label><input type="checkbox" data-t="l04">Read</label></h3>
+   <div><p class="k">The kernel module creates <code>/dev/practice</code>, a 64-byte buffer. You write its read and write functions: copy with <code>copy_to_user</code> and <code>copy_from_user</code>, which return the number of bytes <em>not</em> copied. Move <code>*ppos</code>, return 0 at end of file, and protect the buffer with a mutex (not a spinlock, because the copies may sleep).</p></div>
+   <div><p class="trap"><b>Trap:</b> not moving <code>*ppos</code> (<code>cat</code> never stops), returning 0 from write (the caller retries forever), and <code>len - *ppos</code> underflowing.</p></div>
+  </article>
+
+  <article class="topic" id="l05"><h3><span class="n">05</span><span class="t">Platform driver and device tree</span><label><input type="checkbox" data-t="l05">Read</label></h3>
+   <div><p class="k">At boot, every device tree node with a <code>compatible</code> property (and no <code>status = "disabled"</code>) becomes a platform device. Your driver's <code>of_match_table</code> binds to <code>"fabio,practice"</code>. <code>probe()</code> reads the properties and exposes them in sysfs. Then you break the match from both sides to see what happens.</p></div>
+   <div><p class="trap"><b>Trap:</b> naming the driver the same as the node lets it bind by name anyway, a typo in <code>compatible</code> fails silently, and an edited <code>.dtb</code> can be lost if you skip <code>sync; umount</code>.</p></div>
+  </article>
+ </div>
+</section>
+
+<section class="band" id="freertos">
+ <div class="wrap">
+  <div class="sec-head">
+   <h2>FreeRTOS: tasks instead of one big loop</h2>
+   <p class="where">Runs on the laptop with the FreeRTOS POSIX port, so no board is needed. The tick hook stands in for an ISR. This track has never been compiled against the real kernel, so expect to fix a build error or two.</p>
+  </div>
+
+  <article class="topic" id="f01"><h3><span class="n">01</span><span class="t">Tasks, priorities, vTaskDelay</span><label><input type="checkbox" data-t="f01">Read</label></h3>
+   <div><p class="k">The highest-priority READY task runs. A task that blocks with <code>vTaskDelay</code> gives up the CPU, while a busy-wait starves every task below it. You watch HIGH preempt LOW in the middle of LOW's work.</p></div>
+   <div><p class="trap"><b>Trap:</b> returning from a task function, <code>vTaskDelay(100)</code> without <code>pdMS_TO_TICKS</code> (that's ticks, not ms), and giving the stack size in bytes (it's in words).</p></div>
+  </article>
+
+  <article class="topic" id="f02"><h3><span class="n">02</span><span class="t">Queue from an ISR</span><label><input type="checkbox" data-t="f02">Read</label></h3>
+   <div><p class="k">The ISR grabs a sample and copies it into a queue with <code>xQueueSendFromISR</code>, then calls <code>portYIELD_FROM_ISR(woken)</code> so a higher-priority task runs straight away. A task blocks on <code>xQueueReceive</code>. If the queue is full the ISR can't wait: the sample is lost and should be counted.</p></div>
+   <div><p class="trap"><b>Trap:</b> calling a non-FromISR API in an ISR, not initialising <code>woken = pdFALSE</code>, and setting an NVIC priority above <code>configMAX_SYSCALL_INTERRUPT_PRIORITY</code>.</p></div>
+  </article>
+
+  <article class="topic" id="f03"><h3><span class="n">03</span><span class="t">Mutex and priority inheritance</span><label><input type="checkbox" data-t="f03">Read</label></h3>
+   <div><p class="k">Two tasks share a slow UART. A mutex keeps each line whole. While a high-priority task waits, the holder inherits its priority, so a medium task can't stretch the wait (priority inversion, as on Mars Pathfinder). A binary semaphore has no owner, so it gives no inheritance.</p></div>
+   <div><p class="trap"><b>Trap:</b> an early return without giving the mutex back, taking two mutexes in different orders (deadlock), and using a mutex in an ISR.</p></div>
+  </article>
+
+  <article class="topic" id="f04"><h3><span class="n">04</span><span class="t">Task notifications</span><label><input type="checkbox" data-t="f04">Read</label></h3>
+   <div><p class="k">Every task has a built-in 32-bit notification value. <code>vTaskNotifyGiveFromISR</code> adds 1 to it, and <code>ulTaskNotifyTake(pdTRUE, ...)</code> returns the count and clears it. Notifications are faster than a binary semaphore and don't lose bursts of events. The limit is one receiver, which must be known by its handle.</p></div>
+   <div><p class="ask">Ask yourself: when would a counting semaphore still be the better choice?</p></div>
+  </article>
+
+  <article class="topic" id="f05"><h3><span class="n">05</span><span class="t">vTaskDelay vs xTaskDelayUntil</span><label><input type="checkbox" data-t="f05">Read</label></h3>
+   <div><p class="k">A relative delay makes the real period work + delay, so the task drifts later every cycle. <code>xTaskDelayUntil(&amp;last, period)</code> wakes on fixed grid points. It returns <code>pdFALSE</code> when a cycle overran, which is your missed-deadline signal.</p></div>
+   <div><p class="trap"><b>Trap:</b> initialising <code>last_wake</code> long before the loop starts (the first cycles burst through at once), and ignoring the return value.</p></div>
+  </article>
+
+  <article class="topic" id="f06"><h3><span class="n">06</span><span class="t">Event-group software watchdog</span><label><input type="checkbox" data-t="f06">Read</label></h3>
+   <div><p class="k">Each worker sets its own bit. The watchdog task waits for <em>all</em> the bits, with a timeout, and kicks the hardware watchdog only when every worker has reported. On timeout the bits are not cleared automatically, so the watchdog must clear them itself.</p></div>
+   <div><p class="trap"><b>Trap:</b> kicking the IWDG from a timer ISR or from every task (it proves nothing), waiting for ANY bit instead of ALL, and using bits 24–31.</p></div>
+  </article>
+ </div>
+</section>
+
+<section class="band dark" id="gaps">
+ <div class="wrap">
+  <div class="sec-head">
+   <h2>Gap check: what an embedded job also expects</h2>
+   <p class="where">The kit covers the hard core well: interrupts, timing, memory, debugging, an RTOS and Linux drivers. What's missing is mostly the everyday peripheral buses, MCU flash and DMA, and the bench and process skills around the code.</p>
+  </div>
+  <div class="tally" id="tally"></div>
+  <div class="scroll">
+  <table class="stack">
+   <thead><tr><th>Area</th><th>Status</th><th>Where in the kit</th><th>To fill the gap</th></tr></thead>
+   <tbody id="gapRows"></tbody>
+  </table>
+  </div>
+  <p class="note" style="margin-top:14px">The rest of the repo also covers FPGA and Linux topics that sit outside <code>practice/</code>: <code>microzed/projects/</code> has AXI registers, a PL timer interrupt, AXI DMA loopback, a DMA data stream, a Buildroot package, an IIO ADC driver and a network stream. Count those toward DMA, Buildroot and networking once you've done them.</p>
+ </div>
+</section>
+
+<section class="band" id="work">
+ <div class="wrap">
+  <div class="sec-head">
+   <h2>How to work one exercise</h2>
+   <p class="where">Same loop for every track. Keep your answers on your own branch: <code>git switch -c my-answers</code>.</p>
+  </div>
+  <div class="threads">
+   <div class="thread"><h3>1. Read, then write</h3><p>Read the header and the README first. Fill in the TODOs in <code>exercise.c</code>, run <code>make</code>, and fix the code until every check passes. Don't edit the tests.</p></div>
+   <div class="thread"><h3>2. Answer out loud</h3><p>Answer the README's "Check yourself" questions as if you were in an interview. Then run <code>make diff</code> and look for edge cases you missed, not for matching style.</p></div>
+   <div class="thread"><h3>3. Self-review</h3><p>Before you call it done, try 0, 1, the maximum, full and one too many. Look at every unsigned subtraction, every wrap and every cast before a shift. Check that each computed value is stored and each return value is checked.</p></div>
+  </div>
+  <footer style="margin-top:28px"><p>Based on the READMEs in <code>Fuzzyvolt/microzed-linux/practice</code> (December 2026). References the kit recommends: Bootlin's free Embedded Linux and Kernel training materials, docs.kernel.org, <em>Mastering the FreeRTOS Real Time Kernel</em>, ST's RM0468 and PM0253, and the reveng CRC catalogue.</p></footer>
+ </div>
+</section>
+</main>
+
+<script>
+{
+const gaps=[
+ ['C for embedded: bits, endianness, fixed point, CRC','yes','Katas 02, 03, 05, 10','Add structs: padding, alignment, <code>__attribute__((packed))</code>, unions, bit-fields and why they aren\'t portable, function-pointer tables.'],
+ ['Interrupts and concurrency','yes','Kata 01, 12 · STM32 03, 04 · FreeRTOS 02','Read about NVIC priority grouping and interrupt latency on the M7.'],
+ ['Timing, state machines, non-blocking design','yes','Katas 06, 07 · STM32 01, 02 · FreeRTOS 05',''],
+ ['Startup, linker scripts, memory','yes','Kata 14 · STM32 06','Write a linker script region by hand for a <code>.noinit</code> crash log.'],
+ ['Debugging: gdb, watchpoints, fault analysis','yes','Kata 13 · STM32 05','Add a logic analyser to the toolbox (below).'],
+ ['RTOS fundamentals','yes','FreeRTOS 01–06','Then: software timers, stream/message buffers, static allocation, running FreeRTOS on the H735 itself.'],
+ ['Embedded Linux user space, init, logging','yes','Linux 01–03',''],
+ ['Kernel drivers and device tree','yes','Linux 04, 05','Next: interrupts in a driver (<code>request_irq</code>, threaded IRQs), <code>ioctl</code>, <code>poll</code>. Your <code>myled-irq</code> module does some of this.'],
+ ['UART and serial protocols','yes','STM32 03 · Kata 04, 09','Add RS-485 direction control and Modbus 3.5-character frame timing with the idle-line interrupt.'],
+ ['Firmware update and bootloaders','part','Kata 08 (slot choice only)','Write a minimal STM32 bootloader: check the image, set VTOR and MSP, jump to the app. Look at MCUboot.'],
+ ['Timers beyond the tick: PWM, input capture','part','STM32 04 uses timer interrupts','Dim an LED with PWM, measure a frequency with input capture.'],
+ ['Hardware watchdog','part','FreeRTOS 06 (software only)','Enable the IWDG, read the reset cause from RCC, log it at boot.'],
+ ['Unit testing and test doubles','part','Every kata uses fakes and its own check.h','Learn Unity/Ceedling or CppUTest, with mocks of the HAL. Run the tests on every commit (CI).'],
+ ['Build systems','part','Make throughout; Buildroot in the wider repo','CMake for firmware, and how STM32CubeIDE projects are structured. Yocto basics if a job uses it.'],
+ ['Vendor HAL and CubeMX','part','Registers only, on purpose','Redo STM32 01–03 with the HAL to see what it generates. Most STM32 jobs use it.'],
+ ['SPI and I²C','no','','Talk to a sensor breakout on the board\'s Arduino-style header: register reads, clock polarity and phase, I²C ACK/NACK and bus recovery.'],
+ ['CAN bus','no','','Frames, IDs and arbitration, bit timing, error states. The H7 has FDCAN; a USB-CAN adapter on the laptop lets you watch traffic.'],
+ ['ADC and DMA on the MCU','no','DMA appears only in the FPGA projects','ADC with timer trigger into a circular DMA buffer, half/full-transfer interrupts (a ring buffer in hardware).'],
+ ['Caches and DMA coherency (Cortex-M7)','no','Kata 12 touches barriers','The H735 has caches: clean before a DMA transmit, invalidate after a receive, or use an MPU region that isn\'t cached.'],
+ ['Internal flash and persistent settings','no','','Erase and program a sector, wear levelling, store settings with a CRC and version.'],
+ ['Low power','no','','Sleep, Stop and Standby modes, wake-up sources, measuring current.'],
+ ['Hardware and the bench','no','','Read a schematic and a datasheet\'s timing diagrams; use a scope and logic analyser on UART, SPI and I²C; pull-ups, open-drain, level shifting. You already do KiCad work, so build on that.'],
+ ['Code quality and safety','no','Compiler warnings and sanitizers only','Static analysis (cppcheck, clang-tidy), a MISRA C overview, code review habits.'],
+ ['Security','no','Kata 08 asks the question','Signed images, secure boot, debug port lock (RDP on STM32).']
+];
+const lab={yes:['Covered','p-yes'],part:['Partly','p-part'],no:['Not yet','p-no']};
+document.getElementById('gapRows').innerHTML=gaps.map(g=>`<tr><td><b>${g[0]}</b></td><td><span class="pill ${lab[g[1]][1]}">${lab[g[1]][0]}</span></td><td>${g[2]||'—'}</td><td>${g[3]||'—'}</td></tr>`).join('');
+const cnt=k=>gaps.filter(g=>g[1]===k).length;
+document.getElementById('tally').innerHTML=`<span><b>${cnt('yes')}</b>covered well</span><span><b>${cnt('part')}</b>partly</span><span><b>${cnt('no')}</b>not yet covered</span>`;
+
+const lanes=['C katas','STM32','Linux','FreeRTOS'],short=['C','MCU','Linux','RTOS'];
+const steps=[
+ {l:0,t:'01–05',d:'Ring buffer to registers',ids:['k01','k02','k03','k04','k05']},
+ {l:0,t:'13',d:'Bug hunt with tools',ids:['k13']},
+ {l:0,t:'06–07',d:'Timers, state machine',ids:['k06','k07']},
+ {l:1,t:'01–03',d:'Blinky, button, UART rx',ids:['s01','s02','s03']},
+ {l:2,t:'01–03',d:'XADC, GPIO, init script',ids:['l01','l02','l03']},
+ {l:0,t:'08–11',d:'FW, Modbus, maths, I/O',ids:['k08','k09','k10','k11']},
+ {l:0,t:'12, 14',d:'ISR data, startup',ids:['k12','k14']},
+ {l:1,t:'04–06',d:'ISRs, HardFault, stack',ids:['s04','s05','s06']},
+ {l:3,t:'01–06',d:'Tasks, queues, mutex',ids:['f01','f02','f03','f04','f05','f06']},
+ {l:2,t:'04–05',d:'Driver, device tree',ids:['l04','l05']}
+];
+let read={};
+try{read=JSON.parse(localStorage.getItem('sg-read')||'{}')}catch(e){read={}}
+const svg=document.getElementById('map');
+const draw=()=>{
+ const W=svg.clientWidth,H=svg.clientHeight;if(!W||!H)return;
+ const narrow=W<600;let pts=[],o='';
+ if(!narrow){
+  const L=96,R=24,T=18,B=30,lh=(H-T-B)/4,sx=(W-L-R)/10;
+  lanes.forEach((n,i)=>{const y=T+lh*(i+.5);o+=`<line x1="${L-8}" x2="${W-R}" y1="${y}" y2="${y}" stroke="var(--rule)"/><text x="0" y="${y+5}" font-size="14" fill="var(--ink)" font-weight="500">${n}</text>`});
+  pts=steps.map((s,i)=>[L+sx*(i+.5),T+lh*(s.l+.5)]);
+  let d=`M${pts[0][0]},${pts[0][1]}`;
+  for(let i=1;i<pts.length;i++){const[a,b]=pts[i-1],[c,e]=pts[i],m=(a+c)/2;d+=` H${m} V${e} H${c}`}
+  o+=`<path d="${d}" fill="none" stroke="var(--acc)" stroke-width="4" stroke-linejoin="round"/>`;
+  steps.forEach((s,i)=>{const[x,y]=pts[i],done=s.ids.every(t=>read[t]);o+=`<g class="st" tabindex="0" role="link" aria-label="Step ${i+1}: ${lanes[s.l]} ${s.t}, ${s.d}" data-to="${s.ids[0]}"><circle cx="${x}" cy="${y}" r="14" fill="${done?'var(--acc)':'var(--panel)'}" stroke="var(--ink)" stroke-width="2"/><text x="${x}" y="${y+5}" text-anchor="middle" font-size="13" font-weight="600" fill="var(--ink)" stroke="none">${i+1}</text><text x="${x}" y="${y+34}" text-anchor="middle" font-size="13" fill="var(--mute)">${s.t}</text></g>`});
+ }else{
+  const T=34,B=10,LW=Math.min(W*.42,170),cw=LW/4,rh=(H-T-B)/10;
+  short.forEach((n,i)=>{const x=cw*(i+.5);o+=`<line x1="${x}" x2="${x}" y1="${T-6}" y2="${H-B}" stroke="var(--rule)"/><text x="${x}" y="18" text-anchor="middle" font-size="13" font-weight="500" fill="var(--ink)">${n}</text>`});
+  pts=steps.map((s,i)=>[cw*(s.l+.5),T+rh*(i+.5)]);
+  let d=`M${pts[0][0]},${pts[0][1]}`;
+  for(let i=1;i<pts.length;i++){const[a,b]=pts[i-1],[c,e]=pts[i],m=(b+e)/2;d+=` V${m} H${c} V${e}`}
+  o+=`<path d="${d}" fill="none" stroke="var(--acc)" stroke-width="4" stroke-linejoin="round"/>`;
+  steps.forEach((s,i)=>{const[x,y]=pts[i],done=s.ids.every(t=>read[t]);o+=`<g class="st" tabindex="0" role="link" aria-label="Step ${i+1}: ${lanes[s.l]} ${s.t}" data-to="${s.ids[0]}"><circle cx="${x}" cy="${y}" r="12" fill="${done?'var(--acc)':'var(--panel)'}" stroke="var(--ink)" stroke-width="2"/><text x="${x}" y="${y+4.5}" text-anchor="middle" font-size="13" font-weight="600" fill="var(--ink)" stroke="none">${i+1}</text><text x="${LW+12}" y="${y-2}" font-size="14" font-weight="500" fill="var(--ink)">${lanes[s.l]} ${s.t}</text><text x="${LW+12}" y="${y+15}" font-size="13" fill="var(--mute)">${s.d}</text></g>`});
+ }
+ svg.innerHTML=o;
+};
+const mapRO=new ResizeObserver(draw);mapRO.observe(svg);
+const go=e=>{const g=e.target.closest('.st');if(g)document.getElementById(g.dataset.to).scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'})};
+svg.addEventListener('click',go);
+svg.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();go(e)}});
+const boxes=[...document.querySelectorAll('.topic input')];
+const sync=()=>{let n=0;boxes.forEach(b=>{b.checked=!!read[b.dataset.t];b.closest('.topic').classList.toggle('done',b.checked);if(b.checked)n++});document.getElementById('bar').style.width=(n/boxes.length*100)+'%';document.getElementById('cnt').textContent=`${n} of ${boxes.length} read`;draw()};
+boxes.forEach(b=>b.addEventListener('change',()=>{read[b.dataset.t]=b.checked;try{localStorage.setItem('sg-read',JSON.stringify(read))}catch(e){}sync()}));
+sync();
+}
+</script>
+</body>
