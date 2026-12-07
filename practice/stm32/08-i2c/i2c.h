@@ -118,7 +118,8 @@
  *     3. a STOP: SCL low, SDA low, wait, SCL high, wait, SDA high, wait
  *     4. i2c_init() again (pins back to I2C, peripheral reset)
  *   Returns I2C_OK if SDA reads high at the end of step 3, else I2C_BUS_STUCK.
- *   Half a bit at 100 kHz is 5 us: cycles_wait(I2C_HALF_BIT_CYCLES).
+ *   Half a bit at 100 kHz is 5 us: cycles_wait(I2C_HALF_BIT_CYCLES)
+ *   (cycles.h; main.c calls cycles_init() first).
  */
 #ifndef I2C_H
 #define I2C_H

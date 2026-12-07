@@ -63,7 +63,7 @@ native:
 
 clean:
 	for d in . solution; do \
-	  rm -f $$d/*.o $$d/*.ko $$d/*.mod $$d/*.mod.c $$d/.*.cmd $$d/modules.order $$d/Module.symvers; \
+	  rm -f $$d/*.o $$d/.module-common.o $$d/*.ko $$d/*.mod $$d/*.mod.c $$d/.*.cmd $$d/modules.order $$d/Module.symvers; \
 	done
 	rm -f pbtest pbtest_native
 
