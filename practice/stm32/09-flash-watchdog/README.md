@@ -75,6 +75,7 @@ Read the boot report, then press RESET a few times: the boot counter goes up, an
 - **D-cache.** This track runs with the caches off. With the D-cache on, the CPU can read stale data after an erase. Call `SCB_InvalidateDCache_by_Addr()` on the sector after erasing or programming (project 07 shows the D-cache).
 - **The debugger.** OpenOCD freezes the IWDG while the CPU is halted (`DBGMCU->APB4FZ1`, set when it connects), so you can sit at a breakpoint. Without that, the watchdog would reset the board under gdb.
 - **Wear.** A sector survives 10 000 erases. `main.c` erases sector 6 at every boot for its checks, but skips it after a watchdog or software reset, so a reset loop can't wear it out overnight.
+- **Project 11 shares sector 6.** Its slot B (0x08080000–0x080DFFFF) ends in sector 6, so running this project breaks slot B's image. Run `make flash` in `11-bootloader/` again to rewrite it.
 
 ## Check yourself
 1. Why test `PORRSTF` before `BORRSTF`? What would your device report after every power-on if you swapped them?

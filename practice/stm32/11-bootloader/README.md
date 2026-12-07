@@ -93,6 +93,8 @@ Both slots are now erased. The bootloader prints `empty (erased flash)` twice an
 
 The other targets: `make solution`, `make test-solution` and `make flash-solution` use `solution.c`; `make diff`, `make openocd` and `make gdb` work as in the other projects.
 
+Project 09 erases sector 6, the end of slot B, for its flash checks. If slot B shows `payload CRC wrong` after you've run 09, that's why: run `make flash` here again.
+
 ## Debugging the jump
 With `make openocd` running in one terminal, run `make gdb` in another. It loads the bootloader's symbols and both apps', so `break main` stops twice: in the bootloader, then in the app. To watch the jump itself:
 

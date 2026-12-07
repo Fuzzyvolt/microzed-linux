@@ -4,7 +4,11 @@ A platform driver `pbutton` for button PB1. The interrupt has two halves: a hard
 
 This is your `myled_irq` `/dev/mybutton`, rebuilt step by step, with three new things: a hard handler next to the thread, a spinlock instead of 04's mutex, and ioctl.
 
-TESTSTATUS
+Compiled, and run in an emulator, not on the board. What was checked (in the session that wrote it, no board, no Buildroot tree):
+- Starter and solution build with no warnings (`W=1`, `-Werror`, and `sparse`) against Linux 6.8 for 32-bit ARM (`multi_v7_defconfig`, which includes the Zynq), and against the x86-64 headers of 6.8 and 6.17. 6.12 itself (the board's linux-xlnx) was not available; the APIs used are the same in 6.8 and 6.17 (see "Version notes").
+- Both were **run** in QEMU (x86-64, 2 CPUs, Linux 6.8 with lockdep and `CONFIG_DEBUG_ATOMIC_SLEEP`), with a simulated GPIO line (`gpio-sim`) as the button and `driver_override` instead of a device tree node. Solution: the 10 selftest checks pass, presses, bounce, a full queue (`lost 4` after 20 presses), two readers and `od` of one event behave as described below, no lockdep or "sleeping in atomic" warnings. Starter: exactly the 8 selftest failures listed under "Expected output".
+- `pbtest.c` builds with no warnings (gcc `-Wall -Wextra`, laptop and ARM). `test.sh` and `add-button-node.sh` pass `sh -n` and shellcheck. `add-button-node.sh` was run on a `zynq-microzed.dtb` built from the 6.8 sources (no phandle on gpio0, so the script added one), not on your `system.dtb`.
+- Not tested: the real Zynq GPIO interrupt, real contact bounce, `test.sh` on the board, the `/proc/interrupts` line format. The first `make push` and `test.sh` on the board are the real test.
 
 ## Concept
 
@@ -308,10 +312,10 @@ all good
 
 === 3. press PB1 3 times: poll(), read(), event timestamps
 Press PB1 3 times (30 s).
-press   1  at 812.402117680 s            read 20.4 ms after the edge
-press   2  at 813.118930410 s  + 0.717 s  read 20.3 ms after the edge
+press   1  at 812.402117680 s            read 25.8 ms after the edge
+press   2  at 813.118930410 s  + 0.717 s  read 23.5 ms after the edge
 no press in 5 s, still waiting
-press   3  at 819.770215390 s  + 6.651 s  read 20.5 ms after the edge
+press   3  at 819.770215390 s  + 6.651 s  read 22.2 ms after the edge
 PASS  GET_COUNT matches the last event
 edges 7 for 3 presses, lost 0
 
@@ -344,7 +348,7 @@ test.sh: all checks passed
 ```
 
 Notes on the numbers:
-- "read 20.x ms after the edge": the event carries the time of the first edge (hard handler). The thread sleeps 20 ms before it queues it. That delay is the price of this debounce.
+- "read 2x ms after the edge": the event carries the time of the first edge (hard handler). The thread sleeps 20 ms before it queues it, and `msleep()` rounds up to whole timer ticks, so 20 to 30 ms. That delay is the price of this debounce.
 - `edges` counts every interrupt: press, release and bounce. At least 2 per press. More than 2 means bounce (exercise 02 showed it from user space).
 - Step 5, debounce 0: the thread reads the level right after the edge, while the contacts still bounce. A bounce can count as a press: presses 1 and 2 above, 50 µs apart, were one push. Your numbers depend on your button: maybe no double count at all in 5 presses. Try more.
 - Two presses within the 5 s `poll()` timeout give no "still waiting" line.
@@ -357,8 +361,8 @@ With the **starter** (nothing filled in): probe works and `/dev/pbutton` exists.
 2. Remove `IRQF_ONESHOT`. The thread sleeps 20 ms; what happens to the bounce edges during that sleep now? Does the press count change? Does `edge_ns` still hold the first edge's time when the thread reads it?
 3. In `read()`, use `spin_lock()` instead of `spin_lock_irq()`. Describe the sequence on one CPU that hangs the board. Why would it work almost every time in a test?
 4. Move `copy_to_user()` inside the locked part of `read()`. What can go wrong? (Which kernel option makes the kernel print a warning about it: `CONFIG_DEBUG_ATOMIC_SLEEP`.)
-5. Run `pbtest wait 2` in two SSH sessions and press 4 times. Who gets which press? `/dev/mybutton` gives every press to every reader (one counter per open file). Which do you want for a product with one consumer? With several?
-6. Press 20 times while nobody reads, then read. How many events come back, and what does `lost` say? This driver drops the newest event when the queue is full. When would you rather drop the oldest?
+5. Run `pbtest wait 2` in two SSH sessions and press 4 times. Who gets which press? `/dev/mybutton` gives every press to every reader (one counter per open file). Which do you want for a product with one consumer? With several? (`pbtest` assumes it is the only reader, so it prints "count jumped" here: expected.)
+6. Press 20 times while nobody reads, then read. How many events come back, and what does `lost` say? This driver drops the newest event when the queue is full. When would you rather drop the oldest? (`pbtest wait 16` then reports a FAIL: the counter says 20, the last event 16. Expected.)
 7. An unknown ioctl returns `-ENOTTY`. What does `perror()` print for it? Why not `-EINVAL`?
 8. `struct pbutton_event` has a `reserved` field. Remove it: how big is the struct on the 32-bit ARM board, on x86-64, and on 32-bit x86 (where a `u64` is 4-byte aligned)? Why does that matter for a format that user space and the kernel share?
 9. The event reaches your program 20 ms after the edge. How would you report a press within microseconds and still not count bounces? (Hint: accept the first edge, then ignore edges for N ms. Which half of the handler can do that alone?)

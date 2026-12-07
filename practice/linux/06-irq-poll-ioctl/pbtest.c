@@ -213,14 +213,22 @@ static int wait_presses(int wanted, int seconds)
 
 	printf("Press PB1 %d times (%d s).\n", wanted, seconds);
 	while (got < wanted) {
-		if (now_ns() - start > (uint64_t)seconds * 1000000000u) {
+		uint64_t elapsed_ms = (now_ns() - start) / 1000000u;
+		uint64_t left_ms = (uint64_t)seconds * 1000u;
+		int timeout_ms = POLL_TIMEOUT_MS;
+
+		if (elapsed_ms >= left_ms) {
 			printf("time is up\n");
 			break;
 		}
+		left_ms -= elapsed_ms;
+		if (left_ms < (uint64_t)timeout_ms)
+			timeout_ms = (int)left_ms;	/* do not wait past the end */
+
 		pfd.fd = fd;
 		pfd.events = POLLIN;
 		pfd.revents = 0;
-		ret = poll(&pfd, 1, POLL_TIMEOUT_MS);
+		ret = poll(&pfd, 1, timeout_ms);
 		if (ret < 0) {
 			if (errno == EINTR)
 				continue;
@@ -228,7 +236,8 @@ static int wait_presses(int wanted, int seconds)
 			break;
 		}
 		if (ret == 0) {
-			printf("no press in %d s, still waiting\n", POLL_TIMEOUT_MS / 1000);
+			if (timeout_ms == POLL_TIMEOUT_MS)
+				printf("no press in %d s, still waiting\n", POLL_TIMEOUT_MS / 1000);
 			continue;
 		}
 
