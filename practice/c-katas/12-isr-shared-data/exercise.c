@@ -2,7 +2,7 @@
  * Kata 12 - data shared with an interrupt. Your code goes here.
  * Read isr_shared.h (the three parts) and README.md first.
  *
- * Stuck? HINTS.md: a nudge for each part, then the steps.
+ * Stuck? Hints for each function: practice/visual/isr-shared-data.html, "Your turn".
  */
 #include "fake_hw.h"
 #include "isr_shared.h"

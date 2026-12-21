@@ -1,6 +1,6 @@
 # Kata 12: data shared with an interrupt
 
-**New to this topic?** Start with [`LESSON.md`](LESSON.md): a worked example you can run and change, then come back here.
+**Start here:** [`visual/isr-shared-data.html`](../../visual/isr-shared-data.html). One page with the picture, the example program explained line by line, practice questions, and hints for writing it yourself. Open it in a browser, on the laptop or the phone.
 
 An interrupt can stop the main loop between any two instructions, even in the middle of `x++` (load, add, store). Any data that both the ISR and the main loop touch needs a plan. This kata practises the three usual plans:
 
@@ -32,7 +32,7 @@ In `exercise.c`:
 
 The rules and pictures are in `isr_shared.h`.
 
-Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
+Stuck? The page has a hint for each function, then the steps: "Your turn", then "Write it".
 
 ## Run
 ```bash

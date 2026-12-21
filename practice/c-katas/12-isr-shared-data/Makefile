@@ -6,7 +6,7 @@
 #
 #   make            both, with your exercise.c
 #   make solution   both, with the model solution.c
-#   make example    the worked example of LESSON.md, with ThreadSanitizer
+#   make example    the worked example of practice/visual/isr-shared-data.html
 #   make diff       your exercise.c next to solution.c
 #   make SAN= TSAN= without any sanitizer (faster, hides the bugs this kata is about)
 
@@ -40,7 +40,7 @@ solution:
 	@rc=0; $(RUN) ./test_irq_solution || rc=1; echo; $(RUN) ./test_queue_solution || rc=1; exit $$rc
 
 example:
-	$(CC) $(CFLAGS) $(TSAN) -o run_example example.c
+	$(CC) $(CFLAGS) $(SAN) -o run_example example.c
 	$(RUN) ./run_example
 
 diff:
