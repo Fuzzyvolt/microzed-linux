@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ring buffer playground</title>
+<meta name="claude:search" content="An interactive lesson on the ring buffer (circular buffer, FIFO queue) used in embedded C. You tap to write and read bytes on a large ring, run a small C function line by line, break it on purpose, watch a busy main loop lose data, and answer practice questions by tapping slots. Dark grey page with coral and blue pointers.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Mono:wght@500;700&family=Red+Hat+Text:wght@400;600&display=swap">
+<link rel="stylesheet" href="kit.css">
+</head>
+<body>
+<header class="in"><h1>Ring buffer</h1><p>Goes with C kata 01</p></header>
+<nav class="in" id="nav" aria-label="Parts of the lesson"></nav>
+<main class="in" id="main"></main>
+<script src="kit.js"></script>
+<script>
+{
+const { ring, cells, prog, btn, row, slider, rnd } = Kit;
+const TEMPS = [20, 22, 24, 26, 30, 32, 31, 28, 25, 23], LETTERS = 'HELLOWORLDRINGBUFFER';
+const letter = k => LETTERS[k % LETTERS.length], blank = n => Array(n).fill('');
+const after = (i, n) => (i + 1) % n, waiting = s => (s.head - s.tail + s.cells.length) % s.cells.length;
+const both = s => [{ name: 'head', kind: 'write', at: s.head }, { name: 'tail', kind: 'read', at: s.tail }];
+
+/* ---------- one position: add() runs line by line ---------- */
+const ADD = ['void add(int temperature)', '{', '    readings[next] = temperature;', '    next = next + 1;', '    if (next == 4) {', '        next = 0;', '    }', '}'];
+const adder = say => ({ cells: blank(4), next: 0, k: 0, temp: null, limit: 100, last: -1, say });
+/* Runs one line. Returns true when the function is finished. */
+function step(s, wrap) {
+  if (s.last === -1) {
+    const t = s.temp = TEMPS[s.k++ % TEMPS.length], old = s.cells[s.next]; s.last = 2;
+    if (s.next < 4) { s.cells[s.next] = t; s.say = `${t} goes into slot ${s.next}.` + (old === undefined || old === '' ? '' : ` The ${old} that was there is gone. It was the oldest.`); }
+    else if (s.next === 4) { s.limit = t; s.say = `There is no slot 4. The ${t} lands on the variable behind the array: limit was 100, now it’s ${t}. C gives no error.`; }
+    else s.say = `readings[${s.next}] is even further away. Whatever lives there is overwritten too.`;
+  } else if (s.last === 2) {
+    s.next++; s.last = 3; s.say = `next moves on to ${s.next}.` + (s.next >= 4 ? wrap ? ' That’s past the last slot.' : ' Nothing stops it.' : '');
+    return !wrap;
+  } else if (s.last === 3) {
+    s.last = 4; s.say = s.next === 4 ? 'Is next equal to 4? Yes.' : `Is next equal to 4? No, it’s ${s.next}, so the function is done.`;
+    return s.next !== 4;
+  } else if (s.last === 4) { s.next = 0; s.last = 5; s.say = 'next goes back to 0. That’s all it takes to make a ring.'; return true; }
+  return false;
+}
+const adding = wrap => ({
+  line(s) { if (s.done) { s.done = false; s.last = -1; } s.done = step(s, wrap); },
+  add(s) {
+    if (s.done) { s.done = false; s.last = -1; }
+    const from = s.next; while (!step(s, wrap)); s.done = false; s.last = -1;
+    if (from > 4) s.say = 'Still writing, further and further past the array. Tap “Start again”.';
+    else if (from === 4) s.say = `${s.temp} was written to slot 4, which doesn’t exist. It landed on limit, so your alarm limit is now ${s.temp}. C gave no error.`;
+    else s.say = `${s.temp} is stored, and next is now ${s.next}.` + (s.next === 4 ? ' There is no slot 4. Add one more.' : s.k === 4 ? ' All four slots are full, and next is back at the start.' : s.k > 4 ? ' The oldest reading was replaced.' : '');
+  }
+});
+const addButtons = row(btn('add', 'Add a reading', 'w'), btn('line', 'Run one line')) + row(btn('reset', 'Start again'));
+const vars = s => `<p class="mono">next = ${s.next}<br>temperature = ${s.temp ?? '?'}</p>`;
+const codeLine = s => s.last < 0 ? 'add() is not running' : ADD[s.last].trim();
+
+/* ---------- two positions ---------- */
+const empty = (say, more) => ({ cells: blank(8), head: 0, tail: 0, k: 0, lost: 0, say, line: 'head = 0;  tail = 0;', ...more });
+function read(s) {
+  const at = s.tail, c = s.cells[at]; s.cells[at] = ''; s.tail = after(at, 8); s.line = 'byte = data[tail];';
+  s.say = `“${c}” comes out of slot ${at}, then tail moves to ${s.tail}. The slot is free again.`;
+}
+function write(s) {
+  const at = s.head, c = letter(s.k++); s.cells[at] = c; s.head = after(at, 8); s.line = 'data[head] = byte;';
+  s.say = `“${c}” goes into slot ${at}, then head moves to ${s.head}.`;
+}
+const isFull = s => after(s.head, 8) === s.tail;
+const count = s => ({ mid: String(waiting(s)), sub: 'waiting' });
+
+/* One moment of the serial port simulation. Returns how long to wait before the next one. */
+function moment(s) {
+  if (s.drain) { if (s.head === s.tail) { s.drain = false; s.since = 0; } else { s.cells[s.tail] = ''; s.tail = after(s.tail, s.n); } }
+  else {
+    s.got++; s.since++; const c = letter(s.k++);
+    if (after(s.head, s.n) === s.tail) s.lost++; else { s.cells[s.head] = c; s.head = after(s.head, s.n); }
+    if (s.since >= s.busy) s.drain = true;
+  }
+  return s.drain ? 260 : 520;
+}
+
+const memory = '<h2>In memory it’s a straight row</h2>';
+
+Kit.lesson({ parts: [
+  { id: 'see-it', name: 'See it', steps: [
+    { id: 'one', name: 'One position',
+      init: () => adder('Four slots, and temperatures that never stop coming. Tap “Add a reading” five times and watch the fifth one.'),
+      view(s) {
+        const m = [{ name: 'next', kind: 'write', at: s.next }];
+        return { pic: ring({ cells: s.cells, marks: m, mid: String(s.next), sub: 'next' }), say: s.say, line: codeLine(s), ctl: addButtons,
+          low: `<section>${memory}${cells({ cells: s.cells, marks: m })}<p>There is no ring in the chip. It’s an array of four, plus one number that says where to write next.</p></section><section><h2>The code</h2>${prog(ADD, s.last)}${vars(s)}</section>` };
+      },
+      on: adding(true) },
+    { id: 'two', name: 'Two positions',
+      init: () => empty('Now someone also takes data out. Coral writes at head, blue reads at tail. Write a few bytes, then read them back.'),
+      view: s => ({ pic: ring({ cells: s.cells, marks: both(s), ...(s.head === s.tail ? { mid: 'Empty' } : isFull(s) ? { mid: 'Full', sub: '7 waiting' } : count(s)) }), say: s.say, line: s.line,
+        ctl: row(btn('put', 'Write a byte', 'w'), btn('get', 'Read a byte', 'r')) + row(btn('fill', 'Fill it up'), btn('reset', 'Start again')),
+        low: `<section>${memory}${cells({ cells: s.cells, marks: both(s) })}<p>${s.lost ? `Bytes refused so far: ${s.lost}.` : 'head is the slot to write next, tail is the slot to read next.'}</p></section><section><h2>Three rules</h2><ul><li><b>Empty:</b> head and tail are on the same slot.</li><li><b>Full:</b> the slot after head is tail. One slot always stays unused, so 8 slots hold 7 bytes.</li><li><b>One owner each:</b> only the writer moves head, only the reader moves tail. That’s why an interrupt and the main loop can share the ring.</li></ul></section>` }),
+      on: {
+        put(s) { if (isFull(s)) { s.lost++; s.line = 'return false;'; s.say = `Full: the slot after head is tail. “${letter(s.k++)}” is refused, and the bytes already waiting are safe.`; } else write(s); },
+        get(s) { if (s.head === s.tail) { s.line = 'return false;'; s.say = 'Empty: head and tail are on the same slot. There’s nothing to read, and tail stays where it is.'; } else read(s); },
+        fill(s) { while (!isFull(s)) write(s); s.say = 'Seven bytes in eight slots, and that’s full. Now try to write one more.'; }
+      } }
+  ] },
+
+  { id: 'break-it', name: 'Break it', steps: [
+    { id: 'wrap', name: 'Delete the wrap',
+      init: () => adder('The “if” is gone, so next never goes back to 0. Add five readings. Behind the array sits another variable: an alarm limit.'),
+      view: s => ({ pic: cells({ cells: s.cells, marks: [{ name: 'next', kind: 'write', at: s.next }], extra: { text: s.limit, name: 'limit', broken: s.limit !== 100 } }), say: s.say, line: codeLine(s), ctl: addButtons,
+        low: `<section><h2>The code</h2>${prog(ADD, s.last, [4, 5, 6])}${vars(s)}</section><section><h2>Why it’s a nasty bug</h2><p>The array code looks fine, and the program keeps running. The alarm is what misbehaves, in a completely different place.</p><p>What really sits behind an array depends on the compiler. It could be a variable, a pointer or nothing important, so the symptom changes from build to build.</p></section>` }),
+      on: adding(false) },
+    { id: 'slot', name: 'Use every slot',
+      init: () => empty('Keeping one slot empty looks like a waste, so let’s use all eight. Tap “Fill it up” and look at the two pointers.', { full: false, lied: false }),
+      view: s => ({ pic: ring({ cells: s.cells, marks: both(s), broken: s.lied, ...(s.full ? { mid: '?', sub: 'empty or full' } : s.head === s.tail ? { mid: 'Empty' } : count(s)) }), say: s.say, line: s.line,
+        ctl: row(btn('put', 'Write a byte', 'w', { off: s.full }), btn('get', 'Read a byte', 'r')) + row(btn('fill', 'Fill it up', '', { off: s.full }), btn('reset', 'Start again')),
+        low: `<section>${memory}${cells({ cells: s.cells, marks: both(s), broken: s.lied })}<p>The code can’t see the letters. All it has is two numbers: head = ${s.head} and tail = ${s.tail}.</p></section><section><h2>Two ways to fix it</h2><ul><li><b>Leave one slot empty.</b> Full and empty then look different. Kata 01 does this.</li><li><b>Keep a separate count.</b> But then the interrupt and the main loop both change the count, and that needs protection.</li></ul></section>` }),
+      on: {
+        put(s) { write(s); if (s.head === s.tail) { s.full = true; s.line = 'head == tail'; s.say = 'Eight bytes are waiting, but head and tail are on the same slot, just like when it was empty. Now read a byte.'; } },
+        get(s) {
+          if (s.full) { s.lied = true; s.line = 'if (head == tail) return false;'; s.say = 'head equals tail, so the code says “empty” and gives you nothing. All eight bytes are lost.'; }
+          else if (s.head === s.tail) { s.line = 'if (head == tail) return false;'; s.say = 'Empty, and this time that’s true.'; } else read(s);
+        },
+        fill(s) { while (!s.full) this.put(s); }
+      } }
+  ] },
+
+  { id: 'at-work', name: 'At work',
+    init: () => ({ n: 8, busy: 9, cells: blank(8), head: 0, tail: 0, k: 0, since: 0, drain: false, got: 0, lost: 0, run: false }),
+    view(s) {
+      const miss = Math.max(0, s.busy - (s.n - 1));
+      return { pic: ring({ cells: s.cells, marks: both(s), mid: s.drain ? 'Reading' : 'Busy', sub: s.lost + ' lost' }),
+        say: `A serial port sends bytes while the main loop is busy. The ring holds ${s.n - 1} and ${s.busy} arrive` + (miss ? `, so it loses ${miss} every time.` : ', so nothing is lost.'),
+        ctl: slider('busy', 1, 18) + row(...[4, 8, 16].map(n => btn('size', n + ' slots', '', { v: n, pressed: s.n === n }))) + row(btn('play', s.run ? 'Pause' : 'Play', 'go'), btn('one', 'One step'), btn('again', 'Start again')),
+        sliders: { busy: { value: s.busy, label: `Busy while ${s.busy} byte${s.busy > 1 ? 's' : ''} arrive (${(s.busy * 10 / 115.2).toFixed(2)} ms at 115200 baud)` } },
+        low: `<section><h2>${s.lost} lost of ${s.got} received</h2>${cells({ cells: s.cells, marks: both(s) })}<p>Bytes arrive by interrupt, whatever the main loop is doing. To keep it simple, none arrive during the short time it takes to read the ring.</p></section><section><h2>What the ring buys you</h2><p>It can’t make a slow main loop faster. It buys time: the main loop may be busy for as long as it takes to fill the ring.</p><p>Find the longest busy time that loses nothing for each ring size. What’s the pattern?</p></section>` };
+    },
+    tick: moment,
+    on: {
+      busy(s, v) { s.busy = v; s.got = s.lost = 0; },
+      size(s, n) { Object.assign(s, { n, cells: blank(n), head: 0, tail: 0, since: 0, drain: false, got: 0, lost: 0 }); },
+      play(s) { s.run = !s.run; }, one(s) { s.run = false; moment(s); }, again(s) { this.size(s, s.n); }
+    } },
+
+  Kit.quiz({
+    ask() {
+      const kind = rnd(3), tail = rnd(8); let w = 1 + rnd(6);
+      if (rnd(4) === 0) w = [7, 0, rnd(2) * 7][kind];
+      const head = (tail + w) % 8;
+      return { kind, head, tail, w, tap: kind < 2, ans: [w === 7 ? 'no' : head, w === 0 ? 'no' : tail, w][kind],
+        choices: [[['no', 'Nowhere: it’s full']], [['no', 'Nothing: it’s empty']], [0, 1, 2, 3, 4, 5, 6, 7].map(v => [v, v])][kind],
+        text: ['A byte arrives. Tap the slot it goes into.', 'The main loop reads one byte. Tap the slot it comes from.', 'How many bytes are waiting?'][kind] };
+    },
+    pic(q, z) {
+      const c = blank(8), hit = {};
+      if (z.done) { for (let k = 0; k < q.w; k++) c[(q.tail + k) % 8] = '•'; if (q.tap && q.ans !== 'no') hit[q.ans] = ['write', 'read'][q.kind]; }
+      return ring({ cells: c, marks: both(q), mid: '?', tap: q.tap && !z.done, hit });
+    },
+    why(q) {
+      if (q.kind === 0) return q.ans === 'no' ? `the slot after head (${q.head}) is tail (${q.tail}), so the ring is full and the byte is refused.` : `a byte always goes where head points, slot ${q.head}. Then head moves to ${after(q.head, 8)}.`;
+      if (q.kind === 1) return q.ans === 'no' ? 'head and tail are on the same slot, so the ring is empty.' : `the oldest byte is where tail points, slot ${q.tail}. Then tail moves to ${after(q.tail, 8)}.`;
+      return q.w === 0 ? 'head and tail are on the same slot: empty, so 0.' : `count from tail (${q.tail}) up to, but not including, head (${q.head})${q.head < q.tail ? ', going past 7 back to 0' : ''}: ${q.w}.`;
+    },
+    ready: '<p>Then open <code>exercise.c</code> in <code>c-katas/01-ring-buffer</code> and write it. You already know every rule it needs.</p><p>Start with the smallest function, the one that finds the slot after a given slot. Run <code>make</code> after each function and watch the number of passed checks go up.</p></section><section><h2>You only see head and tail</h2><p>That’s on purpose: they’re all the code sees too. After you answer, the dots show the bytes that were waiting.</p>'
+  })
+] });
+}
+</script>
+</body>
+</html>

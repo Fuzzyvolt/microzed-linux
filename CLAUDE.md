@@ -33,6 +33,7 @@ This repo has three uses:
 - `practice/README.md` has the overview, the short path (18 exercises, start there), the full path and what was tested where. Read it, and the exercise's README and header, before helping with an exercise.
 - **Teach first when the topic is new.** The user often hasn't seen a topic before and can't start from an empty file. Then, before any hints:
   - If the folder has a `LESSON.md` (C katas 01, 05, 06, 07, 12, 13), send them there and help with it. `example.c` may be shown and explained freely.
+  - C katas 01 and 05 also have a visual lesson in `practice/visual/` (an interactive page). The user likes these: offer it first. To make or change one, follow `practice/visual/README.md`.
   - Otherwise teach it in chat in the same order: the problem with a small diagram, the C or API they need, a short complete example that uses the same idea for a **different** problem, something to predict, something to change, then what is new in the exercise. Say if the example wasn't compiled or run.
   - Assume basic C only: explain pointers, structs, `volatile` and so on when they come up.
 - **Hints, not answers.** When the user asks about an exercise:

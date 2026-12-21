@@ -12,6 +12,7 @@ Write real code, run it against tests, then compare it with a model solution. Th
 Each exercise folder holds:
 - a header or README with the concept and a small diagram
 - `LESSON.md` and `example.c` (six C katas so far): the topic explained from zero, with a complete program to run and change.
+- a link to a visual lesson (C katas 01 and 05 so far, in [`visual/`](visual/README.md)): the idea as a page you tap through, on the laptop or the phone.
 - `exercise.c` (or a starter file) with `TODO`s. It compiles as it is, and the tests fail until you fill it in.
 - `HINTS.md` (the short path's exercises, except kata 13): a nudge for each part, then the detailed steps. There, the `TODO`s only say what the code must do. In the other exercises the `TODO`s still list the steps.
 - the tests, or an expected-output section for the Linux and FreeRTOS parts. The STM32 projects run their checks on the board and print `PASS`/`FAIL` over the serial port.
@@ -21,7 +22,7 @@ Each exercise folder holds:
 
 You can't write code for something you've never seen. Go up these steps, one topic at a time:
 
-1. **See it.** Read `LESSON.md` in the kata's folder. It explains the problem and walks through a small, complete program (`example.c`) that uses the same idea for something else.
+1. **See it.** If the kata has a visual lesson, tap through that first. Then read `LESSON.md` in the kata's folder. It explains the problem and walks through a small, complete program (`example.c`) that uses the same idea for something else.
 2. **Predict it.** Say what the program will print, then run it with `make example`. A wrong guess shows you exactly what to reread.
 3. **Change it.** Do the lesson's small edits. Break it on purpose.
 4. **Write it.** Close the example and do the kata. Stuck? `HINTS.md`: one nudge at a time.
@@ -142,6 +143,7 @@ Go through this before you run `make diff`, and again in an interview before you
 
 - **C katas**: every model solution passes its tests with `-Wall -Wextra -Wconversion` and no warnings. This was checked with gcc 16 (MSYS2, Windows) and with gcc 9 on Ubuntu 20.04 (WSL) with ASan and UBSan. 56 deliberately injected classic bugs were each caught by the tests with a clear message: 24 in katas 01–07 and 32 in katas 08–11. They include a forgotten `rb->tail = next`, cast before shift, `len - 2` underflow, `now >= start + period`, a Modbus CRC in the wrong byte order, a 32-bit overflow in calibration, and a partial write that doesn't advance the buffer.
 - **Lessons** (added 2026-12-21, katas 01, 05, 06, 07, 12, 13): gcc 13.3 on Ubuntu 24.04. The examples build without warnings, and the outputs shown in the lessons, most "Change it" answers and kata 13's gdb steps were run. The answers that ask you to write a new function were not.
+- **Visual lessons** (added 2026-12-21, katas 01 and 05): run in Chromium at phone and laptop width. Every button was used, the results were computed a second time outside the page, and 60 to 70 Predict questions per page were answered by a script. Not tried in Safari or Firefox.
 - **Hints split** (2026-12-21): in 17 starters the detailed `TODO` steps moved to `HINTS.md`. Only comments changed in the starters: the code is the same as before with the comments removed.
 - **Katas 12–14** (added 2026-12-05): checked with gcc 13.3 on Ubuntu 24.04 (x86_64) with the sanitizers. 27 more injected bugs (13, 5 and 9) were each caught, for example a critical section with `irq_enable()` that breaks nesting, a 64-bit timer read without the retry, publishing the queue index before the data (reported by ThreadSanitizer), and `<=` on the linker's end symbols. Kata 13's tool steps (strace, the gdb watchpoint, valgrind, addr2line) were run as written in its README. Its "on the board" notes were not tested: strace, gdb and valgrind are not in the board's Buildroot config yet.
 - **STM32 track** (added 2026-12-07): all six projects, exercise and solution, build with `arm-none-eabi-gcc` 13.2 (`-Wall -Wextra -Wconversion`) and no warnings, against ST's CMSIS headers. The vector table, the fault handler entry and the trigger functions were checked in the disassembly. The pure-logic checks of projects 01, 02, 03 and 05 (timers, debounce, presses, ring buffer, line editor, fault names: 70 checks) also pass when compiled for the laptop. **Nothing has run on the board yet**: if a check fails with `make flash-solution`, it's a bug in the kit, so paste the output.

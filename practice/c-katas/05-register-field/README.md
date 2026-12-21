@@ -2,6 +2,8 @@
 
 **New to this topic?** Start with [`LESSON.md`](LESSON.md): a worked example you can run and change, then come back here.
 
+**Prefer to see it move?** Open [`visual/register-field.html`](../../visual/register-field.html) in a browser: tap bits, run the code line by line, break it, then practise predicting.
+
 Most peripheral registers pack several settings into one 32-bit word. To change one field you read the register once, clear the field, OR in the new value, and write it back once. Every other bit must stay unchanged.
 
 ```
