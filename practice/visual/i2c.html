@@ -361,7 +361,7 @@ const TASKS = [
     steps: ['RCC: GPIOFEN on. PF14 and PF15: BSRR high, OTYPER open-drain, MODER 01 (output).', 'While SDA (GPIOF->IDR bit 15) is low, at most 9 times: SCL low, cycles_wait(I2C_HALF_BIT_CYCLES), SCL high, cycles_wait(...).', 'A STOP: SCL low, wait, SDA low, wait, SCL high, wait, SDA high, wait. released = SDA reads high.', 'i2c_init().', 'Return released ? I2C_OK : I2C_BUS_STUCK.'] }
 ];
 
-const RUN = [['On the laptop, terminal 1', ['picocom -b 115200 /dev/ttyACM0']], ['Terminal 2', ['cd ~/microzed-linux/practice/stm32/08-i2c', 'make flash']]];
+const RUN = [['On the laptop, terminal 1', ['picocom -b 115200 /dev/ttyACM0']], ['Terminal 2', ['cd ~/microzed-linux/practice/stm32', 'cd 08-i2c', 'make flash']]];
 const COLOURS = '<h2>The colours</h2><p><b>Blue</b> is what the STM32 does to SDA. <b>Coral</b> is what the device does. A low line means “pulls low”, a high line means “lets go”. The white SDA line is the result on the wire.</p>';
 
 Kit.lesson({ parts: [

@@ -1,5 +1,7 @@
 # Project 07: ADC with DMA, a double buffer, and the D-cache
 
+**Start here:** [`visual/adc-dma.html`](../../visual/adc-dma.html). One page with the picture, an example program explained line by line, practice questions, and hints for writing it yourself. Open it in a browser, on the laptop or the phone.
+
 A timer starts the ADC 1000 times a second. The DMA copies each result into RAM, round and round, with no CPU work per sample. Two interrupts per round tell the main loop which half of the buffer is ready. The inputs are inside the chip, so no wiring: the temperature sensor and the internal reference VREFINT. From them you get the chip temperature and the supply voltage, using ST's factory calibration values.
 
 ```
@@ -40,7 +42,9 @@ In `exercise.c`, five parts. The rules and register names are in `adc_dma.h`.
 
 `adc_hw.c` is given: clocks, TIM6, the ADC scan settings, the factory values, the cache demo. Read it.
 
-Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
+Stuck? The page has a hint for each part, then the steps: "Your turn", then "Write it".
+
+`make example` runs the page's example on the laptop: a sound level meter with a pretend chip (`example.h`). It ran there, and `example.c` also compiles against ST's headers, but it has not run on a board. Neither has this project.
 
 ## Run
 

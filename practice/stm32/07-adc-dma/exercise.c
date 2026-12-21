@@ -2,7 +2,7 @@
  * Project 07 - ADC3 + timer trigger + DMA double buffer + the D-cache.
  * Your code goes here. Read adc_dma.h and README.md first.
  *
- * Stuck? HINTS.md: a nudge for each part, then the steps.
+ * Stuck? Hints for each part: practice/visual/adc-dma.html, "Your turn".
  */
 #include "adc_dma.h"
 

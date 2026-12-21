@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADC and DMA playground</title>
+<meta name="claude:search" content="An interactive lesson on the ADC, DMA and data cache of a microcontroller (STM32H7, Cortex-M7), in embedded C. You follow one sample from the pin to the average, fill a circular buffer in two halves with a half-transfer and a transfer-complete interrupt, see why the CPU reads old data from the cache until you invalidate it, run a complete C program line by line, break it on purpose, work out how much time the main loop has, answer practice questions and get hints for writing it yourself. Dark grey page with coral for the hardware and blue for the main loop.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Mono:wght@500;700&family=Red+Hat+Text:wght@400;600&display=swap">
+<link rel="stylesheet" href="kit.css">
+<style>
+/* Only layout: every colour is one of the kit's. */
+.say{min-height:5.6em}
+.hint{overflow-wrap:anywhere}
+@media(max-width:379px){.say{min-height:7em}}
+.fit{width:100%;max-width:480px;display:grid;gap:10px;align-content:center}
+.fit .cells{margin:0}.pic .fit .cells div{height:40px;font-size:17px}
+.fit .prog{background:var(--cell);margin:0}
+/* one half of the buffer: what the RAM holds, and the copy in the cache */
+.mem{display:grid;grid-template-columns:44px repeat(8,minmax(0,1fr));gap:4px 3px;width:100%;align-items:center}
+.mem .top{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;min-height:22px;font-size:14px;font-weight:600}
+.mem .top i{font-style:normal;border-radius:5px;padding:1px 8px;color:var(--onmark);font-size:13px}
+.mem .lb{font:700 12px/1 "Red Hat Mono",monospace;color:var(--mute)}
+.mem div.c{height:28px;border-width:2px;border-style:solid;border-radius:5px;display:grid;place-items:center;font:700 12px/1 "Red Hat Mono",monospace;overflow:hidden}
+.kw{background:var(--write)}.kr{background:var(--read)}
+.got{display:flex;justify-content:space-between;align-items:center;height:44px;border-radius:7px;border:2px solid;padding:0 14px;font-weight:600;font-size:15px}
+.got b{font:700 20px "Red Hat Mono",monospace}
+.codepic{width:100%;display:grid;gap:8px}
+.codepic .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px;min-height:100px}.codepic .vars{margin:0}
+.facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.facts div{border-top:2px solid var(--rule);padding-top:4px;font-size:13px;line-height:1.3;color:var(--mute)}
+.facts b{display:block;font:700 17px/1.4 "Red Hat Mono",monospace;color:var(--ink)}
+.box{min-height:240px;gap:8px;align-content:center;display:grid;width:100%}
+</style>
+</head>
+<body>
+<header class="in"><h1>ADC and DMA</h1><p>Goes with STM32 project 07</p></header>
+<nav class="in" id="nav" aria-label="Parts of the lesson"></nav>
+<main class="in" id="main"></main>
+<script src="kit.js"></script>
+<script>
+{
+const { ring, cells, chart, lanes, term, prog, vars: table, btn, row, slider, rnd, esc } = Kit;
+/* The same samples as sound[] in example.h, 8 per half. */
+const SOUND = [[120, 310, 450, 512, 380, 210, 90, 60], [75, 260, 640, 935, 820, 410, 150, 80], [70, 95, 130, 240, 205, 160, 110, 85], [90, 180, 420, 705, 560, 300, 140, 100], [40, 55, 72, 88, 80, 66, 52, 45], [60, 125, 210, 330, 270, 190, 105, 70]];
+const fit = html => `<div class="fit">${html}</div>`, blank = n => Array(n).fill(''), top8 = a => Math.max(...a);
+/* title, tag: [text, 'w'|'r']. rows: [{name, v (8 values), hit: {i: kind}, bad: [i]}] */
+const mem = (title, tag, rows) => `<div class="mem"><div class="top"><span>${esc(title)}</span>${tag ? `<i class="k${tag[1]}">${esc(tag[0])}</i>` : ''}</div>`
+  + rows.map(r => `<span class="lb">${esc(r.name)}</span>` + r.v.map((x, i) => `<div class="c ${(r.bad || []).includes(i) ? 'broken' : x === '' ? 'off' : 'on'} ${r.hit?.[i] ? 'hit-' + r.hit[i] : ''}">${esc(x)}</div>`).join('')).join('') + '</div>';
+const all8 = [0, 1, 2, 3, 4, 5, 6, 7], every = kind => Object.fromEntries(all8.map(i => [i, kind]));
+const got = (label, value, cls = 'on') => `<div class="got ${cls}"><span>${esc(label)}</span><b>${esc(value)}</b></div>`;
+
+/* ---------- see it: one sample ---------- */
+const counts = tenths => Math.round(tenths / 33 * 4095), NOISE = [3, -2, 1, 0], volt = t => (t / 10).toFixed(2) + ' V';
+const path = (st, at, mid, sub) => chart({ view: '0 4 360 220', h: 220, w: 92, bh: 42, st, mid, sub, midAt: [300, 106], name: 'The path of a sample',
+  nodes: [['pin', 56, 30], ['ADC', 180, 30], ['timer', 304, 30], ['DMA', 180, 112], ['RAM', 180, 194], ['CPU', 56, 194]],
+  edges: [{ d: 'M102 30H132', t: '', x: 0, y: 0 }, { d: 'M258 30H228', t: '', x: 0, y: 0 }, { d: 'M180 51V89', t: at === 1 ? mid : '', x: 180, y: 69, down: at === 1 }, { d: 'M180 133V171', t: at === 2 ? mid : '', x: 180, y: 151, down: at === 2 }, { d: 'M134 194H104', t: '', x: 0, y: 0 }] });
+const one = {
+  id: 'sample', name: 'One sample',
+  init: () => ({ t: 12, st: 0, v: '', c: blank(4), k: 0, say: 'The voltage on a pin must become a number in your program. Follow one sample. Set the voltage, then tap “Next step”.', line: '' }),
+  view(s) {
+    const [node, at, mid, sub] = [[0, 0, volt(s.t), 'on the pin'], [2, 0, volt(s.t), 'on the pin'], [1, 1, String(s.v), 'in ADC3->DR'], [4, 2, String(s.v), `in slot ${s.k - 1}`], [5, 0, String(s.v), 'the average']][s.st];
+    return { pic: fit(path(node, at, mid, sub) + cells({ cells: s.c, hit: s.st === 3 ? { [s.k - 1]: 'write' } : s.st === 4 ? { 0: 'read', 1: 'read', 2: 'read', 3: 'read' } : {} })), say: s.say, line: s.line || '// nothing has run yet',
+      ctl: slider('t', 0, 33) + row(btn('step', 'Next step', 'go'), btn('whole', 'Whole sample'), btn('reset', 'Start again')),
+      sliders: { t: { value: s.t, label: `Voltage on the pin: ${volt(s.t)}` } },
+      low: `<section><h2>Who does what</h2><ul><li><b>ADC</b>, analog-to-digital converter: measures a voltage and gives a number. This one has 12 bits, so 0 to 4095.</li><li><b>Timer:</b> starts the ADC at a steady pace, for example 1000 times a second.</li><li><b>DMA</b>, direct memory access: a small copying machine in the chip. It takes each number from the ADC and puts it in RAM.</li><li><b>CPU:</b> runs your code. It isn’t needed until the numbers are there.</li></ul></section>
+<section><h2>The number is a share of 3.3 V</h2><p>0 V gives 0, 3.3 V gives 4095, and everything else is in proportion: ${volt(s.t)} / 3.3 V × 4095 is about ${counts(s.t)}.</p><p>A real measurement is never exactly the same twice. That’s noise, and here it’s made up: a few counts up or down. The average of several samples is steadier than one sample.</p></section>
+<section><h2>What you know already, and what’s new</h2><p>The buffer that the DMA fills is the ring buffer of <b>kata 01</b>, and the hardware is the writer. New are the ADC, the DMA and the cache. Kata 10 has more about calculating with whole numbers, but you don’t need it for this page.</p></section>` };
+  },
+  on: {
+    t(s, v) { s.t = v; if (s.st < 2) s.say = `The pin is at ${volt(v)} now. The timer decides when the ADC looks at it.`; },
+    step(s) {
+      if (s.st === 4) { s.k = 0; s.c = blank(4); }
+      if (s.st === 3 && s.k === 4) {
+        const sum = s.c.reduce((a, b) => a + b, 0); s.st = 4; s.v = Math.floor(sum / 4); s.line = 'avg = sum / 4;';
+        s.say = `Four samples are ready, and only now the CPU does something. ${sum} / 4 is ${sum / 4}` + (sum % 4 ? `, and whole numbers in C drop the part after the point: ${s.v}.` : '.');
+      } else if (s.st === 2) { s.c[s.k] = s.v; s.k++; s.st = 3; s.line = '// DMA copies, no code runs'; s.say = `The DMA copies ${s.v} from the ADC’s data register to slot ${s.k - 1} in RAM. The CPU didn’t do anything for it.` + (s.k === 1 ? ' Three more like this.' : ''); }
+      else if (s.st === 1) { s.v = Math.min(4095, Math.max(0, counts(s.t) + NOISE[s.k])); s.st = 2; s.line = '// ADC3->DR holds the result'; s.say = `The ADC compares ${volt(s.t)} with 3.30 V and gives ${s.v}. The number waits in the ADC’s data register, DR. A register is a small memory inside the hardware.`; }
+      else { s.st = 1; s.line = '// timer ticks, no code runs'; s.say = 'The timer ticks. That starts the ADC, so the samples come at a steady pace, even when your code is busy.'; }
+    },
+    whole(s) { do this.step(s); while (s.st < 3); }
+  }
+};
+
+/* ---------- see it: two halves ---------- */
+/* Two digits, so they fit in the ring. */
+const LOUD = SOUND.flat().map(v => Math.floor(v / 10)), avg4 = a => Math.floor(a.reduce((x, y) => x + y, 0) / 4);
+const two = {
+  id: 'halves', name: 'Two halves',
+  init: () => ({ c: blank(8), pos: 0, k: 0, ready: -1, reading: -1, lost: 0, got: '', line: '// the DMA waits', say: 'The samples never stop, so the DMA goes round and round. The buffer has two halves: slots 0 to 3, and 4 to 7. Add samples until a half is full.' }),
+  view(s) {
+    const show = s.ready >= 0 ? s.ready : s.reading, hit = show < 0 ? {} : Object.fromEntries([0, 1, 2, 3].map(i => [show * 4 + i, 'read']));
+    return { pic: ring({ cells: s.c, marks: [{ name: 'DMA', kind: 'write', at: s.pos }], hit, mid: s.ready >= 0 ? `half ${s.ready}` : s.got === '' ? '–' : String(s.got), sub: s.ready >= 0 ? 'is ready' : s.got === '' ? 'nothing yet' : 'average' }), say: s.say, line: s.line,
+      ctl: row(btn('add', 'One sample', 'w'), btn('fill', 'Until the interrupt')) + row(btn('read', 'Read the half', 'r', { off: s.ready < 0 }), btn('reset', 'Start again')),
+      low: `<section><h2>Two interrupts per round</h2><ul><li><b>Half transfer, HT:</b> the first half is full. The DMA goes on in the second.</li><li><b>Transfer complete, TC:</b> the second half is full. The DMA goes back to slot 0.</li></ul><p>So there’s always one half that the DMA leaves alone. The main loop reads that one. The name for this is <b>double buffering</b>.</p></section>
+<section><h2>Kata 01 again</h2><p>The DMA is the writer, the main loop is the reader, and the buffer has two big slots instead of many small ones.</p><p>One thing is different: this writer never refuses. It doesn’t know whether you’ve read a half, and simply writes over it.</p><p>Halves lost here so far: ${s.lost}.</p></section>` };
+  },
+  on: {
+    add(s) {
+      const v = LOUD[s.k++ % LOUD.length], at = s.pos, inReady = s.ready >= 0 && Math.floor(at / 4) === s.ready;
+      s.c[at] = v; s.pos = (at + 1) % 8; s.reading = -1; s.line = '// DMA copies, no code runs'; s.say = `The DMA puts ${v} in slot ${at}. No interrupt, no code.`;
+      if (inReady) s.say = `Slot ${at} is overwritten, and nobody has read it.`;
+      if (s.pos % 4 === 0) {
+        const h = at >> 2, missed = s.ready >= 0; if (missed) s.lost++;
+        s.line = h ? '// TC interrupt: half 1 full' : '// HT interrupt: half 0 full';
+        s.say = `${v} fills half ${h}, so the ${h ? 'transfer complete' : 'half transfer'} interrupt runs. ` + (missed ? `But nobody read half ${s.ready}, and the DMA starts overwriting it now.` : `The DMA goes on in half ${1 - h}, so half ${h} is safe to read.`);
+        s.ready = h;
+      }
+    },
+    fill(s) { do this.add(s); while (s.pos % 4); },
+    read(s) { const h = s.ready, a = s.c.slice(h * 4, h * 4 + 4); s.got = avg4(a); s.ready = -1; s.reading = h; s.line = `avg = average(&buf[${h * 4}]);`; s.say = `The main loop reads slots ${h * 4} to ${h * 4 + 3}: the average is ${s.got}. The DMA is busy in the other half, so they don’t disturb each other.`; }
+  }
+};
+
+/* ---------- see it: the cache ---------- */
+const cache = {
+  id: 'cache', name: 'The cache',
+  init: () => ({ n: 0, ram: SOUND[0], cache: null, got: null, hit: '', line: '// a half is full', say: 'The CPU doesn’t read the RAM directly. A small, fast memory sits in between: the data cache. The DMA has just filled this half. Let the CPU read it.' }),
+  view(s) {
+    const old = s.cache && s.cache !== s.ram, wrong = s.got !== null && s.got !== top8(s.ram);
+    return { pic: fit(mem('8 samples', null, [{ name: 'cache', v: s.cache || blank(8), bad: old ? all8 : [], hit: s.hit === 'cpu' ? every('read') : {} }, { name: 'RAM', v: s.ram, hit: s.hit === 'dma' ? every('write') : {} }]) + got('The CPU finds the loudest', s.got ?? '?', s.got === null ? 'off' : wrong ? 'broken' : 'on') + got('The loudest in RAM', top8(s.ram), 'off')), say: s.say, line: s.line,
+      ctl: row(btn('dma', 'DMA writes', 'w'), btn('cpu', 'CPU reads', 'r')) + row(btn('inv', 'Invalidate'), btn('reset', 'Start again')),
+      low: `<section><h2>What a cache does</h2><p>RAM is slower than the CPU. So when the CPU reads something from RAM, the <b>cache</b> keeps a copy. The next time, the CPU gets the copy, which is much faster.</p><p>It works in blocks of 32 bytes, called <b>cache lines</b>. Read one byte, and its whole line is fetched. Here a sample takes 4 bytes, so 8 samples fill one line.</p></section>
+<section><h2>Why it goes wrong with DMA</h2><p>The DMA writes to the RAM and doesn’t tell the cache. The copy is then out of date, and the CPU can’t know.</p><p><b>Invalidate</b> means: throw this copy away. The next read has to fetch the data from RAM again.</p></section>
+<section><h2>Only on bigger chips</h2><p>The Cortex-M7 in this chip has a data cache. A smaller Cortex-M0 or M3 has none of its own, so there you can skip this step. After a reset the cache is off, and project 07 switches it on.</p></section>` };
+  },
+  on: {
+    dma(s) {
+      s.n++; s.ram = SOUND[s.n % SOUND.length]; s.hit = 'dma'; s.got = null; s.line = '// DMA copies, no code runs';
+      s.say = `The DMA writes 8 new samples into RAM. The loudest is ${top8(s.ram)}. ` + (s.cache ? 'The cache still has the copy from before. Now let the CPU read.' : 'The cache has no copy of them.');
+    },
+    cpu(s) {
+      const miss = !s.cache; if (miss) s.cache = s.ram; s.got = top8(s.cache); s.hit = 'cpu'; s.line = 'max = loudest(mic);';
+      s.say = miss ? `No copy in the cache, so all 8 samples come from RAM, and the cache keeps them. The loudest is ${s.got}. Next, let the DMA write new ones.`
+        : s.cache === s.ram ? `The copy is in the cache, so the RAM isn’t needed. That’s fast, and ${s.got} is right, because nothing has changed.`
+        : `The CPU finds a copy in the cache and uses it. It gets ${s.got}, but the RAM says ${top8(s.ram)}. C gives no error. What would you have to do first?`;
+    },
+    inv(s) { const had = s.cache; s.cache = null; s.got = null; s.hit = ''; s.line = 'SCB_InvalidateDCache_by_Addr…'; s.say = had ? 'The copy is thrown away. The next read must fetch the samples from RAM.' : 'There was no copy, so nothing changes.'; }
+  }
+};
+
+/* ---------- the whole example, line by line ---------- */
+/* Exactly example.c in stm32/07-adc-dma. Change both together. */
+const SRC = String.raw`#include <stdio.h>
+#include "example.h"
+
+#define HALF 8
+
+DMA_BUFFER uint32_t mic[2 * HALF];
+volatile bool ready;
+
+void DMA1_Stream1_IRQHandler(void)
+{
+    DMA1->LIFCR = DMA_LIFCR_CHTIF1
+                | DMA_LIFCR_CTCIF1;
+    ready = true;
+}
+
+unsigned full_half(void)
+{
+    if (DMA1_Stream1->NDTR > HALF) {
+        return 1;
+    }
+    return 0;
+}
+
+unsigned loudest(const uint32_t *s)
+{
+    unsigned max = 0;
+    for (int i = 0; i < HALF; i++) {
+        if (s[i] > max) {
+            max = s[i];
+        }
+    }
+    return max;
+}
+
+void show_loudest(unsigned h)
+{
+    uint32_t *s = &mic[h * HALF];
+
+    SCB_InvalidateDCache_by_Addr(
+        s, HALF * sizeof(uint32_t));
+
+    unsigned max = loudest(s);
+    printf("half %u: loudest %u\n",
+           h, max);
+}
+
+int main(void)
+{
+    mic_start(mic);
+
+    for (int n = 0; n < 3; n++) {
+        while (!ready) {
+            __WFI();
+        }
+        ready = false;
+        show_loudest(full_half());
+    }
+    return 0;
+}`.split('\n');
+const at = (text, from = 0) => SRC.findIndex((l, i) => i >= from && l.includes(text));
+const MEANS = {
+  '#include <stdio.h>': 'Gives you printf, to print text.',
+  '#include "example.h"': 'The pretend chip: the ADC, the DMA and the cache, made of plain variables with ST’s names. It also gives you bool and uint32_t.',
+  '#define HALF 8': 'A name for the number 8: the samples in one half. 8 samples of 4 bytes is 32 bytes, exactly one cache line.',
+  'DMA_BUFFER uint32_t mic[2 * HALF];': 'The buffer: 16 samples, two halves. DMA_BUFFER is defined in example.h. It puts the array in memory the DMA can reach, at the start of a cache line.',
+  'volatile bool ready;': 'A flag: true means a half is full. volatile tells the compiler that something else, here the interrupt, can change it at any moment.',
+  'void DMA1_Stream1_IRQHandler(void)': 'The interrupt handler. The chip calls it when a half is full, not main. A stream is one of the DMA’s channels for copying: this one copies from the ADC.',
+  'DMA1->LIFCR = DMA_LIFCR_CHTIF1': 'DMA1->LIFCR is a register of the DMA. Writing a 1 there clears a flag. CHTIF1 clears “half transfer” of stream 1. The | on the next line adds a second bit.',
+  '| DMA_LIFCR_CTCIF1;': 'And CTCIF1 clears “transfer complete”. This program clears both at once. A flag that stays set would start the interrupt again, forever.',
+  'ready = true;': 'Tell the main loop. The interrupt does nothing else, so it’s over quickly.',
+  'unsigned full_half(void)': 'Finds out which half the main loop may read. unsigned is a whole number that is never negative.',
+  'if (DMA1_Stream1->NDTR > HALF) {': 'NDTR counts how many copies are left in this round. It goes down from 16. Above 8, the DMA is still in half 0.',
+  'return 1;': 'The DMA is in half 0, so half 1 is the full one.',
+  'return 0;': 'In full_half: the DMA is in half 1, so half 0 is the full one. In main: the program ends. On a microcontroller main never returns.',
+  'unsigned loudest(const uint32_t *s)': 's is a pointer: the address of the first sample. const: this function promises not to change the samples.',
+  'unsigned max = 0;': 'The highest sample so far. Nothing yet.',
+  'for (int i = 0; i < HALF; i++) {': 'A loop. i goes from 0 to 7, and i++ adds 1 after each round.',
+  'if (s[i] > max) {': 's[i] is sample number i, counted from the address in s. Is it higher than the highest so far?',
+  'max = s[i];': 'Then this one is the highest so far.',
+  'return max;': 'Give the answer back.',
+  'void show_loudest(unsigned h)': 'Reads one half and prints its loudest sample. h is 0 or 1.',
+  'uint32_t *s = &mic[h * HALF];': '& means “the address of”. Half 0 starts at mic[0], and half 1 at mic[8].',
+  'SCB_InvalidateDCache_by_Addr(': 'Throw away the cache’s copy of this memory. It’s a function of ARM’s header for this processor. It takes an address and a size.',
+  's, HALF * sizeof(uint32_t));': 'The size must be in bytes, not samples. sizeof(uint32_t) is 4, so this is 8 × 4 = 32 bytes.',
+  'unsigned max = loudest(s);': 'Now it’s safe to read. Call loudest and keep its answer.',
+  'printf("half %u: loudest %u\\n",': 'Prints text. Each %u is replaced by a number, and \\n starts a new line.',
+  'h, max);': 'The two numbers for the two %u.',
+  'int main(void)': 'The program starts here.',
+  'mic_start(mic);': 'Starts the timer, the ADC and the DMA, and tells the DMA where to write. It’s in example.h. In the project, you write the real set-up of the ADC and the DMA.',
+  'for (int n = 0; n < 3; n++) {': 'Three halves, then stop, so the example ends. A real sound meter would go on forever.',
+  'while (!ready) {': '! means “not”. Stay in this loop until the interrupt has set ready.',
+  '__WFI();': '“Wait for interrupt”: the CPU sleeps until an interrupt comes. Here the pretend chip uses this moment to fill a half.',
+  'ready = false;': 'Take the message, so the next one can be noticed.',
+  'show_loudest(full_half());': 'From the inside out: full_half() says which half, and show_loudest gets that number.'
+};
+const means = i => MEANS[SRC[i].trim()] || '';
+
+/* Runs the program once and writes down every line. */
+const STEPS = (() => {
+  const out = [], IRQ = at('void DMA1_Stream1'), FULL = at('unsigned full_half'), LOUDEST = at('unsigned loudest'), SHOW = at('void show_loudest'), MAIN = at('int main');
+  const ram = [blank(8), blank(8)], cach = [null, null], g = { NDTR: 0, ready: 'false' }, main = {}; let fn = null;
+  const rec = (ln, say, chg = [], hit = {}) => out.push({ ln, say, main: !fn, chg, hit, ram: [...ram], cach: [...cach], g: { ...g }, fn: fn ? { name: fn.name, vars: { ...fn.vars } } : { name: 'main', vars: { ...main } } });
+  g.NDTR = 16; rec(at('mic_start(mic)'), 'The timer, the ADC and the DMA run from here on. NDTR is 16: that many samples to go in this round.', ['NDTR']);
+  for (let n = 0; n <= 3; n++) {
+    main.n = n; rec(at('for (int n'), n < 3 ? n ? `n is ${n}. Next half.` : 'The loop starts with n = 0.' : 'n is 3. Is 3 below 3? No, so the loop is done.', ['n']);
+    if (n === 3) break;
+    const h = n % 2, S = SOUND[n], old = ram[h][0] !== '';
+    rec(at('while (!ready)'), 'Is a half full? ready is false, so no.');
+    ram[h] = S; g.NDTR = h ? 16 : 8; rec(at('__WFI()'), `The CPU sleeps. Meanwhile the DMA fills half ${h}, and then the hardware calls the interrupt. ` + (h ? 'NDTR reached 0, and starts again at 16.' : `NDTR went from 16 to 8.`) + (old ? ' The cache still holds the old samples.' : ''), ['NDTR'], { dma: h });
+    fn = { name: 'the interrupt', vars: {} };
+    rec(at('DMA1->LIFCR'), `The interrupt runs. It clears both flags. This time “${h ? 'transfer complete' : 'half transfer'}” was set.`);
+    g.ready = 'true'; rec(at('ready = true'), 'The message for the main loop: a half is full.', ['ready']); fn = null;
+    rec(at('while (!ready)'), 'The interrupt woke the CPU up. ready is true now, so the waiting is over.');
+    g.ready = 'false'; rec(at('ready = false'), 'Message taken. ready is false again.', ['ready']);
+    rec(at('show_loudest(full'), 'Which half is it? First full_half runs.');
+    fn = { name: 'full_half', vars: {} };
+    rec(at('if (DMA1_Stream1->NDTR'), h ? 'NDTR is 16. That’s above 8, so the DMA is in half 0.' : 'NDTR is 8. That’s not above 8, so the DMA has left half 0.');
+    rec(at(h ? 'return 1' : 'return 0', FULL), `So half ${h} is full, and the DMA isn’t in it.`);
+    fn = { name: 'show_loudest', vars: { h } };
+    fn.vars.s = `→ mic[${h * 8}]`; rec(at('uint32_t *s = '), `s points to the first sample of half ${h}: that’s mic[${h * 8}].`, ['s']);
+    const had = cach[h]; cach[h] = null; rec(at('SCB_Inv'), had ? 'The old copy is thrown away. Without this line, the program would now find 512 again.' : `The cache has no copy of half ${h} yet, so this changes nothing now. It matters when the DMA comes back here.`);
+    rec(at('unsigned max = loudest'), 'Call loudest, and give it the address in s.');
+    const outer = fn; fn = { name: 'loudest', vars: { s: outer.vars.s } }; let max = 0;
+    fn.vars.max = 0; rec(at('unsigned max = 0'), 'max starts at 0. This is loudest’s own max.', ['max']);
+    for (let i = 0; i <= 8; i++) {
+      fn.vars.i = i; rec(at('for (int i'), i === 0 ? 'The loop starts with i = 0.' : i < 8 ? `Next round: i is ${i}.` : 'i is 8. Is 8 below 8? No, so the loop is done.', ['i']);
+      if (i === 8) break;
+      const more = S[i] > max; cach[h] = S;
+      rec(at('if (s[i] > max)'), `${i === 0 ? 'Not in the cache, so the whole line comes from RAM. ' : ''}Is ${S[i]} above ${max}? ${more ? 'Yes.' : 'No.'}`, [], { cpu: [h, i] });
+      if (more) { max = fn.vars.max = S[i]; rec(at('max = s[i]'), `Now ${max} is the highest so far.`, ['max'], { cpu: [h, i] }); }
+    }
+    rec(at('return max'), `The loudest of the eight is ${max}.`);
+    fn = outer; fn.vars.max = max; rec(at('printf('), `This prints “half ${h}: loudest ${max}”.` + (n === 2 ? ' It’s the new value, not the 512 from the first round.' : ''), ['max']);
+    fn = null;
+  }
+  delete main.n; rec(at('return 0', MAIN), 'The end. Three halves, 24 samples, and the CPU only worked when a half was ready.');
+  return out;
+})();
+const bufPic = (p, start) => [0, 1].map(h => {
+  const r = p.ram[h], c = start ? null : p.cach[h], hit = !start && p.hit, stale = c && c !== r;
+  const tag = start ? null : hit.dma === h ? ['the DMA filled this', 'w'] : ['show_loudest', 'loudest'].includes(p.fn.name) && p.fn.vars.h !== undefined && p.fn.vars.h === h || p.fn.vars.s === `→ mic[${h * 8}]` ? ['main reads this', 'r'] : null;
+  return mem(`half ${h}`, tag, [{ name: 'RAM', v: start ? blank(8) : r, hit: hit.dma === h ? every('write') : {} }, { name: 'cache', v: c || blank(8), bad: stale ? all8 : [], hit: hit.cpu?.[0] === h ? { [hit.cpu[1]]: 'read' } : {} }]);
+}).join('');
+const codePic = (p, start) => {
+  const c = n => p.chg.includes(n), show = o => Object.entries(o).map(([n, v]) => [n, v, c(n)]);
+  return `<div class="codepic">${bufPic(p, start)}<div class="two">${start ? '' : table('chip and flag', show(p.g)) + table(p.fn.name, show(p.fn.vars))}</div></div>`;
+};
+
+/* ---------- break it ---------- */
+/* Recorded: make example with n < 6, once as it is and once without the invalidate. */
+const RIGHT = [512, 935, 240, 705, 88, 330], STALE = [512, 935, 512, 935, 512, 935];
+const noInv = {
+  id: 'stale', name: 'No invalidate',
+  init: () => ({ n: 0, inv: 0 }),
+  view(s) {
+    const n = s.n, h = (n - 1) % 2, seen = s.inv ? RIGHT : STALE, r = n ? SOUND[n - 1] : blank(8), c = n ? s.inv ? r : SOUND[h] : blank(8), bad = n > 2 && !s.inv;
+    return { pic: fit(mem(n ? `half ${h}` : 'half 0', null, [{ name: 'RAM', v: r }, { name: 'cache', v: c, bad: bad ? all8 : [] }]) + term(['$ make example', ...seen.slice(0, n).map((v, i) => `half ${i % 2}: loudest ${v}`)], { top: true, h: 158 })),
+      say: !n ? s.inv ? 'The line is there. Run the same six halves again.' : 'One line is deleted from the example: the invalidate. Let the meter run, and compare the RAM with what the program prints.'
+        : s.inv ? `The loudest sample in RAM is ${RIGHT[n - 1]}, and the program prints ${RIGHT[n - 1]}.` + (n === 6 ? ' Right six times out of six.' : '')
+        : n < 3 ? `${STALE[n - 1]} is right. The CPU read this half for the first time, so there was no old copy.` + (n === 2 ? ' It looks as if you don’t need the invalidate at all.' : '')
+        : `The loudest sample in RAM is ${RIGHT[n - 1]}, but the program prints ${STALE[n - 1]} again. The CPU reads its old copy.` + (n === 6 ? ' The meter hangs between two values, whatever you hear.' : ''),
+      line: s.inv ? 'SCB_InvalidateDCache_by_Addr…' : '// no invalidate',
+      ctl: row(btn('next', 'Next half', 'go', { off: n === 6 }), btn('again', 'Start again')) + '<span class="lab">The invalidate is</span>' + row(btn('inv', 'Deleted', '', { v: 0, pressed: !s.inv }), btn('inv', 'There', '', { v: 1, pressed: !!s.inv })),
+      low: `<section><h2>What you’d notice</h2><p>The first values are right, and then the numbers stop following the sound. No error, no crash, and every value looks normal.</p><p>On a real chip it can be even more confusing. The cache is small, so an old copy is sometimes pushed out by other data. Then the meter is right for a moment.</p></section>
+<section><h2>How to make it visible</h2><p>Project 07 fills each half with 0xFFFF after reading it. A 12-bit ADC can never give that number. If you see it again, you’ve read an old copy.</p><p>The printed lines were recorded from the example, with six halves instead of three: once with the invalidate and once without. The pretend chip in <code>example.h</code> copies this behaviour of the cache.</p></section>` };
+  },
+  on: { next(s) { s.n++; }, again(s) { s.n = 0; }, inv(s, v) { s.inv = v; s.n = 0; } }
+};
+const mixed = k => [...SOUND[2].slice(0, k), ...SOUND[0].slice(k)];
+const wrongHalf = {
+  id: 'half', name: 'Wrong half',
+  init: () => ({ k: 4, wrong: 1 }),
+  view(s) {
+    const m = mixed(s.k), v = s.wrong ? top8(m) : top8(SOUND[1]), old = s.wrong && v !== 240;
+    return { pic: fit(mem('half 0', s.wrong ? ['main reads this', 'r'] : null, [{ name: 'RAM', v: m, bad: s.wrong ? all8.filter(i => i >= s.k) : [], hit: { [s.k]: 'write' } }]) + mem('half 1', s.wrong ? null : ['main reads this', 'r'], [{ name: 'RAM', v: SOUND[1] }]) + got('The loudest', v, old ? 'broken' : 'on')),
+      say: !s.wrong ? `Half 1 is complete, and the DMA is somewhere else. The loudest is 935, wherever the DMA is.`
+        : v === 512 ? `The DMA has written ${s.k} new sample${s.k > 1 ? 's' : ''}, and the rest are from the round before. The program finds 512, which is an old one.`
+        : v === 380 ? 'Four new samples, four old ones. The program finds 380. That was never the loudest of any half: the old half had 512, and the new one will have 240.'
+        : `The program finds 240, and that’s right, but only by luck: the ${8 - s.k} old sample${s.k < 7 ? 's' : ''} at the end happen${s.k < 7 ? '' : 's'} to be quiet.`,
+      line: `max = loudest(&mic[${s.wrong ? 0 : 8}]);`,
+      ctl: slider('k', 1, 7) + '<span class="lab">The main loop reads</span>' + row(btn('wrong', 'Half 0, too early', '', { v: 1, pressed: !!s.wrong }), btn('wrong', 'Half 1', '', { v: 0, pressed: !s.wrong })),
+      sliders: { k: { value: s.k, label: `The DMA is in half 0, at slot ${s.k}` } },
+      low: `<section><h2>How it happens</h2><ul><li>The two interrupts are swapped in the code: half transfer is taken for half 1.</li><li>Or the main loop starts in time, but is so slow that the DMA comes back before it’s done. “At work” shows that one.</li></ul><p>Striped means: still from the round before.</p></section>
+<section><h2>What you’d notice</h2><p>Now and then a value that can’t be right, or a jump in a sound recording. It depends on where the DMA is at that moment, so it looks random.</p></section>` };
+  },
+  on: { k(s, v) { s.k = v; }, wrong(s, v) { s.wrong = v; } }
+};
+/* The counter "count" shares a cache line with the samples, or not. */
+const PLACE = { share: 'Same line', own: 'Own lines', dtcm: 'DTCM' };
+const place = {
+  id: 'place', name: 'Wrong place',
+  init: () => ({ p: 'share', cch: 4, ram: 4, read: null, hot: '', tried: 0, say: 'The buffer isn’t aligned to a cache line, so your variable count, now 4, shares a line with it. Add 1 to count, then invalidate the buffer.', line: 'uint32_t count, mic[16];' }),
+  view(s) {
+    const S = SOUND[0], lost = s.cch === '' && s.ram < s.real, rest = v => [v, ...S.slice(0, 7)], pad = v => [v, ...blank(7)];
+    const picture = s.p === 'dtcm'
+      ? chart({ view: '0 0 360 190', h: 190, w: 120, bh: 44, bad: s.tried ? 2 : -1, st: s.tried === 2 ? 3 : -1, name: 'Who reaches which memory', nodes: [['DMA1', 64, 34], ['AXI SRAM', 290, 34], ['DTCM: mic[]', 290, 150], ['CPU', 64, 150]],
+        edges: [{ d: 'M124 34H226', t: '', x: 0, y: 0 }, { d: 'M124 150H226', t: '', x: 0, y: 0 }, { d: 'M96 128L238 60', t: 'cache', x: 135, y: 92 }] }) + got('mic[] holds', s.tried === 2 ? 'no samples' : '?', s.tried === 2 ? 'broken' : 'off')
+      : (() => { const f = s.p === 'share' ? rest : pad, gone = s.cch === '';
+        return mem('line 1', ['count is the first', 'r'], [{ name: 'cache', v: gone ? blank(8) : f(s.cch), hit: s.hot === 'cache' ? { 0: 'read' } : {} }, { name: 'RAM', v: f(s.ram), bad: s.real > s.ram && gone ? [0] : [] }])
+          + mem('line 2', null, [{ name: 'RAM', v: s.p === 'share' ? [S[7], ...SOUND[1].slice(0, 7)] : S }]) + got('count is', s.read ?? '?', s.read === null ? 'off' : s.read < s.real ? 'broken' : 'on'); })();
+    return { pic: fit(`<div class="box">${picture}</div>`), say: s.say, line: s.line,
+      ctl: '<span class="lab">Where is the buffer?</span>' + row(...Object.entries(PLACE).map(([k, t]) => btn('p', t, '', { v: k, pressed: s.p === k })))
+        + (s.p === 'dtcm' ? row(btn('dma', 'Start the DMA', 'w', { off: s.tried > 0 }), btn('cpu', 'CPU reads', 'r', { off: s.tried !== 1 })) : row(btn('inc', 'count++', 'r'), btn('inv', 'Invalidate'), btn('get', 'Read it'))),
+      low: `<section><h2>Two rules for the buffer</h2><ul><li><b>It owns its cache lines.</b> It starts at an address that is a multiple of 32, and each half is a whole number of lines.</li><li><b>It’s in memory the DMA can reach.</b></li></ul></section>
+<section><h2>Which memory?</h2><p>This chip has several blocks of RAM. <b>DTCM</b> is fast and sits right next to the CPU. The project’s linker script puts every variable there, unless you say otherwise. (The linker script is the file that decides what goes where in memory.)</p><p>DMA1 has no path to DTCM. It does reach <b>AXI SRAM</b>, another block, and the CPU reads that one through the cache.</p></section>
+<section><h2>What you’d notice</h2><p>Same line: a variable that has nothing to do with the ADC sometimes jumps back to an older value.</p><p>DTCM: the buffer never changes, and the DMA reports a transfer error in its flag TEIF.</p></section>` };
+  },
+  on: {
+    p(s, v) { Object.assign(s, place.init(), { p: v }); if (v === 'own') { s.say = 'The buffer has its lines for itself, and count is in another one. Do the same again: add 1, then invalidate the buffer.'; s.line = 'aligned(32)'; } if (v === 'dtcm') { s.say = 'The buffer is in DTCM. The picture shows who can reach what: the DMA has no arrow to DTCM. Start the DMA anyway.'; s.line = 'uint32_t mic[16];'; } },
+    inc(s) { const v = (s.cch === '' ? s.ram : s.cch) + 1; s.cch = s.real = v; s.read = null; s.hot = 'cache'; s.line = 'count++;'; s.say = `count is ${v} now, but only in the cache. The RAM still says ${s.ram}: the cache writes to RAM later, when it needs the space.`; },
+    inv(s) {
+      s.hot = ''; s.read = null; s.line = 'SCB_InvalidateDCache_by_Addr…';
+      if (s.p === 'own') { s.say = 'Only the lines of the buffer are thrown away. count’s line stays as it is.'; return; }
+      const had = s.cch, lost = had !== '' && had > s.ram; s.cch = '';
+      s.say = lost ? `The whole line is thrown away, and the only place with count = ${had} was in it. Now read count.` : had === '' ? 'There’s no copy to throw away.' : `The whole line is thrown away. Nothing is lost this time: the RAM also says ${s.ram}.`;
+    },
+    get(s) {
+      if (s.cch === '') s.cch = s.ram; const v = s.read = s.cch, want = s.real ?? 4; s.hot = 'cache'; s.line = 'printf("%u\\n", count);';
+      s.say = v < want ? `count is ${v}, but it was ${want}. An invalidate for the samples has changed a variable that has nothing to do with them.` : `count is ${v}, and that’s right.`; s.real = v < want ? want : v;
+    },
+    dma(s) { s.tried = 1; s.line = '// flag TEIF: transfer error'; s.say = 'The DMA can’t reach that address. It sets its error flag, TEIF, and stops. Your program goes on as if nothing happened.'; },
+    cpu(s) { s.tried = 2; s.line = 'max = loudest(mic);'; s.say = 'The CPU can read DTCM, so there’s no crash. But no sample was ever written there. An interrupt that counts TEIF would have told you.'; }
+  }
+};
+
+/* ---------- at work: how long is there? ---------- */
+const RATES = { 8: 8, 16: 16, 48: 48 }, ms = v => (v < 10 && v % 1 ? v.toFixed(1) : Math.round(v * 10) / 10) + ' ms';
+/* The main loop always takes the newest full half. Returns what it did in the first halves. */
+function plan(P, H, halves) {
+  const jobs = []; let t = P, last = -1;
+  while (t < halves * P - 1e-9) {
+    const k = Math.floor(t / P + 1e-9) - 1;
+    if (k === last) { t = (k + 2) * P; continue; }
+    jobs.push({ k, from: t, to: t + H, until: (k + 2) * P }); last = k; t += H;
+  }
+  return jobs;
+}
+const work = {
+  id: 'at-work', name: 'At work',
+  init: () => ({ rate: 16, e: 8, h: 5 }),
+  view(s) {
+    const len = 2 ** s.e, P = len / s.rate, jobs = plan(P, s.h, 5), late = s.h > P + 1e-9, skip = late ? Math.round((1 - P / s.h) * 100) : 0;
+    const rows = [{ name: 'DMA', kind: 'write', run: [0, 1, 2, 3, 4].map(k => [k * P, (k + 1) * P - P * .02, `half ${k % 2}`]) }, { name: 'main loop', kind: 'read', run: jobs.map(j => [j.from, Math.min(j.to, j.until), s.h > P * .3 ? `${j.k % 2}` : '']), broken: jobs.filter(j => j.to > j.until + 1e-9).map(j => [j.until, j.to, '']) }];
+    return { pic: fit(lanes({ rows, to: 5 * P, ticks: [0, 1, 2, 3, 4, 5].map(k => [k * P, k ? ms(k * P) : '0']).filter((x, i) => i % 2 === 0) }) + `<div class="facts"><div><b>${ms(P)}</b>to handle a half</div><div><b>${late ? 'none' : ms(P - s.h)}</b>left over</div><div><b>${len * 4} bytes</b>for the buffer</div></div>`),
+      say: late ? `A half lasts ${ms(P)}, but handling it takes ${ms(s.h)}. The DMA is back before you’re done (striped), and about ${skip}% of the halves are never read.` : `A half lasts ${ms(P)}, and handling it takes ${ms(s.h)}. ${P - s.h > 1e-9 ? 'The main loop is done in time.' : 'Just in time, with nothing to spare.'}`,
+      line: `// ${len} / ${s.rate}000 s = ${ms(P)}`,
+      ctl: slider('h', 1, 40) + slider('e', 6, 10) + '<span class="lab">Samples per second</span>' + row(...[8, 16, 48].map(v => btn('rate', `${v} 000`, '', { v, pressed: s.rate === v }))),
+      sliders: { h: { value: s.h, label: `Handling one half takes ${s.h} ms` }, e: { value: s.e, label: `Samples in one half: ${len}` } },
+      low: `<section><h2>A noise meter in a workshop</h2><p>It listens all day and warns when it gets too loud. For each half, the main loop calculates the loudness, updates the display and writes to a memory card.</p><p>Its deadline is always the same: <b>be done before the DMA comes back</b>. That’s the time it takes to fill one half: samples in a half, divided by samples per second.</p></section>
+<section><h2>What a bigger buffer costs</h2><p>Memory (here 2 bytes per sample), and a slower reaction: when a half is ready, its first sample is already about ${ms(P)} old.</p><p>It doesn’t help a main loop that is too slow on average. A bigger half also has more samples to handle, and then the handling takes longer too. The sliders let you change the two apart.</p></section>
+<section><h2>From a count to a voltage</h2><p>In whole numbers: <code>mv = raw * 3300 / 4095</code>. Multiply first, divide last. 1489 gives 1199 mV.</p><p>But the 3300 is the chip’s own supply voltage, called <b>VDDA</b>, and that isn’t exactly 3.3 V. So the chip has a fixed voltage inside, <b>VREFINT</b>. ST measured it in the factory and stored the number in the chip. If it reads higher today than in the factory, today’s supply is lower.</p><p>The temperature sensor works the same way: two stored numbers, for 30 °C and 130 °C, and a straight line between them.</p></section>
+<section><h2>Calibrate first</h2><p>Every ADC is slightly off by itself, even at 0 V. Before you use it, it can measure its own error, and then subtract it from every result. That’s <b>calibration</b>. It takes a few steps in a fixed order, and they’re the first thing in <code>exercise.c</code>.</p></section>` };
+  },
+  on: { h(s, v) { s.h = v; }, e(s, v) { s.e = v; }, rate(s, v) { s.rate = v; } }
+};
+
+/* ---------- your turn: predict ---------- */
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = rnd(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const PIN = [[0, 0], [3.3, 4095], [1.65, 2048], [0.825, 1024], [2.475, 3071], [1.1, 1365], [2.2, 2730], [0.33, 410]];
+const quiz = Kit.quiz({
+  ask() {
+    const kind = rnd(6);
+    if (kind === 0) {
+      const p = rnd(PIN.length), others = shuffle(PIN.filter((x, i) => i !== p && Math.abs(x[1] - PIN[p][1]) > 500)).slice(0, 2);
+      return { kind, v: PIN[p][0], ans: PIN[p][1], choices: [PIN[p], ...others].map(x => x[1]).sort((a, b) => a - b).map(v => [v, v]), text: `The pin is at ${PIN[p][0]} V. The ADC has 12 bits, and 3.3 V gives 4095. Which number comes out?` };
+    }
+    if (kind === 1) {
+      const k = 1 + rnd(20); return { kind, k, tap: true, ans: k % 8, text: `The buffer has 8 slots. Since the start, the DMA has stored ${k} sample${k > 1 ? 's' : ''}. Tap the slot for the next one.` };
+    }
+    if (kind === 2) {
+      const pos = rnd(8); return { kind, pos, ans: pos < 4 ? 1 : 0, choices: [[0, 'Half 0'], [1, 'Half 1']], text: `The DMA is about to write slot ${pos}. Which half may the main loop read?` };
+    }
+    if (kind === 3) {
+      const a = rnd(6), b = (a + 1 + rnd(5)) % 6, mode = rnd(3);   /* 0 old copy, 1 old copy and invalidate, 2 no copy */
+      return { kind, a, b, mode, ans: mode ? top8(SOUND[b]) : top8(SOUND[a]), choices: [a, b].map(i => top8(SOUND[i])).sort((x, y) => x - y).map(v => [v, v]), code: [...(mode === 1 ? ['SCB_InvalidateDCache_by_Addr(', '    mic, 32);'] : []), 'max = loudest(mic);'], text: mode === 2 ? 'The cache has no copy of these samples. What does loudest find?' : 'The DMA has just written new samples into RAM. What does loudest find?' };
+    }
+    if (kind === 4) {
+      const khz = [1, 2, 4, 8][rnd(4)], P = [4, 8, 16, 32][rnd(4)], n = khz * P;
+      return { kind, khz, n, ans: P, choices: [...new Set([P, P * 2, P / 2])].sort((x, y) => x - y).map(v => [v, v + ' ms']), text: `The ADC takes ${khz}000 samples a second. A half has ${n} samples. How long does the main loop have to read a half?` };
+    }
+    const size = [2, 4][rnd(2)], lines = 1 + rnd(4), n = lines * 32 / size;
+    return { kind, size, n, lines, ans: n * size, choices: [...new Set([n, n * size, n * size * 2])].sort((x, y) => x - y).map(v => [v, v]), code: ['SCB_InvalidateDCache_by_Addr(', '    half, ?);'], text: `A half has ${n} samples of ${size} bytes each. Which size do you give to the invalidate?` };
+  },
+  pic(q, z) {
+    if (q.kind === 0) return fit(path(z.done ? 1 : 0, z.done ? 1 : 0, z.done ? String(q.ans) : '?', 'the number'));
+    if (q.kind === 1) return ring({ cells: blank(8).map((_, i) => z.done && i < q.k ? '•' : ''), marks: z.done ? [{ name: 'DMA', kind: 'write', at: q.ans }] : [], mid: String(q.k), sub: 'stored', tap: !z.done, hit: z.done ? { [q.ans]: 'write' } : {} });
+    if (q.kind === 2) return ring({ cells: blank(8).map(() => '•'), marks: [{ name: 'DMA', kind: 'write', at: q.pos }], mid: '?', hit: z.done ? Object.fromEntries([0, 1, 2, 3].map(i => [q.ans * 4 + i, 'read'])) : {} });
+    if (q.kind === 3) return fit(prog(q.code) + mem('8 samples', null, [{ name: 'cache', v: q.mode === 2 || (q.mode === 1 && z.done) ? blank(8) : SOUND[q.a], bad: z.done && !q.mode ? all8 : [] }, { name: 'RAM', v: SOUND[q.b] }]) + got('The CPU finds', z.done ? q.ans : '?', z.done ? q.mode ? 'on' : 'broken' : 'off'));
+    if (q.kind === 4) return fit(lanes({ rows: [{ name: 'DMA', kind: 'write', run: [0, 1, 2].map(k => [k, k + .98, `half ${k % 2}`]) }, { name: 'main loop', kind: 'read', run: [1, 2].map(k => [k, k + .98, z.done ? q.ans + ' ms' : '?']) }], to: 3 }));
+    return fit(prog([`uint${q.size * 8}_t half[${q.n}];`, ...q.code]) + got('Cache lines of 32 bytes', z.done ? q.lines : '?', z.done ? 'on' : 'off'));
+  },
+  why(q) {
+    if (q.kind === 0) return q.v === 0 ? '0 V is the lowest voltage, and it gives the lowest number.' : q.v === 3.3 ? '3.3 V is the top of the range, so it gives the highest number, 4095.' : `${q.v} / 3.3 × 4095 is about ${q.ans}.`;
+    if (q.kind === 1) return q.k < 8 ? `slots 0 to ${q.k - 1} are filled, so slot ${q.ans} is next.` : `after slot 7 the DMA goes back to 0. ${q.k} is ${q.k >> 3} full round${q.k >= 16 ? 's' : ''} of 8${q.k % 8 ? ` and ${q.k % 8} more` : ''}, so slot ${q.ans} is next.`;
+    if (q.kind === 2) return `slot ${q.pos} is in half ${1 - q.ans}. The DMA is busy there, so half ${q.ans} is the safe one.`;
+    if (q.kind === 3) return q.mode === 0 ? `there’s a copy in the cache, so the CPU uses that. It gets the old ${q.ans}, and never sees the ${top8(SOUND[q.b])} in RAM.` : q.mode === 1 ? `the old copy was thrown away first, so the CPU reads the RAM and finds ${q.ans}.` : `without a copy, the samples must come from RAM: ${q.ans}. This is why the first read is often right.`;
+    if (q.kind === 4) return `${q.n} samples at ${q.khz} per millisecond is ${q.ans} ms. After that, the DMA comes back to the same half.`;
+    return `the size is in bytes: ${q.n} × ${q.size} = ${q.ans}. That’s ${q.lines} cache line${q.lines > 1 ? 's' : ''}.`;
+  },
+  ready: '<p>Then go to “Write it”, above.</p></section><section><h2>Six kinds of questions</h2><p>From the voltage to the number, where the DMA is, which half is safe, what the cache does, how long you have, and how much to invalidate. Each of them comes back in the project.</p>'
+});
+
+/* ---------- your turn: write it ---------- */
+const box = (title, list) => fit(table(title, list));
+const HV = [['done', '?'], ['taken', '?'], ['overruns', '?'], ['out_of_order', '?']];
+const vt = Array.from({ length: 8 }, (_, i) => i % 2 ? 't' : 'v');
+const TASKS = [
+  { name: 'halves_init', sig: 'void halves_init(halves_t *h)', what: 'Make a fresh start: nothing filled, nothing taken, nothing wrong.', pic: box('halves_t', HV),
+    nudge: 'Four counters.', steps: ['done, taken, overruns and out_of_order are all 0.'] },
+  { name: 'halves_on_irq', sig: 'void halves_on_irq(\n    halves_t *h,\n    uint32_t half)', what: 'The interrupt calls this when a half is full: 0 or 1. Count it. Keep two more counts: halves the main loop missed, and halves that came in the wrong order.', pic: fit(prog(['done:   0   1   2   3   4', 'event:    HT  TC  HT  TC', 'ready:    h0  h1  h0  h1'])),
+    nudge: 'Use the table. Before the event, what do done and taken say if the main loop kept up? And which half do you expect when done is even? Kata 12 tells you what to write last.', steps: ['Read done once.', 'done != taken: the previous half was never taken, so overruns++.', 'half != (done & 1): out_of_order++.', 'Last: done = done + 1.'] },
+  { name: 'halves_take', sig: 'int32_t halves_take(\n    halves_t *h)', what: 'The main loop asks: which half can I read? Return the newest full one, 0 or 1, or -1 if there is nothing new.', pic: fit(prog(['done:   0   1   2   3   4', 'event:    HT  TC  HT  TC', 'ready:    h0  h1  h0  h1'])),
+    nudge: 'The interrupt can change done while you work. How many times should you read it? If done is 3, which half just filled?', steps: ['Read h->done once. Is it equal to taken? Then return -1.', 'Otherwise taken = done, and return (done - 1) & 1, as int32_t.'] },
+  { name: 'half_average', sig: 'void half_average(\n    const uint16_t *half,\n    half_avg_t *out)', what: 'The samples of two channels alternate: v is VREFINT, t is the temperature. Average each channel, rounded, and find the largest sample.', pic: fit(cells({ cells: vt }) + table('half, 32 samples', [['v', 'VREFINT'], ['t', 'temperature']])),
+    nudge: 'v t v t. What tells you which channel sample i belongs to? How do you make an integer division round instead of dropping the rest? Try 7 / 4 on paper: what must you add to the 7 first?', steps: ['Go through all HALF_LEN samples.', 'i % ADC_CHANNELS == SLOT_VREFINT goes to the VREFINT sum, the others to the temperature sum.', 'Keep track of the largest sample.', 'Each average is (sum + SCANS_PER_HALF / 2) / SCANS_PER_HALF.'] },
+  { name: 'vdda_mv', sig: 'uint32_t vdda_mv(\n    uint32_t vrefint_raw,\n    uint32_t vrefint_cal)', what: 'Work out the supply voltage in millivolts, from today’s VREFINT reading and the factory’s. The formula is in adc_dma.h, part 5.', pic: box('For example', [['vrefint_cal', '1500'], ['vrefint_raw', '1650'], ['supply', '3000 mV']]),
+    nudge: 'Multiply first, divide last. What do you add before dividing, to round?', steps: ['If vrefint_raw is 0, return 0.', 'CAL_VDDA_MV * vrefint_cal / vrefint_raw, rounded: add vrefint_raw / 2 before you divide.'] },
+  { name: 'temp_mdegc', sig: 'int32_t temp_mdegc(\n    uint32_t ts_raw,\n    uint32_t vdda,\n    uint32_t ts_cal1,\n    uint32_t ts_cal2)', what: 'Work out the temperature in thousandths of a degree, on the straight line through the two factory points. The formula is in adc_dma.h, part 5.', pic: box('For example, at 3300 mV', [['ts_cal1', '774 (30 °C)'], ['ts_cal2', '1025 (130 °C)'], ['ts_raw', '901'], ['answer', '80598']]),
+    nudge: 'Below 30 °C the numerator is negative, so “add half, then divide” rounds the wrong way. What would you do with the half when the number is negative? And in which type must the first multiplication already happen?', steps: ['Do everything in int64_t.', 'ts_cal2 <= ts_cal1: return TEMP_INVALID.', 'num = ts_raw * vdda - ts_cal1 * CAL_VDDA_MV', 'den = (ts_cal2 - ts_cal1) * CAL_VDDA_MV', 'Return 30000 + num * 100000 / den, rounded half away from zero.', 'Away from zero: add half of den if num is positive, subtract it if num is negative. Then divide.', 'A small function of your own, div_round_s64(num, den), keeps it clear. Kata 10 has the same one for 32 bits.'] },
+  { name: 'adc3_calibrate_enable', sig: 'bool\nadc3_calibrate_enable(void)', what: 'Wake up the ADC, let it calibrate, and switch it on. adc_dma.h, part 1, has the five steps. Return false if a wait takes too long.', pic: fit(prog(['1  leave deep power-down', '2  regulator on, wait', '3  calibrate, wait', '4  wait 4 ADC clocks', '5  enable, wait until ready'])),
+    nudge: 'The header gives the order. For each step ask: am I waiting for a time or for a flag? cycles_wait() does the first, wait_reg() the second.', steps: ['Write CR as a whole each time, no |=.', 'CR = 0: leave deep power-down.', 'CR = ADVREGEN, then cycles_wait(ADC_REGULATOR_WAIT_US * (SYSCLK_HZ / 1000000u)).', 'CR = ADVREGEN | ADCAL, then wait_reg(&ADC3->CR, ADC_CR_ADCAL, 0u, ADC_CAL_TIMEOUT_US). Return false if it times out.', 'cycles_wait(ADC_CAL_TO_ENABLE_CYCLES)', 'ISR = ADRDY, which clears it. Then CR = ADVREGEN | ADEN.', 'Return wait_reg(&ADC3->ISR, ADC_ISR_ADRDY, ADC_ISR_ADRDY, ADC_READY_TIMEOUT_US).'] },
+  { name: 'g_adc_buf', sig: 'uint16_t\ng_adc_buf[ADC_BUF_LEN];', what: 'Not a function: this buffer is in the wrong place. Move it to memory that the DMA can reach, at the start of a cache line.', pic: box('g_adc_buf', [['now in', 'DTCM'], ['must be in', 'AXI SRAM'], ['one half', '64 bytes'], ['a cache line', '32 bytes']]),
+    nudge: 'You need a section name and an alignment. Both are attributes on the variable, and the end of part 4 in adc_dma.h has the syntax. HALF_BYTES and CACHE_LINE tell you why the start matters.', steps: ['Put __attribute__((section(".dma_buffer"), aligned(CACHE_LINE))) on the variable.', 'Without it, the buffer lands in DTCM with everything else, where DMA1 can’t reach it.'] },
+  { name: 'dma_start', sig: 'void dma_start(void)', what: 'Set up the stream that copies from the ADC to the buffer, forever, with an interrupt at each half. The registers are in adc_dma.h, part 2.', pic: fit(prog(['from       PAR', 'to         M0AR', 'how many   NDTR', 'who asks   DMAMUX', 'how        CR'])),
+    nudge: 'Work from the inside out: switch the stream off and clear its old flags. Then from, to and how many. Then who triggers it, then the mode bits, and EN last. EN doesn’t drop to 0 at once: check it. After that, two things outside the DMA still need switching on.', steps: ['halves_init(&g_halves), and g_dma_errors = 0.', 'DMA1_Stream0->CR = 0, then wait until its EN reads 0.', 'DMA1->LIFCR = the five flags of stream 0: CFEIF0, CDMEIF0, CTEIF0, CHTIF0, CTCIF0.', 'PAR = &ADC3->DR, M0AR = g_adc_buf, NDTR = ADC_BUF_LEN, FCR = 0 (direct mode).', 'DMAMUX1_Channel0->CCR = DMAMUX_REQ_ADC3', 'CR = PSIZE_0 | MSIZE_0 | MINC | CIRC | HTIE | TCIE | TEIE. Then, separately, CR |= EN.', 'ADC3->CFGR |= ADC3_CFGR_DMAEN | ADC3_CFGR_DMACFG', 'NVIC_EnableIRQ(DMA1_Stream0_IRQn)'] },
+  { name: 'DMA1_Stream0_IRQHandler', sig: 'void\nDMA1_Stream0_IRQHandler(void)', what: 'Find out why the interrupt runs: an error, half 0 full or half 1 full. Clear what you handle, and pass it on to halves_on_irq.', pic: box('Flags of stream 0', [['TEIF0', 'transfer error'], ['HTIF0', 'half 0 is full'], ['TCIF0', 'half 1 is full']]),
+    nudge: 'Read the flags once into a variable. The flags are read in one register and cleared in another one. What happens if you leave one set?', steps: ['flags = DMA1->LISR, read once. Then, in this order:', 'TEIF0: clear it (LIFCR = CTEIF0), g_dma_errors++.', 'HTIF0: clear it, halves_on_irq(&g_halves, 0).', 'TCIF0: clear it, halves_on_irq(&g_halves, 1).', 'A flag you don’t clear brings you straight back here, forever.'] },
+  { name: 'half_read', sig: 'void half_read(\n    uint32_t index,\n    half_avg_t *out)', what: 'Average half 0 or 1 as the DMA wrote it, not as the cache remembers it.', pic: fit(mem('g_adc_buf, a part of one half', null, [{ name: 'cache', v: ['v', 't', 'v', 't', 'v', 't', 'v', 't'], bad: all8 }, { name: 'RAM', v: ['v', 't', 'v', 't', 'v', 't', 'v', 't'] }])),
+    nudge: 'One call before the average. Check the unit of its size: samples or bytes?', steps: ['half = &g_adc_buf[index * HALF_LEN]', 'SCB_InvalidateDCache_by_Addr(half, (int32_t)HALF_BYTES). In bytes, not samples!', 'half_average(half, out)'] }
+];
+
+Kit.lesson({ parts: [
+  { id: 'see-it', name: 'See it', steps: [one, two, cache] },
+  Kit.code({ lines: SRC, steps: STEPS, means, pic: codePic,
+    intro: 'A sound level meter: the DMA stores microphone samples, and the main loop finds the loudest one of each half. It runs on the laptop, with a pretend chip.',
+    low: `<section><h2>What is pretended</h2><p>This program runs on your laptop, not on the board. <code>example.h</code> plays the chip: plain variables with ST’s register names, and a function that does what the ADC, the DMA and the cache do. The sound is made up.</p><p>Time only passes in <code>__WFI()</code> there. On a real chip, the DMA goes on while your code runs.</p><p>The picture shows the real cache: after the invalidate it’s empty, and the first read fetches the line. <code>example.h</code> copies the new data already at the invalidate. The program sees the same values.</p></section>
+<section><h2>Play with it on the laptop</h2><p>This is <code>example.c</code> in <code>stm32/07-adc-dma</code>. Run it there with <code>make example</code>, then change it:</p>
+<details><summary>Delete the two lines of the invalidate. What’s the third value?</summary><p>512 instead of 240: the old copy. “Break it” shows more of it.</p></details>
+<details><summary>Swap the 1 and the 0 in full_half. What do you get?</summary><p>“half 1: loudest 0”, then 512, then 935. You always read the half that the DMA fills next, so every value comes one half too late. On a real chip, the DMA would also write in it while you read.</p></details>
+<details><summary>Put 0 in the place of DMA_LIFCR_CHTIF1. What happens?</summary><p>The flag stays set. The real chip would run the interrupt again and again, and main would never go on. The pretend chip tells you so and stops.</p></details></section>
+<section><h2>A detail for later</h2><p>On a real chip, the interrupt can come between <code>while (!ready)</code> and <code>__WFI()</code>. Then the CPU goes to sleep although a half is ready, and wakes up at the next interrupt. In project 07 the main loop doesn’t sleep, so you don’t have this problem.</p></section>` }),
+  { id: 'break-it', name: 'Break it', steps: [noInv, wrongHalf, place] },
+  work,
+  { id: 'your-turn', name: 'Your turn', steps: [quiz,
+    Kit.write({ tasks: TASKS, run: [['On the laptop, terminal 1', ['picocom -b 115200 /dev/ttyACM0']], ['Terminal 2', ['cd ~/microzed-linux/practice/stm32', 'cd 07-adc-dma', 'make flash']]],
+      intro: 'Write your code in <code>exercise.c</code>. <code>make flash</code> builds it and writes it to the board. Then the checks print PASS or FAIL in terminal 1. Leave terminal 1 open.',
+      first: 'The first six are plain C: their checks don’t need the ADC or the DMA. Try each one on your own first. The steps are nearly the answer.',
+      low: `<section><h2>What’s different from the example</h2><ul><li>Two inputs inside the chip, <b>VREFINT</b> and the <b>temperature sensor</b>, so their samples alternate in the buffer. No wires.</li><li>A sample has 16 bits, and a half has 32 samples: 64 bytes, so two cache lines.</li><li>Your interrupt looks at <b>which</b> flag is set, and counts the halves. The example asks NDTR where the DMA is.</li><li>You notice when a half was missed. The example doesn’t.</li><li>You write the set-up of the DMA, and the calibration of the ADC.</li></ul></section>
+<section><h2>Did it work?</h2><p>After the checks, the board prints the supply voltage and the chip temperature every second. Put a finger on the chip, and the temperature should rise.</p><p>Press <code>n</code> to read without the invalidate, and <code>i</code> to put it back.</p><p>Nobody has run this project on a real board yet. If a check fails, try <code>make flash-solution</code>. If that fails too, the mistake is in the kit, not in your code.</p></section>` })
+  ] }
+] });
+}
+</script>
+</body>
+</html>
