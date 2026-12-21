@@ -27,6 +27,7 @@ A part can have two steps, shown as tabs (`steps`).
 **Look**
 - Use `kit.css` and `kit.js` as they are. No new colours, fonts or button styles in a lesson. If something is missing, add it to the kit, so every lesson can use it.
 - Coral (`write`) is the side that writes: an interrupt or the hardware. Blue (`read`) is the side that reads: the main loop. Solid is data, a 1 or the active state. Outlined is empty or 0. Striped (`broken`) is wrong or lost.
+- C code is coloured by the kit (listing, code line and `Kit.prog`). For code anywhere else in a `<pre>`, use `Kit.colour(text)`.
 - Always in this order: picture, one or two sentences on what just happened, the line of C that did it, the buttons.
 - It must work at 360 px wide, with no sideways scrolling. The buttons must not jump when the picture changes.
 

@@ -7,6 +7,24 @@ const Kit = (() => {
   const bin = (v, width) => v.toString(2).padStart(width, '0');
   const rnd = n => Math.floor(Math.random() * n);
 
+  /* Colours one or more lines of C. Returns HTML. The classes are in kit.css. */
+  const TOKENS = [
+    ['c', /\/\/.*|\/\*.*?\*\//], ['s', /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|<\w+\.h>/], ['k', /#\s*\w+/],
+    ['k', /\b(?:if|else|for|while|do|switch|case|default|break|continue|return|goto|sizeof|typedef|struct|enum|union|static|const|volatile|extern|inline)\b/],
+    ['t', /\b(?:void|int|char|bool|float|double|long|short|signed|unsigned|\w+_t)\b/],
+    ['n', /\b(?:0[xX][\da-fA-F]+|\d+(?:\.\d+)?)[uUlLfF]*\b|\b(?:true|false|NULL)\b/], ['f', /\b[A-Za-z_]\w*(?=\()/], ['', /\w+/]
+  ];
+  const ANY = new RegExp(TOKENS.map(t => `(${t[1].source})`).join('|'), 'g');
+  function colour(text) {
+    let out = '', end = 0;
+    for (const m of text.matchAll(ANY)) {
+      const cls = TOKENS[m.slice(1).findIndex(g => g !== undefined)][0];
+      out += esc(text.slice(end, m.index)) + (cls ? `<i class="${cls}">${esc(m[0])}</i>` : esc(m[0]));
+      end = m.index + m[0].length;
+    }
+    return out + esc(text.slice(end));
+  }
+
   /* ---------- pictures: each returns HTML ---------- */
 
   const point = (r, a) => [r * Math.sin(a * Math.PI / 180), -r * Math.cos(a * Math.PI / 180)];
@@ -63,7 +81,7 @@ const Kit = (() => {
   }
 
   /* A listing. now: the line that just ran. gone: lines that were deleted. */
-  const prog = (lines, now = -1, gone = []) => `<pre class="prog">${lines.map((l, i) => `<span class="${i === now ? 'now' : gone.includes(i) ? 'gone' : ''}">${esc(l) || ' '}</span>`).join('')}</pre>`;
+  const prog = (lines, now = -1, gone = []) => `<pre class="prog">${lines.map((l, i) => `<span class="${i === now ? 'now' : gone.includes(i) ? 'gone' : ''}">${colour(l) || ' '}</span>`).join('')}</pre>`;
 
   /* Variables and their values. list: [[name, value, changed]] */
   const vars = (title, list) => `<div class="vars"><b>${esc(title)}</b>${list.map(([n, v, c]) => `<span class="${c ? 'new' : ''}"><span>${esc(n)}</span><span>${esc(v)}</span></span>`).join('')}</div>`;
@@ -150,7 +168,7 @@ const Kit = (() => {
     const p = part(), n = node(), s = state(), v = n.view(s), f = document.activeElement?.dataset || {};
     const again = f.do ? `[data-do="${f.do}"]${f.v === undefined ? '' : `[data-v="${f.v}"]`}` : f.tap ? `[data-tap="${f.tap}"]` : '';
     fill('steps', p.steps ? p.steps.map(q => `<button data-step="${q.id}" aria-pressed="${q === n}">${esc(q.name)}</button>`).join('') : '');
-    fill('pic', v.pic); fill('say', esc(v.say)); fill('line', esc(v.line || '')); $('line').hidden = !v.line;
+    fill('pic', v.pic); fill('say', esc(v.say)); fill('line', colour(v.line || '')); $('line').hidden = !v.line;
     listing(v.code); fill('ctl', v.ctl); fill('low', v.low || '');
     for (const [id, o] of Object.entries(v.sliders || {})) { $('in-' + id).value = o.value; $('lab-' + id).textContent = o.label; }
     if (again && !document.activeElement?.matches(again)) document.querySelector(again + ':not(:disabled)')?.focus({ preventScroll: true });
@@ -160,7 +178,7 @@ const Kit = (() => {
   /* Drawn once, then only the classes change, so the scroll position stays. */
   function listing(c) {
     const box = $('listing'); box.hidden = !c; box.closest('.stage').classList.toggle('coding', !!c); if (!c) return;
-    fill('listing', c.lines.map((l, i) => `<span ${c.means(i) ? `data-ln="${i}" role="button" tabindex="0"` : ''}>${esc(l) || ' '}</span>`).join(''));
+    fill('listing', c.lines.map((l, i) => `<span ${c.means(i) ? `data-ln="${i}" role="button" tabindex="0"` : ''}>${colour(l) || ' '}</span>`).join(''));
     [...box.children].forEach((e, i) => { e.className = (i === c.now ? 'now ' : '') + (i === c.ask ? 'ask' : ''); });
     const id = key() + c.now; if (box.dataset.at === id) return; box.dataset.at = id;
     const e = box.children[Math.max(0, c.now)]; box.scrollTop = c.now < 0 ? 0 : e.offsetTop - box.clientHeight / 2;
@@ -220,5 +238,5 @@ const Kit = (() => {
     if (hot?.ready) hot.ready(start); else start(hot?.data);
   }
 
-  return { lesson, quiz, code, ring, cells, bits, time, prog, vars, btn, row, nums, slider, esc, hex, bin, rnd };
+  return { lesson, quiz, code, ring, cells, bits, time, prog, vars, btn, row, nums, slider, esc, colour, hex, bin, rnd };
 })();
