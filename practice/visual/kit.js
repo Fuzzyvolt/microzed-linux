@@ -86,6 +86,65 @@ const Kit = (() => {
   /* Variables and their values. list: [[name, value, changed]] */
   const vars = (title, list) => `<div class="vars"><b>${esc(title)}</b>${list.map(([n, v, c]) => `<span class="${c ? 'new' : ''}"><span>${esc(n)}</span><span>${esc(v)}</span></span>`).join('')}</div>`;
 
+  /* Boxes with arrows between them. nodes: [[text, x, y]] (centre of the box). view: the SVG viewBox. w, bh: the size of a box.
+     edges: [{d: SVG path, x, y: place of the label, t: label, ev: true (an event, coral text), down: true (coral label)}].
+     st: the active node. hot: the edge just taken. bad: a striped node. mid, sub: text at midAt. */
+  function chart({ nodes, edges, view, h = 280, w = 104, bh = 48, st = -1, hot = -1, bad = -1, mid = '', sub = '', midAt = [0, 0], tap = false, name = 'State diagram' }) {
+    const head = (id, c) => `<marker id="${id}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="13" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10Z" fill="var(--${c})"/></marker>`;
+    return `<svg viewBox="${view}" style="height:${h}px;min-height:0" text-anchor="middle" dominant-baseline="central" role="group" aria-label="${name}${st >= 0 && nodes[st] ? ', ' + nodes[st][0] + ' is active' : ''}"><defs>${head('tip', 'mute')}${head('tiphot', 'read')}<pattern id="stripes" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="9" height="9" fill="var(--cell)"/><rect width="3" height="9" fill="var(--rule)"/></pattern></defs>`
+      + edges.map((e, i) => {
+        const size = e.t.length * 8.2 + 12, on = i === hot;
+        return `<path d="${e.d}" stroke="var(--${on ? 'read' : 'mute'})" stroke-width="${on ? 5 : 2.5}" fill="none" marker-end="url(#${on ? 'tiphot' : 'tip'})"/>`
+          + (e.down ? `<rect x="${e.x - size / 2}" y="${e.y - 11}" width="${size}" height="22" rx="6" fill="var(--write)"/>` : '')
+          + `<text x="${e.x}" y="${e.y}" font-size="13.5" font-weight="700" fill="var(--${e.down ? 'onmark' : e.ev ? 'write' : 'ink'})">${esc(e.t)}</text>`;
+      }).join('')
+      + nodes.map(([t, x, y], i) => {
+        const on = i === st, no = i === bad;
+        return `<g ${tap ? `data-tap="${i}" role="button" tabindex="0" aria-label="${t}"` : ''}><path d="M${x - w / 2 + 16} ${y - bh / 2}h${w - 32}a16 16 0 0 1 16 16v${bh - 32}a16 16 0 0 1 -16 16h${32 - w}a16 16 0 0 1 -16 -16v${32 - bh}a16 16 0 0 1 16 -16Z" fill="${no ? 'url(#stripes)' : on ? 'var(--ink)' : 'var(--cell)'}" stroke="var(--${on || no ? 'ink' : 'rule'})" stroke-width="2.5"/>`
+          + `<text x="${x}" y="${y}" font-size="14.5" font-weight="700" fill="var(--${on && !no ? 'bg' : 'ink'})">${t}</text></g>`;
+      }).join('')
+      + `<text x="${midAt[0]}" y="${midAt[1]}" font-size="25" font-weight="700" fill="var(--ink)">${esc(mid)}</text><text x="${midAt[0]}" y="${midAt[1] + 24}" font-size="12.5" fill="var(--mute)">${esc(sub)}</text></svg>`;
+  }
+
+  /* A terminal. out: lines of text. A line that starts with (gdb), $ or # is something you typed.
+     mark: text to highlight. top: true starts at the first line, not the newest. h: height in px. */
+  const term = (out, { mark = [], top = false, h } = {}) => `<div class="term ${top ? 'top' : ''}" ${h ? `style="height:${h}px"` : ''}><pre>${out.map(l => {
+    const m = l.match(/^(\d+\t)(.*)$/), hit = mark.some(t => l.includes(t));
+    return `<span class="${/^(\(gdb\)|[$#]) /.test(l) ? 'cmd' : ''} ${hit ? 'now' : ''}">${m ? m[1] + colour(m[2]) : esc(l)}</span>`;
+  }).join('')}</pre></div>`;
+
+  /* Who has the CPU, over time. One row per task or interrupt, the most urgent on top.
+     rows: [{name, kind, run: [[from, to, text]], ready: [[from, to]], blocked: [[from, to, text]], broken: [[from, to, text]]}]
+       kind: 'write' (an interrupt or the hardware), 'read' or nothing (white). run: has the CPU, solid.
+       ready: wants the CPU but doesn't have it, dashed. blocked: sleeps or waits, a thin line. broken: lost or too late, stripes.
+     from, to: the times at the edges. now: a line at this time. ticks: [[time, label]] under the rows.
+     marks: [{row, at, text, kind}]: a short event above a row. h: height of a row in px. */
+  function lanes({ rows, from = 0, to, now, ticks = [], marks = [], h = 44 }) {
+    const x = t => ((Math.min(to, Math.max(from, t)) - from) / (to - from) * 100).toFixed(2);
+    const bar = (cls, kind) => ([a, b, text = '']) => b <= from || a >= to ? '' : `<i class="${cls} ${kind ? 'k-' + kind : ''}" style="left:${x(a)}%;width:max(3px,${(x(b) - x(a)).toFixed(2)}%)">${text === '' ? '' : `<s>${esc(text)}</s>`}</i>`;
+    return `<div class="lanes" style="--h:${h}px">` + rows.map((r, i) => `<b>${esc(r.name)}</b><div class="lane-row">`
+      + (r.blocked || []).map(bar('sleep')).join('') + (r.ready || []).map(bar('ready')).join('') + (r.run || []).map(bar('run', r.kind)).join('') + (r.broken || []).map(bar('broken')).join('')
+      + marks.filter(m => m.row === i).map(m => `<em class="k-${m.kind || 'ink'}" style="left:${x(m.at)}%">${esc(m.text || '')}</em>`).join('')
+      + (now === undefined ? '' : `<u style="left:${x(now)}%"></u>`) + '</div>').join('')
+      + (ticks.length ? `<b></b><div class="lane-ticks">${ticks.map(([t, l]) => `<span class="${x(t) > 90 ? 'end' : x(t) < 5 ? 'start' : ''}" style="left:${x(t)}%">${esc(l)}</span>`).join('')}</div>` : '') + '</div>';
+  }
+
+  /* Signals on wires. rows: [{name, v: [0|1|null...], kind: 'write'|'read', bad: [index...]}], one value per step; null is unknown.
+     now: the step that is happening. labels: text under each step. */
+  function wave({ rows, now = -1, labels = [] }) {
+    const n = Math.max(...rows.map(r => r.v.length)), W = 320, w = W / n, H = 58;
+    return `<svg class="wave" viewBox="0 0 ${W} ${rows.length * H + 20}" style="height:auto;min-height:0" role="img" aria-label="${esc(rows.map(r => r.name).join(', '))}">`
+      + (now >= 0 ? `<rect x="${now * w}" y="0" width="${w}" height="${rows.length * H}" fill="var(--rule)" opacity=".45"/>` : '')
+      + rows.map((r, i) => {
+        const y = v => i * H + (v ? 24 : 50); let d = '', last = null;
+        r.v.forEach((v, j) => { if (v === null) { last = null; return; } d += last === null ? `M${j * w} ${y(v)}` : last !== v ? `V${y(v)}` : ''; d += `H${(j + 1) * w}`; last = v; });
+        return `<text x="0" y="${i * H + 14}" font-size="13" font-weight="700" fill="var(--mute)">${esc(r.name)}</text>`
+          + (r.bad || []).map(j => `<rect x="${j * w}" y="${i * H + 22}" width="${w}" height="30" fill="none" stroke="var(--ink)" stroke-width="1.5" stroke-dasharray="3 3"/>`).join('')
+          + `<path d="${d}" fill="none" stroke="var(--${r.kind || 'ink'})" stroke-width="3"/>`;
+      }).join('')
+      + labels.map((l, j) => `<text x="${(j + .5) * w}" y="${rows.length * H + 14}" font-size="12" text-anchor="middle" fill="var(--${j === now ? 'ink' : 'mute'})">${esc(l)}</text>`).join('') + '</svg>';
+  }
+
   /* ---------- controls: each returns HTML ---------- */
 
   const btn = (id, text, kind = '', o = {}) => `<button data-do="${id}" ${o.v === undefined ? '' : `data-v="${o.v}"`} class="${kind}" ${o.pressed === undefined ? '' : `aria-pressed="${o.pressed}"`} ${o.off ? 'disabled' : ''}>${esc(text)}</button>`;
@@ -133,8 +192,9 @@ const Kit = (() => {
 
   /* Walks through a whole program beside its picture.
      lines: the program. steps: [{ln, say, main, ...what pic needs}], every line in the order it runs;
-     main: true when that line is in main(). means(i): what line i means, or '' if it can't be tapped. */
-  function code({ lines, steps, means, pic, intro, low }) {
+     main: true when that line is in main(), or where the second button should stop. big: the text
+     of that button. means(i): what line i means, or '' if it can't be tapped. */
+  function code({ lines, steps, means, pic, intro, low, big = 'Whole call' }) {
     const end = steps.length - 1;
     return {
       id: 'code', name: 'Code',
@@ -143,7 +203,7 @@ const Kit = (() => {
         pic: pic(steps[Math.max(0, s.at)], s.at < 0),
         say: s.ask >= 0 ? means(s.ask) : s.at < 0 ? intro : steps[s.at].say,
         code: { lines, means, now: s.at < 0 ? -1 : steps[s.at].ln, ask: s.ask },
-        ctl: row(s.at === end ? btn('reset', 'Start again', 'go') : btn('line', 'Next line', 'go'), btn('call', 'Whole call', '', { off: s.at === end }), btn('back', 'Back', '', { off: s.at < 0 })), low
+        ctl: row(s.at === end ? btn('reset', 'Start again', 'go') : btn('line', 'Next line', 'go'), btn('call', big, '', { off: s.at === end }), btn('back', 'Back', '', { off: s.at < 0 })), low
       }),
       ask(s, i) { s.ask = s.ask === i ? -1 : i; },
       on: {
@@ -157,9 +217,12 @@ const Kit = (() => {
   /* ---------- the Write it step ---------- */
 
   /* What to write on the laptop, with hints that open one at a time.
-     tasks: [{name, sig (its C line), what, pic (HTML), nudge, steps: [text]}]. folder: the kata's folder. low: extra sections. */
-  function write({ tasks, folder, name = 'Write it', label = 'Write them in this order', low = '',
-    intro = 'Open this folder, write your code in <code>exercise.c</code>, and run <code>make</code> after each function. More checks pass each time.', first = 'Try each function on your own first. The steps are nearly the answer.' }) {
+     tasks: [{name, sig (its C line), what, pic (HTML), nudge, steps: [text]}].
+     folder: the kata's folder. For an exercise outside c-katas, use run instead: [[where, [commands]]], where is 'On the laptop' or 'On the board'.
+     after: the last paragraph (HTML). low: extra sections. */
+  function write({ tasks, folder, run = [['On the laptop', ['cd ~/microzed-linux/practice', 'cd c-katas/' + folder, 'make']]], name = 'Write it', label = 'Write them in this order', low = '',
+    intro = 'Open this folder, write your code in <code>exercise.c</code>, and run <code>make</code> after each function. More checks pass each time.', first = 'Try each function on your own first. The steps are nearly the answer.',
+    after = 'When all checks pass, <code>make diff</code> compares your code with the model solution.' }) {
     const sh = lines => `<pre class="prog">${lines.map(l => `<span>${esc(l)}</span>`).join('')}</pre>`;
     return {
       id: 'write', name,
@@ -171,7 +234,7 @@ const Kit = (() => {
           ctl: `<span class="lab">${esc(label)}</span>` + row(...tasks.map((x, i) => btn('f', x.name, '', { v: i, pressed: i === s.f })))
             + (n > 0 ? `<div class="hint">${esc(t.nudge)}</div>` : '') + (n > 1 ? `<div class="hint"><ol>${t.steps.map(x => `<li>${esc(x)}</li>`).join('')}</ol></div>` : '')
             + (n < 2 ? row(btn('hint', n ? 'Still stuck: show the steps' : 'Give me a hint')) : ''),
-          low: `<section><h2>On the laptop</h2><p>${intro}</p>${sh(['cd ~/microzed-linux/practice', 'cd c-katas/' + folder, 'make'])}<p>${first}</p><p>When all checks pass, <code>make diff</code> compares your code with the model solution.</p></section>${low}`
+          low: `<section>${run.map(([where, lines], i) => `<h2>${esc(where)}</h2>${i ? '' : `<p>${intro}</p>`}${sh(lines)}`).join('')}<p>${first}</p><p>${after}</p></section>${low}`
         };
       },
       on: { f(s, i) { s.f = i; }, hint(s) { s.open[s.f]++; } }
@@ -262,5 +325,5 @@ const Kit = (() => {
     if (hot?.ready) hot.ready(start); else start(hot?.data);
   }
 
-  return { lesson, quiz, code, write, ring, cells, bits, time, prog, vars, btn, row, nums, slider, esc, colour, hex, bin, rnd };
+  return { lesson, quiz, code, write, ring, cells, bits, time, chart, term, lanes, wave, prog, vars, btn, row, nums, slider, esc, colour, hex, bin, rnd };
 })();

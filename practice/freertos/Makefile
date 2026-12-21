@@ -5,6 +5,7 @@
 #   make EX=01-tasks                build your starter: 01-tasks/exercise.c
 #   make EX=01-tasks SOLUTION=1     build the model answer: 01-tasks/solution.c
 #   make EX=01-tasks run            build, then run it (stop with Ctrl-C)
+#   make EX=01-tasks example        build and run the lesson's 01-tasks/example.c for 3 seconds
 #   make clean                      delete the build/ folder
 #
 # The program ends up in build/, named after the exercise:
@@ -22,6 +23,7 @@ FREERTOS_KERNEL ?= $(HOME)/FreeRTOS-Kernel
 # Which exercise to build, and whether to build the starter or the solution.
 EX       ?= 01-tasks
 SOLUTION ?= 0
+EXAMPLE  ?= 0
 
 # ---------------------------------------------------------------------------
 # Pick the application source file
@@ -30,6 +32,9 @@ SOLUTION ?= 0
 ifeq ($(SOLUTION),1)
     APP_SOURCE := $(EX)/solution.c
     PROGRAM    := build/$(EX)-solution
+else ifeq ($(EXAMPLE),1)
+    APP_SOURCE := $(EX)/example.c
+    PROGRAM    := build/$(EX)-example
 else
     APP_SOURCE := $(EX)/exercise.c
     PROGRAM    := build/$(EX)
@@ -95,7 +100,7 @@ LDFLAGS := -pthread
 # Rules
 # ---------------------------------------------------------------------------
 
-.PHONY: all run clean check-kernel check-exercise
+.PHONY: all run example clean check-kernel check-exercise
 
 all: $(PROGRAM)
 
@@ -122,6 +127,11 @@ $(PROGRAM): check-kernel check-exercise $(ALL_SOURCES) FreeRTOSConfig.h common/m
 
 run: $(PROGRAM)
 	./$(PROGRAM)
+
+# timeout ends with status 124 when it had to stop the program: that is normal here.
+example:
+	@$(MAKE) -s EX=$(EX) EXAMPLE=1 all
+	@timeout -s INT 3 ./build/$(EX)-example || [ $$? = 124 ]
 
 clean:
 	rm -rf build

@@ -7,6 +7,8 @@
 #   make native          laptop: compile check only, against the laptop's kernel
 #                        headers (the driver cannot bind there: no PB1), and
 #                        pbtest with gcc
+#   make example         build example/example.ko (the lesson's example)
+#   make push-example    same, then copy the example folder to the board (/root/ex06/example/)
 #   make clean
 #
 # The device tree node is added separately with add-button-node.sh
@@ -61,12 +63,20 @@ native:
 	$(MAKE) -C $(NATIVE_KDIR) M=$(CURDIR)/solution modules
 	gcc $(PBCFLAGS) -o pbtest_native pbtest.c
 
+example:
+	@test -n "$(KDIR)" || { echo "Kernel tree not found in $(BR)/build/"; exit 1; }
+	$(KMAKE) M=$(CURDIR)/example modules
+
+push-example: example
+	ssh root@$(BOARD) mkdir -p /root/ex06/example
+	scp -O example/example.ko $(wildcard example/*.sh) root@$(BOARD):/root/ex06/example/
+
 clean:
-	for d in . solution; do \
+	for d in . solution example; do \
 	  rm -f $$d/*.o $$d/.module-common.o $$d/*.ko $$d/*.mod $$d/*.mod.c $$d/.*.cmd $$d/modules.order $$d/Module.symvers; \
 	done
 	rm -f pbtest pbtest_native
 
-.PHONY: all module solution module-solution push push-solution native clean
+.PHONY: all example push-example module solution module-solution push push-solution native clean
 
 endif

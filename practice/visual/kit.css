@@ -95,3 +95,26 @@ pre .f{font-weight:700}pre .c{color:var(--mute);font-style:italic}pre .now .c{co
 .streak i{height:10px;border-radius:5px;border:2px solid var(--rule)}.streak i.on{border-color:var(--ink)}
 g[data-tap]{cursor:pointer}g[data-tap]:focus{outline:none}g[data-tap]:focus-visible path,g[data-tap]:hover path{stroke:var(--read)}
 @media(min-width:680px){.stage{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);padding:18px 22px}.steps{grid-column:1/-1}.low{grid-template-columns:repeat(2,minmax(0,1fr))}.pic,.pic svg{min-height:330px}.stage.coding{grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);column-gap:20px}.coding .code{height:440px}.coding .pic{min-height:300px}}
+/* a terminal */
+.term{background:var(--cell);border-radius:8px;width:100%;height:190px;overflow-y:auto;display:flex;flex-direction:column-reverse;padding:8px 0}
+.term.top{flex-direction:column}
+.term pre{margin:0 0 auto;font-size:13px;line-height:1.55;tab-size:4}
+.term span{display:block;padding:0 10px;white-space:pre-wrap;overflow-wrap:anywhere;min-height:1.55em}
+.term .cmd{font-weight:700}
+.term .now{background:var(--ink);color:var(--bg)}
+/* who has the CPU, over time */
+.lanes{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px 10px;width:100%;align-items:center}
+.lanes>b{font:700 13px/1.15 "Red Hat Mono",monospace;max-width:76px;overflow-wrap:anywhere}
+.lane-row{position:relative;height:var(--h);border-radius:6px;background:var(--cell)}
+.lane-row>*{position:absolute;top:0;bottom:0}
+.lane-row i{border-radius:5px;display:grid;place-items:center;overflow:hidden;white-space:nowrap;font:600 13px/1 "Red Hat Text",sans-serif}
+.lane-row s{text-decoration:none}.lane-row .sleep s{background:var(--cell);padding:0 6px}
+.lane-row .run{background:var(--ink);color:var(--bg)}
+.lane-row .ready{border:2px dashed var(--ink)}
+.lane-row .broken{border:2px solid var(--ink)}
+.lane-row .sleep{border-radius:0;color:var(--mute);background:linear-gradient(var(--rule),var(--rule)) center/100% 2px no-repeat}
+.lane-row .k-write{background:var(--write);color:var(--onmark)}.lane-row .k-read{background:var(--read);color:var(--onmark)}
+.lane-row em{font:700 12px/1 "Red Hat Mono",monospace;border-left:3px solid var(--ink);padding:2px 0 0 3px;white-space:nowrap}
+.lane-row em.k-write{background:none;color:var(--write);border-color:var(--write)}.lane-row em.k-read{background:none;color:var(--read);border-color:var(--read)}
+.lane-row u{width:2px;margin-left:-1px;background:var(--ink);box-shadow:0 0 0 2px var(--stage);top:-4px;bottom:-4px}
+.lane-ticks{position:relative;height:18px}.lane-ticks span.end{transform:translateX(-100%)}.lane-ticks span.start{transform:none}.lane-ticks span{position:absolute;white-space:nowrap;transform:translateX(-50%);font:500 12px/1.4 "Red Hat Mono",monospace;color:var(--mute)}

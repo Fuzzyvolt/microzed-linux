@@ -10,6 +10,7 @@
 #   make openocd         start the debug server (leave it running, use a second terminal)
 #   make gdb             connect gdb to it, load your version, stop at main()
 #   make diff            your exercise.c next to solution.c
+#   make example         run the lesson's example.c on the laptop, with a pretend chip (example.h)
 #   make clean
 
 STM32  := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
@@ -41,7 +42,7 @@ LDFLAGS := -T$(COMMON)/stm32h735.ld -nostartfiles --specs=nano.specs --specs=nos
 
 ALL_SRCS = $(GIVEN_SRCS) $(COMMON)/startup.c $(COMMON)/system.c $(addprefix $(COMMON)/,$(COMMON_SRCS))
 
-.PHONY: exercise solution flash flash-solution openocd gdb diff clean check-vendor
+.PHONY: example exercise solution flash flash-solution openocd gdb diff clean check-vendor
 
 exercise: check-vendor
 	@mkdir -p build
@@ -71,6 +72,12 @@ gdb: exercise
 		-ex "monitor reset halt" \
 		-ex "break main" \
 		-ex "continue"
+
+# Plain gcc for the laptop: example.h stands in for the chip's registers.
+example:
+	@mkdir -p build
+	@gcc -std=c11 -Wall -Wextra -g -O0 -o build/example example.c
+	@./build/example
 
 diff:
 	-diff -u exercise.c solution.c

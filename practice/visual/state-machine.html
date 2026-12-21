@@ -15,29 +15,13 @@
 <script src="kit.js"></script>
 <script>
 {
-const { prog, vars: table, btn, row, slider, esc, rnd } = Kit;
+const { chart, prog, vars: table, btn, row, slider, esc, rnd } = Kit;
 const GO = 0, STOP = 1, WALK = 2, OTHER = 3, NAMES = ['CARS_GO', 'CARS_STOP', 'WALK'], NEEDS = [0, 5000, 3000];
 const sec = ms => ms / 1000 + ' s';
 
 /* ---------- the diagram ---------- */
 /* nodes: [name, x, y]. edges: {d: path, x, y, t: label, ev: it's an event (coral), down: the event is there now}.
    st: active state. hot: the arrow just taken. bad: a state that is wrong. mid, sub: text in the middle. */
-function chart({ nodes, edges, view, h = 280, w = 104, bh = 48, st = -1, hot = -1, bad = -1, mid = '', sub = '', midAt = [0, 0], tap = false, name = 'State diagram' }) {
-  const head = (id, c) => `<marker id="${id}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="13" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10Z" fill="var(--${c})"/></marker>`;
-  return `<svg viewBox="${view}" style="height:${h}px;min-height:0" text-anchor="middle" dominant-baseline="central" role="group" aria-label="${name}${st >= 0 && nodes[st] ? ', ' + nodes[st][0] + ' is active' : ''}"><defs>${head('tip', 'mute')}${head('tiphot', 'read')}<pattern id="stripes" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="9" height="9" fill="var(--cell)"/><rect width="3" height="9" fill="var(--rule)"/></pattern></defs>`
-    + edges.map((e, i) => {
-      const size = e.t.length * 8.2 + 12, on = i === hot;
-      return `<path d="${e.d}" stroke="var(--${on ? 'read' : 'mute'})" stroke-width="${on ? 5 : 2.5}" fill="none" marker-end="url(#${on ? 'tiphot' : 'tip'})"/>`
-        + (e.down ? `<rect x="${e.x - size / 2}" y="${e.y - 11}" width="${size}" height="22" rx="6" fill="var(--write)"/>` : '')
-        + `<text x="${e.x}" y="${e.y}" font-size="13.5" font-weight="700" fill="var(--${e.down ? 'onmark' : e.ev ? 'write' : 'ink'})">${esc(e.t)}</text>`;
-    }).join('')
-    + nodes.map(([t, x, y], i) => {
-      const on = i === st, no = i === bad;
-      return `<g ${tap ? `data-tap="${i}" role="button" tabindex="0" aria-label="${t}"` : ''}><path d="M${x - w / 2 + 16} ${y - bh / 2}h${w - 32}a16 16 0 0 1 16 16v${bh - 32}a16 16 0 0 1 -16 16h${32 - w}a16 16 0 0 1 -16 -16v${32 - bh}a16 16 0 0 1 16 -16Z" fill="${no ? 'url(#stripes)' : on ? 'var(--ink)' : 'var(--cell)'}" stroke="var(--${on || no ? 'ink' : 'rule'})" stroke-width="2.5"/>`
-        + `<text x="${x}" y="${y}" font-size="14.5" font-weight="700" fill="var(--${on && !no ? 'bg' : 'ink'})">${t}</text></g>`;
-    }).join('')
-    + `<text x="${midAt[0]}" y="${midAt[1]}" font-size="25" font-weight="700" fill="var(--ink)">${esc(mid)}</text><text x="${midAt[0]}" y="${midAt[1] + 24}" font-size="12.5" fill="var(--mute)">${esc(sub)}</text></svg>`;
-}
 const crossing = o => chart({ view: '-160 -132 320 264', midAt: [0, 2], name: 'The crossing', ...o,
   nodes: [[NAMES[0], 0, -100], [NAMES[1], 104, 84], [NAMES[2], -104, 84]],
   edges: [{ d: 'M38-74L91 53', x: 110, y: -22, t: 'button', ev: true, down: o.button }, { d: 'M50 84H-45', x: 0, y: 106, t: '5 s' }, { d: 'M-92 58L-41-69', x: -96, y: -22, t: '3 s' }] });

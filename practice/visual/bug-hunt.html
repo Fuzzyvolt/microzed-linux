@@ -8,15 +8,8 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Mono:wght@500;700&family=Red+Hat+Text:wght@400;600&display=swap">
 <link rel="stylesheet" href="kit.css">
 <style>
-/* A terminal: long lines wrap, and it stays scrolled to the newest line. Only kit colours. */
 .say{min-height:5.6em}
 .scene{width:100%;align-self:start}
-.term{background:var(--cell);border-radius:8px;width:100%;height:190px;overflow-y:auto;display:flex;flex-direction:column-reverse;padding:8px 0}
-.term.top{flex-direction:column}
-.term pre{margin:0 0 auto;font-size:13px;line-height:1.55;tab-size:4}
-.term span{display:block;padding:0 10px;white-space:pre-wrap;overflow-wrap:anywhere;min-height:1.55em}
-.term .cmd{font-weight:700}
-.term .now{background:var(--ink);color:var(--bg)}
 .scene .prog{background:var(--cell);margin-bottom:8px}
 </style>
 </head>
@@ -27,7 +20,7 @@
 <script src="kit.js"></script>
 <script>
 {
-const { cells, prog, vars: table, btn, row, rnd, esc, colour } = Kit;
+const { term, cells, prog, vars: table, btn, row, rnd, esc, colour } = Kit;
 
 /* ---------- the program ---------- */
 /* Exactly example.c in c-katas/13-bug-hunt. Change both together, then record the gdb output again. */
@@ -79,12 +72,6 @@ const FIRST = 6;                                   /* the line number of SRC[0] 
 const at = (text, from = 0) => SRC.findIndex((l, i) => i >= from && l.includes(text));
 const src = n => SRC[n - FIRST];
 
-/* ---------- the terminal ---------- */
-/* out: lines of text. A line that starts with (gdb) or $ is something you typed. mark: text to highlight. */
-const term = (out, { mark = [], top = false, h } = {}) => `<div class="term ${top ? 'top' : ''}" ${h ? `style="height:${h}px"` : ''}><pre>${out.map(l => {
-  const m = l.match(/^(\d+\t)(.*)$/), hit = mark.some(t => l.includes(t));
-  return `<span class="${/^(\(gdb\)|\$) /.test(l) ? 'cmd' : ''} ${hit ? 'now' : ''}">${m ? m[1] + colour(m[2]) : esc(l)}</span>`;
-}).join('')}</pre></div>`;
 
 /* ---------- a gdb session: every text below was recorded from the real gdb ---------- */
 /* … marks what was left out. */

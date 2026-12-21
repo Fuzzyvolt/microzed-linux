@@ -48,9 +48,25 @@ A part can have two steps, shown as tabs (`steps`).
   ```bash
   node practice/visual/test/check.js ring-buffer.html 01-ring-buffer /tmp/shots
   ```
-- Compute every result a second time in a test, not with the page's own code. For the Code part, step the compiled `example.c` in gdb with `test/trace.py` and compare the lines and values with the page.
+  For an exercise outside `c-katas/`, give its folder: `stm32/01-blinky`, `freertos/01-tasks`.
+- Compute every result a second time in a test, not with the page's own code. For the Code part, step the compiled `example.c` in gdb with `test/trace.py` and compare the lines and values with the page. For several tasks, use `test/trace_lines.py`.
 - Answer at least 50 Predict questions with a script. Give some wrong answers too.
 - Look at every part and step at 390 px and 760 px wide.
+
+## Pages for the other parts
+
+The page has the same five parts. What differs is how `example.c` runs:
+
+| Part | `example.c` | Run it | Checked with |
+|---|---|---|---|
+| C katas | plain C | `make example` on the laptop | gdb |
+| FreeRTOS | real tasks on the real kernel | `make EX=01-tasks example` on the laptop | gdb, and the program's log |
+| STM32 | ST's real register names. `example.h` is a pretend chip: plain variables, and a function that plays the hardware | `make example` on the laptop | gdb. Also compile it against ST's headers, so the names and bits are right |
+| Linux | a real module, `example/example.c`, with its own one-line `Makefile` | `make push-example`, then load it on the board | an emulated ARM board (QEMU) with Linux 6.12 |
+
+- The page says where the example runs, and what is pretended.
+- Shorten long lines by breaking them, not by shortening the kernel's or ST's names.
+- The Linux example is indented with 4 spaces, not the kernel's tabs, so it fits on a phone.
 
 ## How a page is built
 
@@ -78,7 +94,9 @@ Kit.lesson({ parts: [
 - `tap(s, n)` is called when someone taps a slot or a bit in the picture.
 - `tick(s)` runs again and again while `s.run` is true, and returns the delay in ms.
 - In `Kit.quiz`, don't use `start` as the name of a field in a question. It means "tap the bits, then Check".
-- `Kit.write` has `name`, `label`, `intro` and `first` to change its texts, for a kata without functions to write.
+- `Kit.write` has `name`, `label`, `intro`, `first` and `after` to change its texts. Outside `c-katas/`, use `run` instead of `folder`: `[['On the laptop', ['cd ~/microzed-linux/practice/stm32/01-blinky', 'make flash']]]`.
+- `Kit.code` has `big` for the text of its second button ("Whole call"), for programs where another stop makes more sense, such as the next task switch.
+- `say` has room for three lines. If a page needs four, add `.say{min-height:5.6em}` to it.
 - `say` and `line` are plain text. `pic`, `ctl` and `low` are HTML.
 
 | Picture | Shows |
@@ -87,6 +105,10 @@ Kit.lesson({ parts: [
 | `Kit.cells` | the same slots as they are in memory |
 | `Kit.bits` | rows of bits, with field names |
 | `Kit.time` | the main loop's steps, and where the interrupt hits |
+| `Kit.lanes` | who has the CPU over time: one row per task or interrupt |
+| `Kit.chart` | boxes with arrows: a state diagram, or the path of data |
+| `Kit.wave` | signals on wires: 0 and 1 over time |
+| `Kit.term` | a terminal with commands and output |
 | `Kit.vars` | variables and their values |
 | `Kit.prog` | a short code listing with the current line |
 
