@@ -18,7 +18,7 @@ The page is the whole lesson. The only other thing to open is the kata's `exerci
 4. **At work:** the same idea in a real device, with something to adjust.
 5. **Your turn:** *Predict* (quick questions, five in a row), then *Write it* (what each function must do, a hint, then the steps).
 
-`ring-buffer.html` is the model. `register-field.html` has no Code or Write it part yet. A finished page replaces the kata's `LESSON.md` and `HINTS.md`: move everything useful onto the page, then delete them and fix the links.
+`ring-buffer.html` and `register-field.html` are the models. A finished page replaces the kata's `LESSON.md` and `HINTS.md`: move everything useful onto the page, then delete them and fix the links.
 
 A part can have two steps, shown as tabs (`steps`).
 
@@ -33,13 +33,18 @@ A part can have two steps, shown as tabs (`steps`).
 
 **Content**
 - Assume basic C only. Explain a word the first time it's used.
-- The example is the kata's `example.c`, a *different* problem from the kata. The page shows the file exactly, so keep its lines to 35 characters and change both together.
+- The example is the kata's `example.c`, a *different* problem from the kata. The page shows the file exactly, so keep its lines to 36 characters and change both together.
 - Don't show the kata's answer. Read its `exercise.c`, header and `HINTS.md` first, and never copy from `solution.c`. A question that points at the next step is fine.
 - The sentence says what changed and why, with the actual numbers.
 - Every "Break it" shows a bug that really happens in firmware, and what you'd notice.
 
 **Check before you commit**
-- Compute every result a second time in a test, not with the page's own code. For the Code part, step the compiled `example.c` in gdb and compare the lines and values.
+- Run the general checks (script errors, width, code the same as `example.c`, every line explained, buttons that jump). They need Node and Playwright:
+
+  ```bash
+  node practice/visual/test/check.js ring-buffer.html 01-ring-buffer /tmp/shots
+  ```
+- Compute every result a second time in a test, not with the page's own code. For the Code part, step the compiled `example.c` in gdb with `test/trace.py` and compare the lines and values with the page.
 - Answer at least 50 Predict questions with a script. Give some wrong answers too.
 - Look at every part and step at 390 px and 760 px wide.
 
@@ -61,7 +66,7 @@ Kit.lesson({ parts: [
     on: { flip(s) { s.on ^= 1; } } },              // one function per button
   Kit.code({ lines, steps, means, pic, intro, low }),
   // ... break-it, at-work ...
-  { id: 'your-turn', name: 'Your turn', steps: [Kit.quiz({ ask, pic, why, ready }), write] }
+  { id: 'your-turn', name: 'Your turn', steps: [Kit.quiz({ ask, pic, why, ready }), Kit.write({ tasks, folder, low })] }
 ] });
 ```
 

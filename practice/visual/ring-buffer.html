@@ -15,7 +15,7 @@
 <script src="kit.js"></script>
 <script>
 {
-const { ring, cells, prog, vars: table, btn, row, slider, esc, rnd } = Kit;
+const { ring, cells, prog, vars: table, btn, row, slider, rnd } = Kit;
 const TEMPS = [20, 22, 24, 26, 30, 32, 31, 28, 25, 23], LETTERS = 'HELLOWORLDRINGBUFFER';
 const letter = k => LETTERS[k % LETTERS.length], blank = n => Array(n).fill('');
 const after = (i, n) => (i + 1) % n, waiting = s => (s.head - s.tail + s.cells.length) % s.cells.length;
@@ -232,9 +232,10 @@ const codePic = (p, start) => {
 };
 
 /* ---------- your turn: the kata, with hints ---------- */
-const demo = (from, n) => ({ cells: blank(8).map((_, i) => (i - from + 8) % 8 < n ? '•' : ''), tail: from, head: (from + n) % 8 });
+const demoPic = d => ring({ cells: d.cells, marks: both(d) });
+const demo = (from, n) => demoPic({ cells: blank(8).map((_, i) => (i - from + 8) % 8 < n ? '•' : ''), tail: from, head: (from + n) % 8 });
 const TASKS = [
-  { name: 'rb_next', sig: 'size_t rb_next(size_t index)', what: 'Give the slot that comes after index. Write this one first, because rb_put and rb_get both need it.', pic: demo(0, 0), hide: true,
+  { name: 'rb_next', sig: 'size_t rb_next(size_t index)', what: 'Give the slot that comes after index. Write this one first, because rb_put and rb_get both need it.', pic: ring({ cells: blank(8), mid: '7 → ?' }),
     nudge: 'What comes after slot 7 when there are 8 slots?', steps: ['The answer is index + 1, but 0 when that reaches RB_SIZE.', 'You’ve seen the if that does this in log_add.'] },
   { name: 'rb_init', sig: 'void rb_init(ring_buffer_t *rb)', what: 'Make the buffer empty.', pic: demo(0, 0),
     nudge: 'What does “empty” look like in terms of head and tail? Does it matter what’s in data?', steps: ['Give head and tail the values that mean empty.'] },
@@ -337,18 +338,8 @@ Kit.lesson({ parts: [
         },
         ready: '<p>Then go to “Write it”, above. You already know every rule it needs.</p></section><section><h2>You only see head and tail</h2><p>That’s on purpose: they’re all the code sees too. After you answer, the dots show the bytes that were waiting.</p>'
       }),
-    { id: 'write', name: 'Write it',
-      init: () => ({ f: 0, open: [0, 0, 0, 0, 0] }),
-      view(s) {
-        const t = TASKS[s.f], n = s.open[s.f];
-        return { pic: ring({ cells: t.pic.cells, marks: t.hide ? [] : both(t.pic), mid: t.hide ? '7 → ?' : '' }), say: t.what, line: t.sig,
-          ctl: `<span class="lab">Five functions, in this order</span>` + row(...TASKS.map((x, i) => btn('f', x.name, '', { v: i, pressed: i === s.f })))
-            + (n > 0 ? `<div class="hint">${esc(t.nudge)}</div>` : '') + (n > 1 ? `<div class="hint"><ol>${t.steps.map(x => `<li>${esc(x)}</li>`).join('')}</ol></div>` : '')
-            + (n < 2 ? row(btn('hint', n ? 'Still stuck: show the steps' : 'Give me a hint')) : ''),
-          low: `<section><h2>On the laptop</h2><p>Open this folder, write your code in <code>exercise.c</code>, and run <code>make</code> after each function. More checks pass each time.</p><pre class="prog"><span>cd ~/microzed-linux/practice</span><span>cd c-katas/01-ring-buffer</span><span>make</span></pre><p>Try each function on your own first. The steps are nearly the answer.</p><p>When all checks pass, <code>make diff</code> compares your code with the model solution.</p></section>
-<section><h2>What’s different from the example</h2><ul><li>It stores <b>bytes</b> (<code>uint8_t</code>, 0 to 255) from a serial port.</li><li>When it’s full, it <b>refuses</b> the new byte. The example replaces the oldest.</li><li>Reading <b>takes out</b> the oldest byte, so there are two positions: head and tail.</li><li>There’s no count. You compare head and tail.</li></ul><h2>New words in the header</h2><ul><li><code>size_t</code> is an unsigned number type for sizes and positions.</li><li><code>volatile</code> tells the compiler that something else, here the interrupt, can change the variable at any moment.</li></ul></section>` };
-      },
-      on: { f(s, i) { s.f = i; }, hint(s) { s.open[s.f]++; } } }
+    Kit.write({ tasks: TASKS, folder: '01-ring-buffer',
+      low: `<section><h2>What’s different from the example</h2><ul><li>It stores <b>bytes</b> (<code>uint8_t</code>, 0 to 255) from a serial port.</li><li>When it’s full, it <b>refuses</b> the new byte. The example replaces the oldest.</li><li>Reading <b>takes out</b> the oldest byte, so there are two positions: head and tail.</li><li>There’s no count. You compare head and tail.</li></ul><h2>New words in the header</h2><ul><li><code>size_t</code> is an unsigned number type for sizes and positions.</li><li><code>volatile</code> tells the compiler that something else, here the interrupt, can change the variable at any moment.</li></ul></section>` })
   ] }
 ] });
 }

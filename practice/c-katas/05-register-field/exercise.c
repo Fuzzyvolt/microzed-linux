@@ -2,7 +2,7 @@
  * Kata 05 - register fields. Your code goes here.
  * Read reg_field.h (the MODER and BSRR pictures) and README.md.
  *
- * Stuck? HINTS.md: a nudge for each part, then the steps.
+ * Stuck? Hints for each function: practice/visual/register-field.html, "Your turn".
  */
 #include "reg_field.h"
 

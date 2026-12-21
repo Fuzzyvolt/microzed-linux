@@ -154,6 +154,29 @@ const Kit = (() => {
     };
   }
 
+  /* ---------- the Write it step ---------- */
+
+  /* What to write on the laptop, with hints that open one at a time.
+     tasks: [{name, sig (its C line), what, pic (HTML), nudge, steps: [text]}]. folder: the kata's folder. low: extra sections. */
+  function write({ tasks, folder, label = 'Write them in this order', low = '' }) {
+    const sh = lines => `<pre class="prog">${lines.map(l => `<span>${esc(l)}</span>`).join('')}</pre>`;
+    return {
+      id: 'write', name: 'Write it',
+      init: () => ({ f: 0, open: tasks.map(() => 0) }),
+      view(s) {
+        const t = tasks[s.f], n = s.open[s.f];
+        return {
+          pic: t.pic, say: t.what, line: t.sig,
+          ctl: `<span class="lab">${esc(label)}</span>` + row(...tasks.map((x, i) => btn('f', x.name, '', { v: i, pressed: i === s.f })))
+            + (n > 0 ? `<div class="hint">${esc(t.nudge)}</div>` : '') + (n > 1 ? `<div class="hint"><ol>${t.steps.map(x => `<li>${esc(x)}</li>`).join('')}</ol></div>` : '')
+            + (n < 2 ? row(btn('hint', n ? 'Still stuck: show the steps' : 'Give me a hint')) : ''),
+          low: `<section><h2>On the laptop</h2><p>Open this folder, write your code in <code>exercise.c</code>, and run <code>make</code> after each function. More checks pass each time.</p>${sh(['cd ~/microzed-linux/practice', 'cd c-katas/' + folder, 'make'])}<p>Try each function on your own first. The steps are nearly the answer.</p><p>When all checks pass, <code>make diff</code> compares your code with the model solution.</p></section>${low}`
+        };
+      },
+      on: { f(s, i) { s.f = i; }, hint(s) { s.open[s.f]++; } }
+    };
+  }
+
   /* ---------- the page ---------- */
 
   let L, S = { part: '', step: {}, st: {} }, timer = 0, was = {}, angles = {};
@@ -238,5 +261,5 @@ const Kit = (() => {
     if (hot?.ready) hot.ready(start); else start(hot?.data);
   }
 
-  return { lesson, quiz, code, ring, cells, bits, time, prog, vars, btn, row, nums, slider, esc, colour, hex, bin, rnd };
+  return { lesson, quiz, code, write, ring, cells, bits, time, prog, vars, btn, row, nums, slider, esc, colour, hex, bin, rnd };
 })();
