@@ -1,5 +1,7 @@
 # Project 08: an I²C master driver
 
+**Start here:** [`visual/i2c.html`](../../visual/i2c.html). One page with the picture, the example program explained line by line, practice questions, and hints for writing it yourself. Open it in a browser, on the laptop or the phone.
+
 Most sensors, codecs, EEPROMs and power chips talk I²C: two wires, many devices, each with an address. Here you write the driver for the STM32H7's I2C peripheral, with registers only. The board's I2C4 bus already has an audio codec on it (a WM8994, address 0x1A), so you need no wires. You read its ID register, scan the bus, and make sure that every failure (no answer, no flag, a stuck line) comes back as an error and never as a hang.
 
 ```
@@ -86,7 +88,7 @@ In `exercise.c`:
 
 `i2c_probe` already has its outline. Fill the helpers in first; everything else uses them. The rules for errors and cleanup are in `i2c.h`.
 
-Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
+Stuck? The page has a hint for each function, then the steps: "Your turn", then "Write it".
 
 ## Run
 
@@ -110,6 +112,8 @@ How the error checks make errors on purpose, with no wires:
 - **Stuck SDA**: `main.c` bit-bangs the start of a read on the pins, then stops clocking after one bit of the codec's answer. The codec is now driving a 0 and waits for a clock that never comes. That's what an MCU reset in the middle of a read does. Your `i2c_bus_recover` must clock it free.
 
 This was compiled with `arm-none-eabi-gcc` and no warnings, and the model solution passed its checks against a simulated I2C peripheral on the laptop, but **it has not run on a board yet**. If a check fails with `make flash-solution`, the bug is probably mine: paste the output.
+
+The lesson's `example.c` runs on the laptop only (`make example`), with the pretend I2C in `example.h`. It was run here on Linux with gcc, and its register code also compiles against ST's header without warnings.
 
 ## Scope it
 

@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>I²C playground</title>
+<meta name="claude:search" content="An interactive lesson on the I2C bus and the I2C master peripheral of an STM32H7. You pull two wires low, step through a message bit by bit and see who holds SDA, read a sensor register with a repeated start, run a complete C program line by line beside the registers CR2, ISR and TXDR, break it on purpose (address not shifted, wait without a limit, SDA stuck low, no pull-up), see how long a transfer takes, answer practice questions and get hints for writing the driver yourself. Dark grey page with blue for the STM32 and coral for the device.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Mono:wght@500;700&family=Red+Hat+Text:wght@400;600&display=swap">
+<link rel="stylesheet" href="kit.css">
+<style>
+/* Only layout: every colour is one of the kit's. */
+.say{min-height:5.6em}
+.bits .f{font-size:13px}
+.fit{width:100%;max-width:460px;display:grid;gap:10px;align-content:center;justify-items:center}
+.fit .prog,.fit .vars{margin:0;width:100%}
+.regs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px;width:100%;align-content:start;min-height:290px}
+.regs .bits,.regs .wide{grid-column:1/-1}.regs .bits{margin-bottom:12px;max-width:none}
+</style>
+</head>
+<body>
+<header class="in"><h1>I²C</h1><p>Goes with STM32 exercise 08</p></header>
+<nav class="in" id="nav" aria-label="Parts of the lesson"></nav>
+<main class="in" id="main"></main>
+<script src="kit.js"></script>
+<script>
+{
+const { bits, chart, wave, lanes, prog, term, vars: table, btn, row, nums, slider, rnd, hex, bin } = Kit;
+const h2 = v => v.toString(16).toUpperCase().padStart(2, '0');
+
+/* ---------- the wires ----------
+   Each thing that happens on the bus is one cell of four moments. In c, m and d, 1 means "lets go" and 0 "pulls low":
+   c = the STM32 on SCL, m = the STM32 on SDA, d = the device on SDA. SDA itself is low when anyone pulls. */
+function bus() {
+  let m = 1, d = 1; const cells = [];
+  const add = (label, c, ms, ds, more) => { cells.push({ label, c, m: ms, d: ds, ...more }); m = ms[3]; d = ds[3]; };
+  const b = {
+    cells,
+    start() { add('S', [1, 1, 1, 1], [1, 1, 0, 0], [1, 1, 1, 1], { kind: 'S' }); return b; },
+    again() { add('Sr', [0, 0, 1, 1], [m, 1, 1, 0], [d, 1, 1, 1], { kind: 'Sr' }); return b; },
+    stop() { add('P', [0, 0, 1, 1], [m, 0, 0, 1], [d, 1, 1, 1], { kind: 'P' }); return b; },
+    bit(v, by, more) { add(more?.label ?? String(v), [0, 0, 1, 1], by === 'stm' ? [m, v, v, v] : [m, 1, 1, 1], by === 'dev' ? [d, v, v, v] : [d, 1, 1, 1], { kind: 'bit', v, by, ...more }); return b; },
+    /* by: who sends the byte. ack: who pulls SDA low on the 9th clock, 'stm', 'dev' or '' for nobody. */
+    byte(v, by, ack, name) {
+      for (let i = 7; i >= 0; i--) b.bit(v >> i & 1, by, { i, byte: v, name });
+      return b.bit(ack ? 0 : 1, ack, { kind: 'ack', label: ack ? 'A' : 'N', ack, sender: by, byte: v, name });
+    }
+  };
+  return b;
+}
+const flat = (cells, f) => cells.flatMap(c => [0, 1, 2, 3].map(q => f(c, q)));
+/* Draws cells. n: room for this many. upto: the last one that has happened. now: the one to shade. */
+function wire(cells, { n = cells.length, upto = cells.length - 1, now = -1, rows = ['c', 'm', 'd', 'sda'], labels = true } = {}) {
+  const seen = cells.map((c, i) => i <= upto ? c : null), pad = [...seen, ...Array(Math.max(0, n - seen.length)).fill(null)];
+  const v = f => pad.flatMap(c => [0, 1, 2, 3].map(q => c ? f(c, q) : null));
+  const all = {
+    c: { name: 'SCL, the clock', v: v((c, q) => c.c[q]) },
+    m: { name: 'the STM32 on SDA', v: v((c, q) => c.m[q]), kind: 'read' },
+    d: { name: 'the device on SDA', v: v((c, q) => c.d[q]), kind: 'write' },
+    sda: { name: rows.length > 2 ? 'SDA, the wire itself' : 'SDA, the data', v: v((c, q) => c.m[q] & c.d[q]) }
+  };
+  const text = pad.flatMap(c => ['', c && labels ? c.label : '', '', '']);
+  /* The kit shades one moment. A cell is four, so make the shade four times as wide. */
+  return wave({ rows: rows.map(r => all[r]), labels: text, now: now < 0 ? -1 : now * 4 })
+    .replace(/(<rect x="[\d.]+" y="0" width=")[\d.]+/, (_, a) => a + 320 / pad.length);
+}
+
+/* The two wires as a drawing. stm, dev: pulls low (true), lets go (false) or unknown (null). */
+function drawing({ stm, dev, level, resistor = true }) {
+  const say = p => p === null ? '?' : p ? 'pulls low' : 'lets go';
+  return chart({
+    view: '0 0 320 262', h: 262, bh: 44, w: 112, name: 'The SDA wire, the resistor, the STM32 and the device',
+    nodes: [[resistor ? '3.3 V' : 'no resistor', 160, 26], ['SDA = ' + level, 160, 128], ['STM32', 72, 232], ['device', 248, 232]],
+    st: level === 1 ? 1 : -1, bad: resistor ? level === '?' && stm === false && dev === false ? 1 : -1 : level === '?' ? 1 : 0, hot: stm ? 1 : -1,
+    edges: [
+      { d: resistor ? 'M160 50V100' : 'M160 50V62', x: 214, y: 76, t: resistor ? 'resistor' : 'taken out' },
+      { d: 'M72 208L122 156', x: 52, y: 178, t: say(stm) },
+      { d: 'M248 208L198 156', x: 270, y: 178, t: say(dev), down: dev === true }
+    ]
+  });
+}
+
+/* ---------- messages used on the page ---------- */
+const LAMPS = 0x26, NOBODY = 0x27, SENSOR = 0x48;
+const lampMsg = there => there ? bus().start().byte(LAMPS << 1, 'stm', 'dev', 'address').byte(0x05, 'stm', 'dev', 'data').stop().cells
+  : bus().start().byte(NOBODY << 1, 'stm', '', 'address').stop().cells;
+const NAMES = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh'];
+function lampSay(c, there) {
+  const a = there ? LAMPS : NOBODY;
+  if (c.kind === 'S') return 'START: the STM32 pulls SDA low while SCL is high. That never happens inside a byte, so every device knows: a message begins.';
+  if (c.kind === 'P') return there ? 'STOP: SDA goes up while SCL is high. The message is over, and the bus is free. The lamps 0 and 2 are on.' : 'STOP: the STM32 ends the message at once. No data was sent.';
+  if (c.kind === 'ack') return c.ack ? (c.name === 'address' ? `The 9th clock. The STM32 lets go, and the device at ${hex(a)} pulls SDA low. That’s an ACK, short for acknowledge: “that’s me”.` : 'The 9th clock again. The device pulls SDA low: “I got the byte”.')
+    : `The 9th clock. The STM32 lets go, and nobody pulls. The resistor keeps SDA high: that’s a NACK, “no answer”. Nobody is at ${hex(a)}.`;
+  if (c.name === 'address' && c.i === 0) return `The last bit isn’t part of the address. 0 means the STM32 will write, 1 would mean read. The whole byte is ${hex(c.byte)}.`;
+  const act = c.v ? 'the STM32 lets go, and the resistor makes SDA high' : 'the STM32 pulls SDA low';
+  if (c.name === 'address') return `Address bit ${7 - c.i} + 1 of 7 is ${c.v}: ${act}. SDA changes while SCL is low. Everyone reads it when SCL is high.`.replace(/bit (\d) \+ 1 of/, (_, k) => `bit ${+k + 1} of`);
+  return `Data bit ${c.i} is ${c.v}: ${act}.` + (c.i === 7 ? ' The highest bit always goes first.' : c.v ? ` So lamp ${c.i} will be on.` : '');
+}
+const READ = (() => {
+  const b = bus(), at = [0], mark = () => at.push(b.cells.length);
+  b.start().byte(SENSOR << 1, 'stm', 'dev'); mark(); b.byte(0x05, 'stm', 'dev'); mark(); b.again().byte(SENSOR << 1 | 1, 'stm', 'dev'); mark();
+  b.byte(0x17, 'dev', 'stm'); mark(); b.byte(0x80, 'dev', '').stop(); mark();
+  return at.slice(0, -1).map((a, i) => b.cells.slice(a, at[i + 1]));
+})();
+const READSAY = [
+  ['The STM32 calls 0x48 and says “write”, although it wants to read. First it has to say which register. The sensor answers with an ACK.', 'S  90 A'],
+  ['One byte: the register number, 5. Again the sensor answers with an ACK. It remembers the number.', '05 A'],
+  ['A new START without a STOP before it: the repeated start, Sr. The same address again, but the last bit is now 1: read.', 'Sr 91 A'],
+  ['Now the sensor talks: the coral line makes the bits, 0x17. The STM32 lets go, and only runs the clock. The ACK comes from the STM32: “one more, please”.', '17 A'],
+  ['The last byte, 0x80. This time nobody pulls on the 9th clock. This NACK is on purpose: it says “no more”. The sensor lets go, and STOP can follow.', '80 N P']
+];
+const READLINES = ['S  90 A   // 0x48, write', '05 A      // register 5', 'Sr 91 A   // 0x48, read', '17 A      // sensor sends', '80 N P    // sensor sends'];
+
+/* ---------- the whole example, line by line ---------- */
+/* Exactly example.c in stm32/08-i2c. Change both together. */
+const SRC = String.raw`#include <stdbool.h>
+#include <stdio.h>
+#include "example.h"
+
+#define MAX 5
+
+bool wait_for(uint32_t flag)
+{
+    for (int i = 0; i < MAX; i++) {
+        if (I2C4->ISR & flag) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool set_lamps(uint32_t address,
+               uint32_t lamps_on)
+{
+    I2C4->ICR = I2C_ICR_NACKCF;
+    I2C4->ICR = I2C_ICR_STOPCF;
+
+    uint32_t cr2 = address << 1;
+    cr2 |= 1u << I2C_CR2_NBYTES_Pos;
+    cr2 |= I2C_CR2_AUTOEND;
+    cr2 |= I2C_CR2_START;
+    I2C4->CR2 = cr2;
+
+    if (!wait_for(I2C_ISR_TXIS)) {
+        return false;
+    }
+    I2C4->TXDR = lamps_on;
+
+    return wait_for(I2C_ISR_STOPF);
+}
+
+int main(void)
+{
+    if (set_lamps(0x26, 0x05)) {
+        printf("0x26: lamps set\n");
+    }
+    if (!set_lamps(0x27, 0x05)) {
+        printf("0x27: no answer\n");
+    }
+    return 0;
+}`.split('\n');
+const at = (text, from = 0) => { const i = SRC.findIndex((l, i) => i >= from && l.includes(text)); if (i < 0) throw Error(text); return i; };
+const MEANS = {
+  '#include <stdbool.h>': 'Gives you bool, with the values true and false.',
+  '#include <stdio.h>': 'Gives you printf, to print text.',
+  '#include "example.h"': 'The pretend chip: the registers with ST’s names, and a device at 0x26. On the board, ST’s own header takes its place.',
+  '#define MAX 5': 'The limit: how often to look at most. 5 is enough for the pretend chip. On the real one a look takes far less time than a byte, so your driver will count milliseconds.',
+  'bool wait_for(uint32_t flag)': 'Waits until one bit of ISR is 1. It returns true when the bit came, and false when it gave up.',
+  'for (int i = 0; i < MAX; i++) {': 'Look again and again, but never more than MAX times.',
+  'if (I2C4->ISR & flag) {': 'ISR is the status register: the hardware sets its bits, your code looks. & keeps only the bit we wait for. Not 0 means: it’s set.',
+  'return true;': 'The flag came.',
+  'bool set_lamps(uint32_t address,': 'Sends one byte to the port expander. It returns true when the byte arrived.',
+  'uint32_t lamps_on)': 'The byte to send. Each bit is one lamp: 0x05 is 0000 0101, so lamps 0 and 2.',
+  'I2C4->ICR = I2C_ICR_NACKCF;': 'ICR is the register that clears flags. Writing a 1 at NACKCF turns NACKF off. ISR itself can’t be used for that.',
+  'I2C4->ICR = I2C_ICR_STOPCF;': 'The same for STOPF. An old flag from the last message would look like a new one.',
+  'uint32_t cr2 = address << 1;': 'A copy to build the register value in. The address moves up one place, because the hardware wants a 7-bit address in bits 7 to 1. That part of CR2 is called SADD.',
+  'cr2 |= 1u << I2C_CR2_NBYTES_Pos;': 'NBYTES is the number of data bytes: 1. _Pos is ST’s name for the place where the field starts, here bit 16. |= adds bits, and leaves the others.',
+  'cr2 |= I2C_CR2_AUTOEND;': 'AUTOEND: after the last byte, the hardware sends the STOP by itself.',
+  'cr2 |= I2C_CR2_START;': 'START means “go”. In the copy it does nothing yet.',
+  'I2C4->CR2 = cr2;': 'One write describes the whole message, and starts it. From here on the hardware makes the clock, the START, the address and the STOP.',
+  'if (!wait_for(I2C_ISR_TXIS)) {': 'TXIS means: “give me the next byte”. It comes only after a device has answered to its address. ! means not.',
+  'I2C4->TXDR = lamps_on;': 'TXDR is the transmit data register. The hardware takes the byte from here and sends it bit by bit.',
+  'return wait_for(I2C_ISR_STOPF);': 'STOPF means: the STOP is on the wire, so the message is over. The answer of wait_for is also our answer.',
+  'int main(void)': 'The program starts here.',
+  'if (set_lamps(0x26, 0x05)) {': 'Call the device at 0x26, and send it 0x05. Go on only if that returned true.',
+  'printf("0x26: lamps set\\n");': 'Prints text. \\n starts a new line.',
+  'if (!set_lamps(0x27, 0x05)) {': 'The same byte to 0x27. ! means not: go on if it did not work.',
+  'printf("0x27: no answer\\n");': 'Prints text. \\n starts a new line.',
+  'return 0;': 'Tells the laptop that all went well. On a microcontroller, main never returns.'
+};
+const RETF = at('return false;'), RETF2 = at('return false;', RETF + 1);
+const means = i => i === RETF ? 'All the looks are used up, and the flag never came. Give up, and say so.' : i === RETF2 ? 'No TXIS, so nobody wants our byte. Stop here.' : MEANS[SRC[i].trim()] || '';
+
+/* Runs the program once and writes down every line. */
+const TXE = 1, TXIS = 2, NACKF = 16, STOPF = 32, NB = 1 << 16, AUTOEND = 1 << 25, START = 1 << 13;
+const STEPS = (() => {
+  const out = [], o = { isr: TXE, cr2: 0, copy: null, txdr: null, lamps: 0, wire: '' }; let fn = null;
+  const rec = (ln, say, chg = 0, hit = []) => out.push({ ln, say, main: !fn, chg, hit, ...o, fn: fn && { name: fn.name, v: { ...fn.v } } });
+  const MAIN = at('int main');
+  function wait(flag, name, looks, after) {
+    const back = fn; let got = false;
+    fn = { name: 'wait_for', v: { flag: name, i: 0 } };
+    for (let i = 0; ; i++) {
+      fn.v.i = i;
+      if (i === 5) { rec(at('for (int i'), 'i is 5, so the loop ends. Without this limit, the program would stand here forever.', 0, ['i']); rec(RETF, `Five looks, no ${name}. Return false.`); break; }
+      rec(at('for (int i'), i ? `Look again: i is ${i}, still below 5.` : `Wait for ${name}, but at most 5 looks.`, 0, ['i']);
+      const l = looks[Math.min(i, looks.length - 1)], old = o.isr; Object.assign(o, l.set || {});
+      rec(at('if (I2C4->ISR'), l.say, old ^ o.isr, l.hit || []);
+      if (o.isr & flag) { got = true; rec(at('return true;'), after); break; }
+    }
+    fn = back; return got;
+  }
+  function call(address, first) {
+    fn = { name: 'set_lamps', v: { address: hex(address), lamps_on: '0x05' } };
+    const sadd = hex(address << 1);
+    rec(at('ICR_NACKCF'), first ? 'Clear the old “nobody answered” flag. This is the first message, so there’s nothing to clear yet.' : 'Clear NACKF. It’s 0 already: the first message got its answers.');
+    const old = o.isr; o.isr &= ~STOPF; rec(at('ICR_STOPCF'), first ? 'Clear the old STOPF. Also 0 already. In the next call it will matter.' : 'STOPF was still 1 from the first message. Now it’s 0.', old ^ o.isr);
+    o.copy = address << 1; o.cr2 = 0; rec(at('uint32_t cr2'), `${hex(address)} moved up one place is ${sadd}. Now the address sits in bits 7 to 1, and bit 0 is empty.`, 0, ['SADD']);
+    o.copy |= NB; rec(at('NBYTES_Pos'), 'One data byte. 1 goes to bit 16, where NBYTES starts.', 0, ['NBYTES']);
+    o.copy |= AUTOEND; rec(at('AUTOEND;'), 'Let the hardware send the STOP after that byte.', 0, ['AUTOEND']);
+    o.copy |= START; rec(at('CR2_START;'), 'And START. So far this is only a number in memory: nothing is on the wire.', 0, ['START']);
+    o.cr2 = o.copy; o.copy = null; o.wire = 'S'; rec(at('CR2 = cr2'), 'One write to the real register, and the hardware begins. The program doesn’t touch the wires.', 0, ['wire']);
+    rec(at('if (!wait_for'), 'Now wait until the hardware asks for the data byte. wait_for gets the flag to look for: TXIS.');
+    const busy = { wire: 'S ' + h2(address << 1), cr2: o.cr2 & ~START };
+    if (address === LAMPS) {
+      wait(TXIS, 'TXIS', [
+        { set: busy, say: 'Not yet. The hardware is still sending the address, bit by bit.', hit: ['wire'] },
+        { say: 'Still not. At 100 kHz one byte takes 90 µs, a long time for a processor.' },
+        { set: { isr: TXE | TXIS, wire: busy.wire + ' A' }, say: 'TXIS is 1. The device at 0x26 pulled SDA low (A), so the hardware asks for the data byte.', hit: ['wire'] }], 'The flag came at the third look. Return true.');
+      o.isr &= ~TXIS; o.txdr = 5; o.wire += ' 05'; rec(at('TXDR ='), 'Hand over the byte, 0x05. The hardware sends it, and TXIS goes back to 0.', TXIS, ['TXDR', 'wire']);
+      rec(at('return wait_for'), 'That was the only byte. Now wait for the end of the message: STOPF.');
+      wait(STOPF, 'STOPF', [{ say: 'Not yet. The byte is on its way.' }, { set: { isr: TXE | STOPF, wire: o.wire + ' A P', txdr: null, lamps: 5 }, say: 'STOPF is 1. The device took the byte (A), and the hardware sent the STOP (P). Two lamps are on.', hit: ['wire', 'lamps'] }], 'Return true, and set_lamps passes it on to main.');
+    } else {
+      wait(TXIS, 'TXIS', [
+        { set: busy, say: 'Not yet. The address 0x27 is on its way.', hit: ['wire'] },
+        { say: 'Still not. So far, it looks just like the first time.' },
+        { set: { isr: TXE | NACKF | STOPF, wire: busy.wire + ' N P' }, say: 'No TXIS. But look at the picture: NACKF is 1. Nobody pulled SDA low (N), and the hardware already sent the STOP.', hit: ['wire'] },
+        { say: 'Still no TXIS, and it will never come. NACKF is still 1, but this loop doesn’t look at it.' }]);
+      rec(RETF2, 'No TXIS, so there’s nothing to send. set_lamps returns false.');
+    }
+    fn = null;
+  }
+  rec(at('set_lamps(0x26', MAIN), 'Call set_lamps: the byte 0x05 for the device at 0x26.');
+  call(LAMPS, true);
+  rec(at('0x26: lamps', MAIN), 'set_lamps returned true, so this prints “0x26: lamps set”.');
+  rec(at('set_lamps(0x27', MAIN), 'Now the same byte for 0x27. Nobody has that address.');
+  call(NOBODY, false);
+  rec(at('0x27: no', MAIN), 'set_lamps returned false, so this prints “0x27: no answer”.');
+  rec(at('return 0;', MAIN), 'The end. A wrong address cost some time, but the program goes on.');
+  return out;
+})();
+const FLAGS = [['STOPF', 1], ['NACKF', 1], ['–', 1, 1], ['–', 1, 1], ['TXIS', 1], ['–', 1, 1]];
+const isrBits = (v, o = {}) => bits({ width: 6, fields: FLAGS, rows: [{ name: 'ISR, its lowest 6 bits', v, ...o }] });
+const codePic = (p, start) => {
+  const c = n => !start && p.hit.includes(n), v = p.copy ?? p.cr2, has = v !== 0;
+  const f = (n, x) => [n, has ? x : '–', c(n)];
+  return `<div class="regs">${isrBits(start ? 1 : p.isr, { changed: start ? 0 : p.chg })}`
+    + `<div>${p.fn && !start ? table(p.fn.name, Object.entries(p.fn.v).map(([n, x]) => [n, x, c(n)])) : table('main', [['\u00a0', ''], ['\u00a0', '']])}${table('the device', [['lamps', hex(start ? 0 : p.lamps), c('lamps')]])}</div>`
+    + table(p.copy === null ? 'CR2, the register' : 'cr2, the copy', [f('SADD', hex(v >> 1 & 127)), f('NBYTES', v >> 16 & 255), f('AUTOEND', v >> 25 & 1), f('START', v >> 13 & 1)])
+    + `<div class="wide">${table('on the wire', [[start || !p.wire ? 'nothing' : p.wire, p.txdr === null || start ? '' : `TXDR = ${hex(p.txdr)}`, c('wire')]])}</div></div>`;
+};
+
+/* ---------- break it ---------- */
+const FORMS = [['0x26', LAMPS], ['0x26 << 1', LAMPS << 1], ['0x4C', 0x4C], ['0x4C << 1', 0x4C << 1]];
+const formSay = i => {
+  const called = FORMS[i][1] >> 1 & 127;
+  return [`Bits 7 to 1 now hold ${hex(called)}, so the STM32 calls ${hex(called)}. Nobody has that address: NACK. The lamps are fine, and so are the wires.`,
+    'Right. Bits 7 to 1 hold 0x26, and the device answers.',
+    'Also right. Some datasheets give 0x4C as the write address: the 7-bit address, already moved up. It must not be moved again.',
+    `Moved twice: bits 7 to 1 hold ${hex(called)}. Nobody answers. This happens when the datasheet’s number was already moved.`][i];
+};
+const WHO = { there: 'There', nobody: 'Nobody', stuck: 'SDA stuck' };
+/* What the pretend hardware shows after n looks, as in example.h. */
+const isrAfter = (who, n) => who === 'stuck' || n < 3 ? TXE : who === 'there' ? TXE | TXIS : TXE | NACKF | STOPF;
+const WAITS = [['while (!(I2C4->ISR', '         & I2C_ISR_TXIS)) {', '}', 'I2C4->TXDR = lamps_on;'], ['if (!wait_for(I2C_ISR_TXIS)) {', '    return false;', '}', 'I2C4->TXDR = lamps_on;']];
+function look(s, n) {
+  for (let k = 0; k < n && !s.end; k++) {
+    s.looks++;
+    if (isrAfter(s.who, s.looks) & TXIS) s.end = 'came'; else if (s.limit && s.looks === 5) s.end = 'gave up';
+  }
+}
+const waiting = (who, limit) => ({ who, limit, looks: 0, end: '' });
+/* A device sends a byte, and the STM32 is reset at bit r (0 is the first). Each pulse makes the device go on to its next bit. */
+const drives = (byte, k) => k < 8 ? byte >> 7 - k & 1 : 1;
+function stuckCells(s) {
+  const cells = []; let d = 1;
+  const add = (label, c, v, late) => { cells.push({ label, c, m: [1, 1, 1, 1], d: late ? [d, v, v, v] : [v, v, v, v] }); d = v; };
+  for (let k = 0; k <= s.r; k++) add(String(drives(s.byte, k)), [0, 0, 1, 1], drives(s.byte, k), true);
+  add('reset', [1, 1, 1, 1], d);
+  for (let p = 1; p <= s.p; p++) add('+' + p, [0, 0, 1, 1], drives(s.byte, s.r + p), true);
+  return cells;
+}
+const freed = s => drives(s.byte, s.r + s.p) === 1;
+
+/* ---------- at work ---------- */
+const clocks = s => 9 * (s.n + (s.read ? 3 : 1));
+const ms = s => clocks(s) / s.khz;
+const show = t => t < 1 ? t.toFixed(2) : t < 10 ? t.toFixed(1) : Math.round(t);
+
+/* ---------- predict ---------- */
+const pickFrom = a => a[rnd(a.length)], distinct = a => [...new Set(a)];
+const NINTH = [
+  ['The STM32 sent an address, and a device has it. Who pulls SDA low on the 9th clock?', 'dev', 'the device that was called answers with an ACK.'],
+  ['The STM32 sent an address that nobody has. Who pulls SDA low on the 9th clock?', 'none', 'nobody feels called, so SDA stays high: a NACK.'],
+  ['The STM32 sent a data byte, and the device took it. Who pulls SDA low on the 9th clock?', 'dev', 'the one who received the byte answers, and that’s the device.'],
+  ['The STM32 reads 3 bytes. The device has just sent the first. Who pulls SDA low on the 9th clock?', 'stm', 'the one who received the byte answers. Here that’s the STM32, and it wants more.'],
+  ['The STM32 reads 3 bytes. The device has just sent the third. Who pulls SDA low on the 9th clock?', 'none', 'the STM32 received it but wants no more, so it lets go: a NACK. Then the device lets go of SDA too.']
+];
+const NEXT = [
+  [TXE | TXIS, 'put', 'TXIS asks for the next byte. Somebody has that address.'],
+  [TXE | NACKF | STOPF, 'nobody', 'NACKF says that the answer was missing. STOPF is there too, because the hardware ends the message by itself.'],
+  [TXE | STOPF, 'done', 'the STOP was sent, and NACKF is 0. The flag has to be cleared before the next message.'],
+  [TXE, 'wait', 'none of the flags we need has come. The message is still running, or the bus is stuck: only the limit can tell.']
+];
+
+/* ---------- your turn: the exercise, with hints ---------- */
+const probeCells = bus().start().byte(0x1A << 1, 'stm', 'dev').stop().cells;
+const sheet = (...a) => `<div class="fit">${table(...a)}</div>`;
+const TASKS = [
+  { name: 'i2c_timingr_100k', sig: 'uint32_t i2c_timingr_100k(\n    uint32_t kernel_hz)', what: 'Return the value for TIMINGR, the register that sets how long SCL is low and high. The numbers for its fields are in i2c.h. No hardware needed.',
+    pic: sheet('TIMINGR, 32 bits', [['PRESC', '31 to 28'], ['SCLDEL', '23 to 20'], ['SDADEL', '19 to 16'], ['SCLH', '15 to 8'], ['SCLL', '7 to 0'], ['for 16 MHz', '0x30420F13']]),
+    nudge: 'Only PRESC depends on the clock. Check the invalid cases before you compute it: what does 0 / 4 MHz - 1 give in unsigned maths? The header has a worked example to test against.',
+    steps: ['Return 0 if kernel_hz is 0, or not a multiple of 4 000 000.', 'presc = kernel_hz / 4 000 000 - 1. Return 0 if presc is above 15.', 'Return the five fields, each shifted to its place (I2C_TIMINGR_PRESC_Pos and so on): PRESC = presc, SCLDEL = 4, SDADEL = 2, SCLH = 15, SCLL = 19.'] },
+  { name: 'i2c_error_from_isr', sig: 'i2c_status_t i2c_error_from_isr(\n    uint32_t isr)', what: 'Look at a value of ISR, and return which error it shows. No hardware needed. BERR is a bus error, ARLO means that another master won the bus.',
+    pic: sheet('error flags in ISR', [['ARLO', 'bit 9'], ['BERR', 'bit 8'], ['NACKF', 'bit 4']]),
+    nudge: 'Three bits, one after the other. What do you return when none is set?', steps: ['If BERR is set, return I2C_BUS_ERROR.', 'Else if ARLO is set, return I2C_ARB_LOST.', 'Else if NACKF is set, return I2C_NACK.', 'Else return I2C_OK.'] },
+  { name: 'i2c_addr_reserved', sig: 'bool i2c_addr_reserved(\n    uint32_t addr7)', what: 'Return true for every address that a scan must skip. The I²C rules keep some addresses for special purposes. No hardware needed.',
+    pic: sheet('addresses', [['0x00 to 0x07', 'reserved'], ['0x08 to 0x77', 'devices'], ['0x78 to 0x7F', 'reserved'], ['0x80 and up', 'not 7 bits']]),
+    nudge: 'Two comparisons cover both reserved ranges and everything above 7 bits.', steps: ['Return true below 0x08 and above 0x77.'] },
+  { name: 'i2c_init', sig: 'void i2c_init(void)', what: 'Get I2C4 ready for 100 kHz, whatever was set before: clocks, then the two pins, then the peripheral.',
+    pic: chart({ view: '0 0 320 250', h: 250, w: 190, bh: 48, name: 'Order of the init', nodes: [['clocks: RCC', 160, 32], ['pins: GPIOF', 160, 124], ['peripheral: I2C4', 160, 216]], edges: [{ d: 'M160 58V96', x: 0, y: 0, t: '' }, { d: 'M160 150V188', x: 0, y: 0, t: '' }] }),
+    nudge: 'Do it in three blocks: clocks (RCC), pins (GPIOF), peripheral (I2C4). For the pins, kata 05 again, and MODER comes last: until then the pin is not connected to I2C4. AFR has 4 bits per pin and is split in two registers: which one holds pins 14 and 15? TIMINGR can only be written in one state of PE.',
+    steps: ['RCC->AHB4ENR: GPIOFEN. RCC->APB4ENR: I2C4EN. Read back.', 'RCC->APB4RSTR: set I2C4RST, then clear it. Every I2C4 register is now as after a reset.', 'RCC->D3CCIPR: I2C4SEL = 00, PCLK4. Clear the two bits.', 'PF14 and PF15, BSRR: both high first (released). OTYPER: open-drain (1). OSPEEDR: low speed (00) is plenty for 100 kHz.', 'PUPDR: pull-up (01), a backup for the board’s resistors. AFR[1]: AF4, 4 bits per pin at (pin - 8) * 4.', 'MODER: alternate function (10). Clear, then set (kata 05).', 'I2C4->CR1 = 0, because TIMINGR can be written only while PE = 0.', 'I2C4->TIMINGR = i2c_timingr_100k(I2C_KERNEL_HZ).', 'I2C4->CR1 = I2C_CR1_PE.'] },
+  { name: 'wait_flag', sig: 'static i2c_status_t wait_flag(\n    uint32_t flag)', what: 'Wait until flag is set in ISR, for at most I2C_TIMEOUT_MS. The example’s wait_for with two things added: time in ms, and a look at the errors.',
+    pic: isrBits(TXE | NACKF | STOPF), nudge: 'Read ISR once per round and look at that one value twice. The timeout is kata 06.',
+    steps: ['Remember the start time: tick_ms().', 'Forever: read I2C4->ISR into isr.', 'Ask i2c_error_from_isr(isr). If the answer isn’t OK, return it. Errors come first.', 'If isr has flag: return I2C_OK.', 'If tick_ms() - start is more than I2C_TIMEOUT_MS: return I2C_TIMEOUT.'] },
+  { name: 'begin', sig: 'static i2c_status_t begin(void)', what: 'What must be true before each START: the old flags are cleared, and the bus is free. If it doesn’t get free in time, return I2C_BUSY.',
+    pic: sheet('before a START', [['old flags', 'cleared'], ['BUSY, ISR bit 15', '0']]),
+    nudge: 'Two jobs. Flags are cleared in ICR, not ISR. Then a wait with a timeout, but for a flag to go away: can you use wait_flag?',
+    steps: ['ICR = NACKCF | STOPCF | BERRCF | ARLOCF: the old flags go away.', 'While ISR has BUSY: after I2C_TIMEOUT_MS, return I2C_BUSY.', 'Return I2C_OK.'] },
+  { name: 'finish', sig: 'static i2c_status_t finish(\n    i2c_status_t status)', what: 'Clean up after each transfer, so the next one can start. Then return the status you were given.',
+    pic: sheet('status', [['OK', 'almost nothing to do'], ['NACK', 'a STOP still comes'], ['all others', 'reset the peripheral']]),
+    nudge: 'Three groups: OK (almost nothing to do), NACK (the hardware still sends a STOP: wait for it), everything else (reset the peripheral with PE). Write the reset as its own small function, because the NACK path may need it too.',
+    steps: ['NACK: ICR = NACKCF, then wait_flag(STOPF). If that fails, CR2 |= STOP and wait again. If that fails too, do the reset of the next step. Then ICR = STOPCF.', 'TIMEOUT, BUS_ERROR, ARB_LOST (anything but OK and NACK), reset: CR2 = 0; CR1 &= ~PE; while CR1 still reads PE, wait; CR1 |= PE.', 'Always: ISR = I2C_ISR_TXE (empties TXDR), and CR2 = 0.'] },
+  { name: 'i2c_probe', sig: 'i2c_status_t i2c_probe(\n    uint8_t addr7)', what: 'Is anybody at this address? Send the address and nothing else. The picture shows the codec at 0x1A answering.',
+    pic: wire(probeCells), nudge: 'An address and nothing else: NBYTES is 0. Who sends the STOP? And how is the 7-bit address placed in CR2? After success, one flag is still set.',
+    steps: ['If addr7 > 0x7F: return I2C_BAD_ARG.', 'begin(). If it’s not OK, return it.', 'CR2 = (addr7 << 1) | AUTOEND | START. NBYTES stays 0: address only.', 'Wait for STOPF. If OK, clear it: ICR = STOPCF.', 'Return finish(status).'] },
+  { name: 'i2c_write_reg', sig: 'i2c_status_t i2c_write_reg(\n    uint8_t addr7, uint16_t reg,\n    uint32_t reg_size,\n    const uint8_t *data,\n    uint32_t len)', what: 'One message: the register number (1 or 2 bytes), then len data bytes, then STOP. It’s set_lamps with more bytes.',
+    pic: `<div class="fit">${prog(['S  34 A        // address, write', '00 A  18 A     // register 0x0018', '00 A  85 A     // data 0x0085', 'P'])}</div>`,
+    nudge: 'NBYTES counts everything after the address. Write a small helper that sends one byte (wait, then TXDR), and use it for the register bytes and for the data. What do you do when it returns an error in the middle?',
+    steps: ['Bad arguments: I2C_BAD_ARG (the rules are in i2c.h). Then begin().', 'CR2 = (addr7 << 1) | ((reg_size + len) << I2C_CR2_NBYTES_Pos) | AUTOEND | START.', 'The register bytes, highest first (only the low byte if reg_size is 1), then data[0] to data[len-1]. Each one: wait for TXIS, then TXDR = byte.', 'Wait for STOPF, and clear it.', 'Return finish(status), on every path after begin(), errors too.'] },
+  { name: 'i2c_read_regs', sig: 'i2c_status_t i2c_read_regs(\n    uint8_t addr7, uint16_t reg,\n    uint32_t reg_size,\n    uint8_t *data, uint32_t len)', what: 'Two phases with a repeated start between them, as in See it: write the register number, then read len bytes.',
+    pic: `<div class="fit">${prog(['// phase 1: which register?', 'S  34 A  00 A  00 A', '// phase 2: read it', 'Sr 35 A  89 A  94 N  P'])}</div>`,
+    nudge: 'Compare the two CR2 lines of i2c_read_regs in the header. Which bit is missing in the first one, and which flag tells you that phase is over?',
+    steps: ['Bad arguments: I2C_BAD_ARG. Then begin().', 'Write phase: CR2 = SADD | NBYTES(reg_size) | START. No AUTOEND. The register bytes go out via TXIS, then wait for TC.', 'Read phase: CR2 = SADD | RD_WRN | NBYTES(len) | AUTOEND | START. This is the repeated start.', 'Each byte: wait for RXNE, then data[i] = (uint8_t)RXDR.', 'Wait for STOPF, clear it, and return finish(status).'] },
+  { name: 'i2c_scan', sig: 'uint32_t i2c_scan(\n    uint8_t *found, uint32_t max)', what: 'Try every address that isn’t reserved. Store the ones that answer, at most max of them, and return how many answered.',
+    pic: `<div class="fit">${term(['08: -- -- -- -- -- -- -- --', '10: -- -- -- -- -- -- -- --', '18: -- -- 1a -- -- -- -- --', '20: -- -- -- -- -- -- -- --', '…'], { top: true, h: 126 })}</div>`,
+    nudge: 'Two functions you already wrote do the work. Keep “how many I found” and “how many I may store” apart.', steps: ['For addr from 0 to 0x7F: skip the reserved ones.', 'If i2c_probe(addr) is OK, store it in found[count], but only while count < max. Then count++, always.', 'Return count.'] },
+  { name: 'i2c_bus_recover', sig: 'i2c_status_t\n    i2c_bus_recover(void)', what: 'A device holds SDA low. Clock it free by hand, as in “Break it”, then hand the pins back to the I2C peripheral. Return whether SDA came back.',
+    pic: wire(stuckCells({ byte: 0x17, r: 1, p: 0 }), { n: 6, rows: ['c', 'sda'] }),
+    nudge: 'You are the clock now: pins as plain open-drain outputs, BSRR for every edge, IDR to see what the line really does. Read SDA before each pulse, so a free bus gets none. When do you check whether SDA is released: before or after i2c_init()?',
+    steps: ['RCC: GPIOFEN on. PF14 and PF15: BSRR high, OTYPER open-drain, MODER 01 (output).', 'While SDA (GPIOF->IDR bit 15) is low, at most 9 times: SCL low, cycles_wait(I2C_HALF_BIT_CYCLES), SCL high, cycles_wait(...).', 'A STOP: SCL low, wait, SDA low, wait, SCL high, wait, SDA high, wait. released = SDA reads high.', 'i2c_init().', 'Return released ? I2C_OK : I2C_BUS_STUCK.'] }
+];
+
+const RUN = [['On the laptop, terminal 1', ['picocom -b 115200 /dev/ttyACM0']], ['Terminal 2', ['cd ~/microzed-linux/practice/stm32/08-i2c', 'make flash']]];
+const COLOURS = '<h2>The colours</h2><p><b>Blue</b> is what the STM32 does to SDA. <b>Coral</b> is what the device does. A low line means “pulls low”, a high line means “lets go”. The white SDA line is the result on the wire.</p>';
+
+Kit.lesson({ parts: [
+  { id: 'see-it', name: 'See it', steps: [
+    { id: 'wires', name: 'Two wires',
+      init: () => ({ stm: false, dev: false, first: true }),
+      view(s) {
+        const low = s.stm || s.dev;
+        return { pic: drawing({ stm: s.stm, dev: s.dev, level: low ? 0 : 1 }),
+          say: s.first ? 'One wire, SDA, joins the STM32 and a device. Nobody ever pushes it high. A resistor does that. Let someone pull it low.'
+            : s.stm && s.dev ? 'Both pull low, and SDA is 0. They don’t fight, because nobody pushes the other way.'
+            : low ? `${s.stm ? 'The STM32' : 'The device'} pulls low, so SDA is 0. The other one has let go, but that doesn’t help: one is enough.`
+            : 'Everyone has let go. The resistor pulls SDA up to 3.3 V: it’s 1.',
+          ctl: row(btn('stm', s.stm ? 'STM32: let go' : 'STM32: pull low', 'r'), btn('dev', s.dev ? 'Device: let go' : 'Device: pull low', 'w')) + row(btn('reset', 'Start again')),
+          low: '<section><h2>Two wires, many devices</h2><p><b>I²C</b> joins a microcontroller to small chips: sensors, memories, sound chips. <b>SDA</b> carries the data. <b>SCL</b> carries the clock: it says when to look at SDA.</p><p>Both have a <b>pull-up resistor</b> to 3.3 V. A pin that can only pull low or let go is called <b>open-drain</b>.</p><p>The STM32 starts every message and makes the clock. It’s called the <b>master</b>. In a datasheet you may also read “controller”.</p><p>What you know already: putting numbers into the fields of a register (C kata 05), and waiting with a time limit (C kata 06). New here: the two wires, and the chip’s I²C hardware.</p></section>'
+            + '<section><h2>The rule to remember</h2><ul><li>Someone pulls: 0.</li><li>Everyone lets go: 1.</li></ul><p>So a device can answer on the same wire on which the STM32 talks. The STM32 lets go, and looks whether the wire goes low.</p></section>' };
+      },
+      on: { stm(s) { s.stm = !s.stm; s.first = false; }, dev(s) { s.dev = !s.dev; s.first = false; } } },
+    { id: 'byte', name: 'Write a byte',
+      init: () => ({ there: true, k: 0 }),
+      view(s) {
+        const m = lampMsg(s.there), c = m[s.k], end = s.k === m.length - 1, two = s.there && s.k > 9, a = two ? 10 : 0, n = s.there ? 10 : 11;
+        return { pic: wire(m.slice(a, a + n), { upto: s.k - a, now: s.k - a }), say: lampSay(c, s.there),
+          line: c.kind === 'P' ? s.there ? 'cr2 |= I2C_CR2_AUTOEND;' : '// nothing: a NACK ends it' : two ? 'I2C4->TXDR = 0x05;' : 'I2C4->CR2 = cr2;',
+          ctl: row(end ? btn('again', 'Again', 'go') : btn('bit', 'Next bit', 'go'), btn('byte', 'Whole byte', '', { off: end }), btn('back', 'Back', '', { off: s.k === 0 }))
+            + row(btn('who', 'Call 0x26', '', { v: 1, pressed: s.there }), btn('who', 'Call 0x27', '', { v: 0, pressed: !s.there })),
+          low: `<section>${COLOURS}<h2>What the letters mean</h2><ul><li><b>S</b>: start, <b>P</b>: stop</li><li><b>0</b> and <b>1</b>: a bit</li><li><b>A</b>: somebody pulled SDA low on the 9th clock (ACK)</li><li><b>N</b>: nobody did (NACK)</li></ul></section>`
+            + '<section><h2>Eight lamps and one byte</h2><p>The device at 0x26 is a <b>port expander</b>: a small chip that puts the 8 bits of a byte on 8 pins. A lamp hangs on each pin.</p><p>The device at 0x27 doesn’t exist. Call it too, and compare the 9th clock.</p><h2>What your code does</h2><p>The grey line under the text shows which line of C is responsible. The chip’s I²C hardware makes every edge you see here. The code writes two registers.</p></section>' };
+      },
+      on: {
+        bit(s) { s.k++; }, back(s) { s.k--; }, again(s) { s.k = 0; }, who(s, v) { s.there = !!v; s.k = 0; },
+        byte(s) { const m = lampMsg(s.there), l = m.length - 1; do s.k++; while (s.k < l && m[s.k].kind !== 'ack'); }
+      } },
+    { id: 'read', name: 'Read a byte',
+      init: () => ({ k: 0 }),
+      view: s => ({ pic: wire(READ[s.k], { n: 10 }), say: READSAY[s.k][0], line: READSAY[s.k][1],
+        ctl: row(s.k === 4 ? btn('reset', 'Start again', 'go') : btn('next', 'Next byte', 'go'), btn('back', 'Back', '', { off: s.k === 0 })),
+        low: `<section><h2>The whole message</h2>${prog(READLINES, s.k)}<p>The sensor is made up: address 0x48, and register 5 holds 0x1780. That’s 0x17 = 23 degrees, and 0x80 more, half a degree.</p></section><section><h2>Why write before you read?</h2><p>A device has many registers. The STM32 first writes the number of the one it wants, then turns around and reads.</p><p>There’s no STOP between the two, so nobody else can use the bus in the middle. The exercise needs this message. The example in “Code” only writes.</p></section>` }),
+      on: { next(s) { s.k++; }, back(s) { s.k--; } } }
+  ] },
+
+  Kit.code({ lines: SRC, steps: STEPS, means, pic: codePic,
+    intro: 'A complete program that sends the lamp byte you just saw, once to 0x26 and once to 0x27. Run it line by line, or tap any line to see what it means.',
+    low: `<section><h2>Who does what</h2><ul><li><b>Your code</b> describes the message in <code>CR2</code>, hands over each byte in <code>TXDR</code>, and looks at <code>ISR</code>.</li><li><b>The hardware</b> makes the clock, the start, the address, the stop, and checks the answers.</li></ul><p><code>CR2</code> and <code>ISR</code> have 32 bits. The picture shows only the parts that matter here. The bits marked – are for other things.</p><h2>What is pretended</h2><p>The names and bits are ST’s. The chip isn’t there: <code>example.h</code> plays the hardware with plain variables, and moves on a little every time the program touches <code>I2C4</code>. On the real chip, the pins, the clock and the timing must be set up first. That’s your <code>i2c_init</code>.</p></section>
+<section><h2>Play with it on the laptop</h2><p>This is <code>example.c</code> in <code>stm32/08-i2c</code>. Run it there with <code>make example</code>, then change it:</p>
+<details><summary>Set MAX to 2. What does it print?</summary><p>Nothing at all. TXIS comes at the third look, so the first call gives up on a healthy device. But its message is still running. Its late TXIS then fools the second call, which reports success for 0x27.</p><p>So a limit must be long enough. And after giving up, a driver has to clean up: that’s <code>finish</code> in the exercise.</p></details>
+<details><summary>Set SDA_STUCK to 1 in example.h. What changes?</summary><p>“0x26: lamps set” is gone. No start is possible, so no flag ever comes. But the program still reaches its end, thanks to the limit.</p></details>
+<h2>What’s missing</h2><p>When it returns false, <code>set_lamps</code> can’t say why. Nobody at that address, and a stuck wire: both look the same to main. Which register already knows the difference?</p></section>` }),
+
+  { id: 'break-it', name: 'Break it', steps: [
+    { id: 'shift', name: 'Shift',
+      init: () => ({ i: 0 }),
+      view(s) {
+        const v = FORMS[s.i][1], called = v >> 1 & 127, ok = called === LAMPS;
+        return { pic: `<div class="fit">${bits({ fields: [['SADD', 7], ['–', 1, 1]], rows: [{ name: 'CR2, its lowest 8 bits', v, broken: ok ? 0 : v & 254 }] })}${table('on the wire', [['called', hex(called)], ['there is a device at', '0x26'], ['answer', ok ? 'A: 0x26 answers' : 'N: nobody']])}</div>`,
+          say: formSay(s.i), line: `uint32_t cr2 = ${FORMS[s.i][0]};`,
+          ctl: '<span class="lab">What do you put in CR2?</span>' + row(...FORMS.map((f, i) => btn('form', f[0], '', { v: i, pressed: s.i === i }))),
+          low: '<section><h2>What you’d notice</h2><p>“The sensor is dead.” It never answers, on any board. The same code works with a device whose address was given the other way.</p><p>A scan of all addresses settles it: it shows the number that really answers.</p></section><section><h2>Two ways to write one address</h2><p>The <b>7-bit address</b> is 0x26. The first byte on the wire also has the read/write bit at its end, so it’s 0x4C for writing and 0x4D for reading.</p><p>If a datasheet gives two numbers, one even and one odd, they are these bytes. Always ask: which form is it?</p></section>' };
+      },
+      on: { form(s, i) { s.i = i; } } },
+    { id: 'limit', name: 'No limit',
+      init: () => waiting('nobody', false),
+      view(s) {
+        const v = s.looks ? isrAfter(s.who, s.looks) : TXE, p = WAITS[+s.limit], last = p.length - 1, now = s.end === 'came' ? last : s.end ? 1 : 0;
+        return { pic: `<div class="fit">${isrBits(v)}${table('the program', [['looks at ISR', s.looks.toLocaleString('en-US')], ['TXIS', s.end === 'came' ? 'came' : 'not yet']])}${prog([...p, ...Array(4 - p.length).fill('')], now)}</div>`,
+          say: s.end === 'came' ? 'TXIS came at the third look, and the program goes on. With a healthy device, you can’t see that the limit is missing.'
+            : s.end ? 'Five looks, no TXIS. The function returns false, and the rest of the program lives on.'
+            : !s.looks ? { there: 'The device is there. Look a few times.', nobody: 'Someone pulled the plug on the device. This loop has no limit. Look a few times.', stuck: 'A device holds SDA low, so the hardware can’t even send a START. Look a few times.' }[s.who]
+            : s.looks < 3 && s.who !== 'stuck' ? 'No TXIS yet. The address is still on its way.'
+            : s.who === 'nobody' ? `${s.looks.toLocaleString('en-US')} looks. NACKF has been 1 since the third one: the hardware gave up long ago. The program is still waiting for TXIS.`
+            : `${s.looks.toLocaleString('en-US')} looks, and ISR shows no flag at all, not even an error. ${s.looks > 5 ? 'Only a limit gets you out of here.' : ''}`,
+          ctl: row(btn('one', 'Look once', s.end ? '' : 'go', { off: !!s.end }), btn('many', '1000 looks', '', { off: !!s.end }))
+            + row(...Object.entries(WHO).map(([k, t]) => btn('who', t, '', { v: k, pressed: s.who === k }))) + row(btn('limit', 'No limit', '', { v: 0, pressed: !s.limit }), btn('limit', 'Limit', '', { v: 1, pressed: s.limit }), btn('again', 'Start again')),
+          low: '<section><h2>What you’d notice</h2><p>The whole device freezes: no buttons, no display, no serial port. The debugger shows the processor in one short loop. The cause can be a loose wire on a sensor that hardly matters.</p></section><section><h2>Two different waits</h2><p>Some failures set a flag, such as NACKF. Others set nothing, such as a stuck wire. So a good wait looks for errors, and also has a limit.</p><p>The flags follow the pretend chip in <code>example.h</code>. The real one needs far more looks, but the pattern is the same.</p></section>' };
+      },
+      on: { one(s) { look(s, 1); }, many(s) { look(s, 1000); }, again(s) { Object.assign(s, waiting(s.who, s.limit)); }, who(s, k) { Object.assign(s, waiting(k, s.limit)); }, limit(s, v) { Object.assign(s, waiting(s.who, !!v)); } } },
+    { id: 'stuck', name: 'SDA stuck',
+      init: () => ({ byte: 0x17, r: 0, p: 0 }),
+      view(s) {
+        const cells = stuckCells(s), free = freed(s);
+        return { pic: `<div class="fit">${wire(cells, { n: 11, rows: ['c', 'd', 'sda'], now: cells.length - 1 })}</div>`,
+          say: !s.p ? (free ? `The reset came while the device was sending a 1, and so it had let go. SDA is high. Lucky timing: the bus works.` : `The device was sending ${hex(s.byte)} when the STM32 was reset. The device wasn’t. It still holds its 0, and waits for a clock that never comes. SDA is stuck low.`)
+            : free ? (s.r + s.p === 8 ? `${s.p} ${s.p > 1 ? 'pulses' : 'pulse'}, and the byte is over. The device lets go to hear the answer, and SDA is high. Now the STM32 can send a STOP.` : `After ${s.p} ${s.p > 1 ? 'pulses' : 'pulse'} the device sends a 1, so it lets go. SDA is high. Now the STM32 can send a STOP, and the device forgets the rest.`)
+            : `Pulse ${s.p}: the device goes on to its next bit, and that’s a 0 too. SDA stays low.`,
+          ctl: row(btn('pulse', 'One clock pulse', 'r', { off: free }), btn('again', 'Start again')) + nums('r', 'The reset hits at bit', 1, 8, s.r + 1) + row(btn('b', 'Byte 0x17', '', { v: 0x17, pressed: s.byte === 0x17 }), btn('b', 'Byte 0x00', '', { v: 0, pressed: s.byte === 0 })),
+          low: '<section><h2>What you’d notice</h2><p>After a reset or a crash, the device sometimes doesn’t answer any more, and neither does anyone else on the same two wires. Another reset doesn’t help. Pulling the power plug does.</p><p>It depends on the exact moment of the reset, so it only happens now and then.</p><details><summary>Try every bit of 0x17. At how many is SDA stuck?</summary><p>At four: bits 1, 2, 3 and 5. Those are its zeros. With a 1 the device has let go.</p></details></section><section><h2>Why pulses help</h2><p>The device only moves on when SCL moves. So the program takes over the pins, and makes the clock by hand. A byte has 8 bits and an answer, so 9 pulses are always enough.</p><p>The I²C hardware can’t do it: with SDA low, it can’t make a START.</p><p>Under the picture, +1, +2 and so on are the pulses after the reset.</p></section>' };
+      },
+      on: { pulse(s) { s.p++; }, again(s) { s.p = 0; }, r(s, v) { s.r = v - 1; s.p = 0; }, b(s, v) { s.byte = v; s.p = 0; } } },
+    { id: 'nopull', name: 'No resistor',
+      init: () => ({ stm: false, dev: false }),
+      view(s) {
+        const low = s.stm || s.dev;
+        return { pic: drawing({ stm: s.stm, dev: s.dev, level: low ? 0 : '?', resistor: false }),
+          say: low ? 'Pulling low still works: SDA is 0. Now let go again.' : 'Everyone has let go, but nothing pulls the wire up. It floats: it may stay low, or pick up noise. It’s not a safe 1.',
+          ctl: row(btn('stm', s.stm ? 'STM32: let go' : 'STM32: pull low', 'r'), btn('dev', s.dev ? 'Device: let go' : 'Device: pull low', 'w')) + row(btn('reset', 'Start again')),
+          low: '<section><h2>What you’d notice</h2><p>Nothing answers, on any address. On the scope, SCL and SDA stay low, or creep up slowly. SCL has the same problem, and the STM32 waits until it sees SCL high. So the clock stands still too.</p></section><section><h2>Where the resistors are</h2><p>On most boards they’re already there, once per bus. On a breadboard, with a bare chip, you have to add them.</p><p>The STM32 has weak ones inside its pins. The exercise switches them on as a backup.</p></section>' };
+      },
+      on: { stm(s) { s.stm = !s.stm; }, dev(s) { s.dev = !s.dev; } } }
+  ] },
+
+  { id: 'at-work', name: 'At work',
+    init: () => ({ n: 2, khz: 100, read: true }),
+    view(s) {
+      const t = ms(s), T = 25, room = (T - t) / T;
+      return { pic: `<div class="fit">${lanes({ rows: [{ name: 'the bus', kind: 'write', run: [[0, t, t > 5 ? 'message' : '']] }, { name: 'main loop', kind: 'read', blocked: [[0, t, t > 5 ? 'waits' : '']], run: [[t, T, room > .3 ? 'other work' : '']] }], to: T, ticks: [[0, '0 ms'], [5, '5'], [10, '10'], [15, '15'], [20, '20'], [25, '25']] })}${table('the message', [['bytes on the wire', clocks(s) / 9], ['clock pulses', clocks(s)], ['time', show(t) + ' ms']])}</div>`,
+        say: `${s.read ? 'Reading' : 'Writing'} ${s.n} byte${s.n > 1 ? 's' : ''} takes 9 × ${clocks(s) / 9} = ${clocks(s)} clocks. At ${s.khz} kHz that’s ${show(t)} ms. The main loop waits all that time.`,
+        ctl: slider('n', 1, 255) + row(btn('read', 'Read', '', { v: 1, pressed: s.read }), btn('read', 'Write', '', { v: 0, pressed: !s.read })) + row(btn('khz', '100 kHz', '', { v: 100, pressed: s.khz === 100 }), btn('khz', '400 kHz', '', { v: 400, pressed: s.khz === 400 })),
+        sliders: { n: { value: s.n, label: `${s.n} data byte${s.n > 1 ? 's' : ''}` } },
+        low: '<section><h2>Count the clocks</h2><ul><li>Every byte costs 9 clocks: 8 bits and the answer.</li><li>The address is a byte too.</li><li>A read costs three extra bytes: address, register number, address again.</li></ul><p>The picture leaves out the start, the stop, and slow edges, so the real time is a little longer. A register number with two bytes, as in the exercise, costs 9 clocks more.</p></section><section><h2>Is that slow?</h2><p>For a sensor that you read ten times a second, no. A small display of 128 × 64 dots needs 1024 bytes. Its data bits and answers alone take 92 ms at 100 kHz. You’d see the picture build up.</p><p>Faster needs sharper edges: 400 kHz only works if the resistors pull the wires up quickly enough.</p><p>The main loop doesn’t have to stand still. What if an interrupt handed over each byte?</p></section>' };
+    },
+    on: { n(s, v) { s.n = v; }, read(s, v) { s.read = !!v; }, khz(s, v) { s.khz = v; } } },
+
+  { id: 'your-turn', name: 'Your turn', steps: [
+    Kit.quiz({
+      ask() {
+        const kind = rnd(6);
+        if (kind === 0) { const a = 8 + rnd(0x70), r = rnd(2), ans = a << 1 | r; return { kind, a, r, ans, choices: distinct([ans, a, a << 1 | 1 - r, a << 2 & 255 | r]).sort((x, y) => x - y).map(v => [v, hex(v)]), text: `The STM32 wants to ${r ? 'read from' : 'write to'} the device at ${hex(a)}. What is the first byte on the wire?` }; }
+        if (kind === 1) { const stm = rnd(2), dev = rnd(2); return { kind, stm, dev, ans: stm || dev ? 0 : 1, choices: [[0, '0'], [1, '1']], text: 'What is SDA now?' }; }
+        if (kind === 2) { const v = 1 + rnd(254); return { kind, v, start: 0, ans: v, text: 'Read the byte from the wires. Look at SDA while SCL is high. Tap the bits, then check.' }; }
+        if (kind === 3) { const k = rnd(4); return { kind, k, ans: NEXT[k][1], choices: [['put', 'Put a byte in TXDR'], ['nobody', 'Report: no answer'], ['done', 'It worked'], ['wait', 'Look again']], text: 'The STM32 is writing to a device. What should the code do when it sees this ISR?' }; }
+        if (kind === 4) { const k = rnd(5); return { kind, k, ans: NINTH[k][1], choices: [['stm', 'The STM32'], ['dev', 'The device'], ['none', 'Nobody']], text: NINTH[k][0] }; }
+        const n = 1 + rnd(5), ans = 9 * (n + 1); return { kind, n, ans, choices: distinct([ans, 8 * (n + 1), 9 * n, 8 * n]).sort((x, y) => x - y).map(v => [v, v + ' clocks']), text: `The STM32 writes ${n} data byte${n > 1 ? 's' : ''} to a device. How many clock pulses does the whole message need?` };
+      },
+      pic(q, z) {
+        if (q.kind === 0) return `<div class="fit">${bits({ fields: [['address', 7], ['R/W', 1]], rows: [{ name: z.done ? 'the first byte' : 'the first byte: ?', v: z.done ? q.ans : 0 }] })}</div>`;
+        if (q.kind === 1) return drawing({ stm: !!q.stm, dev: !!q.dev, level: z.done ? q.ans : '?' });
+        if (q.kind === 2) {
+          const b = bus(); for (let i = 7; i >= 0; i--) b.bit(q.v >> i & 1, 'stm');
+          return `<div class="fit" style="min-height:318px;align-content:start">${wire(b.cells, { rows: ['c', 'sda'], labels: false })}${bits({ rows: [{ name: 'your answer', v: z.guess ?? 0, tap: !z.done, broken: z.done ? z.guess ^ q.ans : 0 }, ...(z.done ? [{ name: 'correct', v: q.ans }] : [])] })}</div>`;
+        }
+        if (q.kind === 3) return isrBits(NEXT[q.k][0]);
+        if (q.kind === 4) return drawing(z.done ? { stm: q.ans === 'stm', dev: q.ans === 'dev', level: q.ans === 'none' ? 1 : 0 } : { stm: null, dev: null, level: '?' });
+        return `<div class="fit">${prog(['S', 'address  A', ...Array(q.n).fill('data     A'), 'P'])}</div>`;
+      },
+      why(q) {
+        if (q.kind === 0) return `${hex(q.a)} moves up one place, and that’s ${hex(q.a << 1)}. The last bit is ${q.r ? '1 for read, so the byte is ' + hex(q.ans) : '0 for write'}.`;
+        if (q.kind === 1) return q.stm && q.dev ? 'both pull low, so it’s 0.' : q.stm || q.dev ? 'one pulls low, and one is enough.' : 'everyone has let go, and the resistor pulls the wire up.';
+        if (q.kind === 2) return `the bits are ${bin(q.v, 8).replace(/(....)/, '$1 ')}, and that’s ${hex(q.v)}. The highest bit comes first.`;
+        if (q.kind === 3) return NEXT[q.k][2];
+        if (q.kind === 4) return NINTH[q.k][2];
+        return `the address and ${q.n} data byte${q.n > 1 ? 's' : ''} make ${q.n + 1} bytes on the wire, with 9 clocks each: ${q.ans}.`;
+      },
+      ready: '<p>Then go to “Write it”, above.</p></section><section><h2>Three things to keep in mind</h2><ul><li>Pull low is 0, let go is 1.</li><li>A byte is 8 bits, highest first, and then the answer.</li><li>The one who received the byte answers.</li></ul>'
+    }),
+    Kit.write({ tasks: TASKS, run: RUN,
+      intro: 'The first line opens the serial terminal. The others build your <code>exercise.c</code> and write it to the board. The board then checks your code by itself: look for PASS and FAIL in terminal 1. More checks pass with each function.',
+      first: 'Try each function on your own first, for 15 to 20 minutes. Then open one hint, and go back to your code. The steps are nearly the answer.',
+      low: `<section><h2>What’s different from the example</h2><ul><li>The device is real: a sound chip on the board, at 0x1A. Its register numbers have <b>two</b> bytes.</li><li>You also set up the clocks, the pins and the timing.</li><li>Waits are measured in <b>milliseconds</b>, and they look for errors.</li><li>Every failure has its own name: NACK, TIMEOUT, BUSY and so on.</li><li>You also <b>read</b>, with the repeated start.</li></ul></section><section><h2>New words in the header</h2><ul><li><code>i2c_status_t</code> is an <b>enum</b>: a type whose values have names, such as <code>I2C_OK</code>.</li><li><b>TC</b>: all bytes are done, and there was no STOP, because AUTOEND was off.</li><li><b>RXNE</b>: a byte has arrived in <code>RXDR</code>.</li><li><b>MSB first</b>: the highest byte or bit comes first.</li></ul><h2>If a check fails</h2><p>The model solution passed the checks with a simulated I²C on a laptop, but nobody has run it on a board yet. If <code>make flash-solution</code> fails too, the mistake is in the kit, not in your code.</p></section>` })
+  ] }
+] });
+}
+</script>
+</body>
+</html>
