@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UART receive playground</title>
+<meta name="claude:search" content="An interactive lesson on receiving serial data on an STM32 microcontroller in embedded C: how a byte arrives bit by bit, the USART receive interrupt (RXNE, RXNEIE, NVIC), overrun errors, ring buffer sizing, and building a line from single characters. You send bytes, open and close the interrupt gates, run a complete C program line by line with an explanation of each line, break it on purpose, answer practice questions and get hints for writing it yourself. Dark grey page with coral for the interrupt and blue for the main loop.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Mono:wght@500;700&family=Red+Hat+Text:wght@400;600&display=swap">
+<link rel="stylesheet" href="kit.css">
+<style>
+/* Only layout: every colour is one of the kit's. */
+.say{min-height:5.6em}
+.fit{width:100%;max-width:460px;display:grid;gap:12px;align-content:center}
+.fit .cells,.fit .vars{margin:0}
+.pic .fit .cells div{height:44px;font-size:17px}
+.pic .fit .cells{min-height:88px;align-content:start}
+.fit .cap{font-size:14px;color:var(--mute);margin:0 0 -8px}
+.split .lanes{grid-column:1/-1;margin-bottom:8px}
+.pic .split .cells{min-height:0;margin-bottom:8px}
+.pic .split .cells div{height:36px}
+</style>
+</head>
+<body>
+<header class="in"><h1>Receiving on the UART</h1><p>Goes with STM32 project 03</p></header>
+<nav class="in" id="nav" aria-label="Parts of the lesson"></nav>
+<main class="in" id="main"></main>
+<script src="kit.js"></script>
+<script>
+{
+const { ring, cells, bits, lanes, wave, chart, prog, vars: table, btn, row, slider, hex, bin, rnd } = Kit;
+const fit = (...h) => `<div class="fit">${h.join('')}</div>`, cap = t => `<p class="cap">${t}</p>`;
+const blank = n => Array(n).fill('');
+const chr = v => v === 13 ? "'\\r'" : v === 10 ? "'\\n'" : v < 32 || v > 126 ? hex(v) : `'${String.fromCharCode(v)}'`;
+/* A bar's text, or nothing when the bar is too narrow for it. A row is about 250 px wide on a phone. */
+const label = (text, a, b, to) => (b - a) / to * 250 > text.length * 7.5 + 6 ? text : '';
+const pick = (id, names, now) => row(...names.map((t, i) => btn(id, t, '', { v: i, pressed: i === now })));
+
+/* ---------- see it: one byte on the wire ---------- */
+/* idle, start bit, 8 data bits with bit 0 first, stop bit */
+const frame = v => [1, 0, ...[0, 1, 2, 3, 4, 5, 6, 7].map(i => v >> i & 1), 1];
+const WIRE = ['', 'start', '0', '1', '2', '3', '4', '5', '6', '7', 'stop'];
+const LETTERS = 'Hi5UA';
+const bitNo = n => n - 2;                                 /* which data bit is on the wire at step n */
+const soFar = s => s.n < 2 ? 0 : s.v & (1 << Math.min(8, bitNo(s.n) + 1)) - 1;
+const newByte = k => ({ k, v: LETTERS.charCodeAt(k % LETTERS.length), n: 0, rdr: 0, rxne: 0 });
+function bitSay(s) {
+  if (s.n === 0) return `The wire rests at 1. The other side is about to send ${chr(s.v)}, which is the number ${hex(s.v)}. Tap “Next bit”.`;
+  if (s.n === 1) return 'The wire drops to 0. That’s the start bit: “a byte is coming”. The receiver starts its timing here.';
+  if (s.n === 10) return `The stop bit is always 1. The byte is complete: the USART copies ${chr(s.v)} to RDR and sets the flag RXNE to 1.`;
+  const b = bitNo(s.n);
+  return `Bit ${b} is ${s.v >> b & 1}.` + (b === 0 ? ' The lowest bit always comes first.' : b === 7 ? ' That was the last data bit.' : '');
+}
+
+/* ---------- see it: the gates ---------- */
+const BOXES = ['USART', 'NVIC', 'CPU', 'handler'];
+/* g: [RXNEIE, NVIC, PRIMASK open] as 1 = open */
+const stuck = g => g.indexOf(0) < 0 ? 3 : g.indexOf(0);
+const gates = (g, st, h = 230) => chart({ name: 'The way from the USART to the handler', view: '0 0 340 230', h, w: 108, st,
+  nodes: [[BOXES[0], 60, 40], [BOXES[1], 280, 40], [BOXES[2], 280, 180], [BOXES[3], 60, 180]],
+  edges: [
+    { d: 'M116 40H222', x: 170, y: 18, t: `RXNEIE ${g[0]}`, down: !!g[0] },
+    { d: 'M280 66V152', x: 228, y: 108, t: `NVIC ${g[1] ? 'on' : 'off'}`, down: !!g[1] },
+    { d: 'M224 180H118', x: 170, y: 158, t: `PRIMASK ${g[2] ? 0 : 1}`, down: !!g[2] }] });
+const GATE = ['RXNEIE is 0, so the USART keeps quiet. The byte waits in RDR, and only a program that looks at RXNE would find it.',
+  'The USART asks, but the NVIC has this interrupt switched off. The request waits there. The CPU never hears of it.',
+  'The NVIC passes it on, but PRIMASK is 1: the CPU takes no interrupts now. The request waits until PRIMASK is 0 again.'];
+function deliver(s) {
+  if (!s.rx) { s.st = -1; return; }
+  s.st = stuck(s.g);
+  if (s.st < 3) s.say = GATE[s.st];
+  else { s.rx = 0; s.runs++; s.say = 'All three gates are open: the CPU leaves the main loop and runs the handler. It reads RDR, and that sets RXNE back to 0.'; }
+}
+
+/* ---------- see it: a line from single bytes ---------- */
+const MAX = 8;
+const newLine = () => ({ text: '', cr: false, done: false });
+/* The rules of uart_rx.h, with room for 8 characters. Returns what happened. */
+function add(l, c) {
+  const cr = l.cr; l.cr = c === 13;
+  if (c === 10 && cr) return 'IGNORED';
+  if (c === 13 || c === 10) { l.done = true; return 'DONE'; }
+  if (c === 8 || c === 127) { if (!l.text) return 'IGNORED'; l.text = l.text.slice(0, -1); return 'ERASED'; }
+  if (c < 32 || c > 126 || l.text.length === MAX) return 'IGNORED';
+  l.text += String.fromCharCode(c); return 'ADDED';
+}
+const ENTER = [[13], [10], [13, 10]], ENTERS = ['\\r', '\\n', '\\r\\n'];
+
+/* ---------- break it ---------- */
+const STORM = [
+  { name: 'All good', gone: [], bytes: [[1, 2, 'A'], [6, 7, 'B']], other: null, runs: t => t < 2 ? [] : t < 7 ? [[2, 3]] : [[2, 3], [7, 8]] },
+  { name: 'RDR not read', gone: [5], bytes: [[1, 2, 'A'], [6, 7, 'B']], other: null, from: 2 },
+  { name: 'ORE stays', gone: [], bytes: [[1, 2, 'A'], [3, 4, 'B']], other: [1, 5], from: 5 }];
+const HANDLER = ['void USART2_IRQHandler(void)', '{', '    if (USART2->ISR', '        & USART_ISR_RXNE_RXFNE) {', '        byte = (uint8_t)USART2->RDR;', '        fresh = true;', '    }', '}'];
+const CUT = HANDLER.findIndex(l => l.includes('RDR'));
+const SPAN = 12;
+function stormPic(s) {
+  const m = STORM[s.m], t = s.t, clip = list => list.filter(b => b[0] < t).map(([a, b, x]) => [a, Math.min(b, t), b <= t ? x : '']);
+  const calls = []; if (m.from) for (let k = m.from; k < t; k++) calls.push([k, k + .9]); else calls.push(...clip(m.runs(t).map(r => [...r, ''])));
+  const other = m.other ? clip([[...m.other, 'other interrupt']]) : [], hold = [...other, ...calls];
+  const main = []; let at = 0;
+  for (const [a, b] of hold) { if (a > at) main.push([at, a]); at = Math.max(at, Math.ceil(b)); }
+  if (at < t) main.push([at, t]);
+  const lost = s.m > 0, wires = clip(m.bytes);
+  return fit(lanes({ to: SPAN, now: t, h: 46, rows: [
+    { name: 'wire', kind: 'write', run: lost ? wires.slice(0, 1) : wires, broken: lost ? wires.slice(1) : [] },
+    ...(m.other ? [{ name: 'other', kind: 'write', run: other.map(([a, b]) => [a, b, label('busy', a, b, SPAN)]) }] : []),
+    { name: 'handler', kind: 'write', run: calls },
+    { name: 'main', kind: 'read', run: main.map(([a, b]) => [a, b, label('main loop', a, b, SPAN)]), ready: hold.length && hold.at(-1)[1] >= t - .2 ? [[Math.floor(hold[0][0]), t]] : [] }] }));
+}
+function stormSay(s) {
+  const m = STORM[s.m], t = s.t;
+  if (!t) return ['Nothing is forgotten here. Tap “Next moment” and watch who has the CPU. Then try the two other buttons.', 'The line that reads RDR is gone. Tap “Next moment” until a byte arrives.', 'The handler looks only at RXNE. Now another interrupt keeps the CPU busy for too long. Tap “Next moment”.'][s.m];
+  if (s.m < 2 && t < 2) return 'The bits of A are coming in. The main loop doesn’t notice.';
+  if (s.m === 0) return t < 3 ? 'A is complete: RXNE is 1.' : t < 6 ? 'The handler ran once. It read RDR, RXNE went back to 0, and the main loop has the CPU again.' : t < 8 ? 'B arrives. RXNE is 1 again, so the handler runs again.' : 'Two bytes, two short visits to the handler. That’s how it should look.';
+  if (s.m === 1) { const n = Math.max(0, t - 2); return n === 0 ? 'A is complete: RXNE is 1.' : n === 1 ? 'The handler ran, but nobody read RDR. RXNE is still 1.' : `RXNE is still 1, so the interrupt comes straight back. The handler ran ${n} times, and the main loop doesn’t get a single turn.`; }
+  if (t < 2) return 'Another interrupt has the CPU, and the bits of A are coming in.';
+  if (t < 4) return 'A is in RDR, but its handler has to wait: the other interrupt is still busy.';
+  if (t < 6) return 'B is complete, but A is still in RDR. B is lost, and the USART sets its error flag: ORE is 1.';
+  return `The handler read A, so RXNE is 0. But ORE is still 1, and it asks for the same interrupt. The handler ran ${t - 5} time${t > 6 ? 's' : ''}, and nobody clears ORE.`;
+}
+
+/* The main loop looks at RXNE itself. n bytes finish while it's busy: RDR keeps the first. */
+const WORD = 'HELLO';
+const polled = n => WORD.split('').map((c, i) => ({ c, lost: i > 0 && i < n }));
+const got = n => polled(n).filter(b => !b.lost).map(b => b.c).join('');
+const pollPic = n => {
+  const list = polled(n), b = n + .5;
+  return fit(lanes({ to: 6.5, h: 46, ticks: n ? [[0, '0'], [b, `${Math.round(b * 1e4 / 115.2)} µs`]] : [[0, '0']], rows: [
+    { name: 'wire', kind: 'write', run: list.map((x, i) => x.lost ? [9, 9] : [i, i + .92, x.c]), broken: list.flatMap((x, i) => x.lost ? [[i, i + .92, x.c]] : []) },
+    { name: 'main', kind: 'read', run: n ? [[0, b, label('busy', 0, b, 6.5)]] : [], blocked: [[n ? b : 0, 6.5, label('looks at RXNE', n ? b : 0, 6.5, 6.5)]] }] }),
+    cap('What main gets'), cells({ cells: list.map(x => x.lost ? '' : x.c) }));
+};
+
+const NAMES = ['USART3_IRQHandler', 'USART3_IRQHander'];
+const vector = s => fit(cap('The vector table: which function for which interrupt'),
+  table('entry', [['54', 'Default_Handler'], ['55 (USART3)', s.bad ? 'Default_Handler' : NAMES[0], true], ['56', 'EXTI15_10_IRQHandler']]),
+  lanes({ to: 10, h: 40, rows: [
+    { name: 'handler', kind: s.bad ? '' : 'write', run: s.hit && !s.bad ? [[4, 5]] : [], broken: s.hit && s.bad ? [[4, 10, 'for (;;)']] : [] },
+    { name: 'main', kind: 'read', run: !s.hit ? [[0, 4, 'main loop']] : s.bad ? [[0, 4, 'main loop']] : [[0, 4, 'main loop'], [5, 10, 'main loop']], ready: s.hit && s.bad ? [[4, 10]] : [] }] }));
+
+/* The handler sends n characters for every byte, 1 byte time each. RDR holds one byte meanwhile. */
+function chatty(n) {
+  const eps = .02, T = 9, out = [], runs = []; let rdr = null, free = 0;
+  for (let k = 1; k <= 8; k++) {
+    while (rdr !== null && free < k) { runs.push([free, free + n + .12]); out[rdr] = true; rdr = null; free += n + eps; }
+    if (free <= k && rdr === null) { runs.push([k, k + n + .12]); out[k - 1] = true; free = k + n + eps; } else if (rdr === null) rdr = k - 1; else out[k - 1] = false;
+  }
+  if (rdr !== null) { runs.push([free, free + n + .12]); out[rdr] = true; }
+  return { kept: out, runs: runs.filter(r => r[0] < T), lost: out.filter(x => !x).length, T };
+}
+
+const mainTime = r => { const out = []; let at = 0; for (const [a, b] of r.runs) { if (a - at > .1) out.push([at, a]); at = Math.max(at, b); } if (r.T - at > .1) out.push([at, r.T]); return out; };
+
+/* ---------- at work ---------- */
+const BUSY = [.05, .1, .2, .5, 1, 2, 5, 10, 20, 50], BAUD = [9600, 115200, 1000000], BAUDS = ['9600', '115200', '1 M'];
+const SLOTS = [0, 16, 64, 256], ms = t => t < 1 ? `${Math.round(t * 1000)} µs` : `${+t.toFixed(t < 10 ? 1 : 0)} ms`;
+function load(ms, baud, slots) {
+  const byte = 10000 / baud, n = Math.floor(ms / byte + 1e-9), room = slots ? slots - 1 : 1, lost = Math.max(0, n - room);
+  return { byte, n, room, lost, full: room * byte, need: [2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192].find(k => k - 1 >= n) };
+}
+
+/* ---------- the whole example, line by line ---------- */
+/* Exactly example.c in stm32/03-uart-rx. Change both together. */
+const SRC = String.raw`#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include "example.h"
+
+volatile uint8_t byte;
+volatile bool fresh = false;
+int number = 0;
+
+void sensor_init(void)
+{
+    USART2->BRR = 64000000 / 115200;
+    USART2->CR1 = USART_CR1_UE
+        | USART_CR1_RE
+        | USART_CR1_RXNEIE_RXFNEIE;
+    NVIC_EnableIRQ(USART2_IRQn);
+}
+
+void USART2_IRQHandler(void)
+{
+    if (USART2->ISR
+        & USART_ISR_RXNE_RXFNE) {
+        byte = (uint8_t)USART2->RDR;
+        fresh = true;
+    }
+}
+
+bool take(char c)
+{
+    if (c == '$') {
+        number = 0;
+    } else if (c == '*') {
+        return true;
+    } else {
+        number = number * 10
+            + (c - '0');
+    }
+    return false;
+}
+
+int main(void)
+{
+    bool done = false;
+
+    sensor_init();
+    while (!done) {
+        other_work();
+        if (fresh) {
+            fresh = false;
+            done = take((char)byte);
+        }
+    }
+    printf("level %d cm\n", number);
+    return 0;
+}`.split('\n');
+const at = (text, from = 0) => SRC.findIndex((l, i) => i >= from && l.includes(text));
+const MEANS = {
+  '#include <stdbool.h>': 'Gives you bool, with the values true and false.',
+  '#include <stdint.h>': 'Gives you number types with a fixed size. uint8_t is 8 bits: exactly one byte.',
+  '#include <stdio.h>': 'Gives you printf, to print text.',
+  '#include "example.h"': 'The pretend chip: USART2 with ST’s register names, and other_work(). Compiled for the real chip, it takes ST’s own header instead.',
+  'volatile uint8_t byte;': 'The last character that arrived. volatile: an interrupt changes it, so the compiler must really read it every time.',
+  'volatile bool fresh = false;': 'A flag: “there’s a new character in byte”. The handler sets it, the main loop clears it.',
+  'int number = 0;': 'The number so far. Only the main loop uses it, so it doesn’t need volatile.',
+  'void sensor_init(void)': 'Sets up the serial port. On a real chip its clock and its pin come first: common/uart.c shows that for USART3.',
+  'USART2->BRR = 64000000 / 115200;': 'BRR is the baud rate register: how many ticks of the 64 MHz clock one bit lasts. That’s 555.',
+  'USART2->CR1 = USART_CR1_UE': 'CR1 is control register 1. This writes the whole register. UE switches the USART on. The statement goes on for two more lines.',
+  '| USART_CR1_RE': 'RE switches the receiver on. The | puts several bits together.',
+  '| USART_CR1_RXNEIE_RXFNEIE;': 'The first gate: “when RXNE is 1, ask for an interrupt”. IE means interrupt enable. ST’s name is long because the bit has a second use with a FIFO.',
+  'NVIC_EnableIRQ(USART2_IRQn);': 'The second gate: the NVIC, the CPU’s interrupt controller, now lets USART2 through. The third gate, PRIMASK, is already open after a reset.',
+  'void USART2_IRQHandler(void)': 'The handler. Nobody calls it in the code: the hardware does. That only works if the name is exactly right.',
+  'if (USART2->ISR': 'ISR here is the interrupt and status register: the flags. Several flags can bring you to this handler, so check which one it was.',
+  '& USART_ISR_RXNE_RXFNE) {': 'Keeps only the bit RXNE: “receive register not empty”. It’s 1 when a byte waits in RDR.',
+  'byte = (uint8_t)USART2->RDR;': 'Take the byte. Reading RDR also clears RXNE: the hardware does that. (uint8_t) keeps the lowest 8 bits.',
+  'fresh = true;': 'Tell the main loop. Then get out: a handler should be short.',
+  'bool take(char c)': 'Takes one character, and returns true when the message is complete.',
+  "if (c == '$') {": 'A $ marks the start of a message.',
+  'number = 0;': 'Forget what was there before.',
+  "} else if (c == '*') {": 'A * marks the end.',
+  'return true;': 'Complete: number holds the result.',
+  '} else {': 'Anything else should be a digit. This small example doesn’t check that. Real code must.',
+  'number = number * 10': 'Move the digits one place to the left, so 4 becomes 40. The statement ends on the next line.',
+  "+ (c - '0');": 'Characters are numbers too: ‘0’ is 48 and ‘7’ is 55. So ‘7’ - ‘0’ is 7.',
+  'return false;': 'Not complete yet.',
+  'int main(void)': 'The program starts here.',
+  'bool done = false;': 'Becomes true when a whole message is in.',
+  'sensor_init();': 'Switch the port and its interrupt on. From here on, a character can arrive at any moment.',
+  'while (!done) {': '! means not. Go round until the message is complete. A real device would never stop.',
+  'other_work();': 'Stands for everything else a main loop does. In the pretend chip, one character arrives during each call. On a real chip you can’t choose when.',
+  'if (fresh) {': 'Did the handler leave something?',
+  'fresh = false;': 'Take the flag down first, so the next character can raise it again.',
+  'done = take((char)byte);': 'Use the character. There’s 87 µs until the next one can overwrite it.',
+  'printf("level %d cm\\n", number);': '%d is replaced by number, and \\n starts a new line.',
+  'return 0;': 'Tells the computer that all went well. On a microcontroller, main never returns.'
+};
+const means = i => MEANS[SRC[i].trim()] || '';
+
+/* Runs the program once and writes down every line. */
+const STEPS = (() => {
+  const steps = [], v = { cr1: 0, brr: 0, nvic: 0, rxne: 0, rdr: 0, byte: 0, fresh: 0, number: 0, done: 0, c: null }; let fn = 'main', k = -1;
+  const MAIN = at('int main'), INIT = at('void sensor_init'), IRQ = at('void USART2_IRQ'), TAKE = at('bool take');
+  const rec = (ln, say, o = {}) => { Object.assign(v, o); steps.push({ ln, say, main: fn === 'main', fn, k, chg: Object.keys(o), v: { ...v } }); };
+  rec(at('bool done', MAIN), 'done is false: there’s no message yet.');
+  rec(at('sensor_init()', MAIN), 'Call sensor_init, to set up the serial port.');
+  fn = 'sensor_init';
+  rec(at('BRR', INIT), '64000000 / 115200 is 555, without the part after the point. One bit lasts 555 clock ticks.', { brr: 555 });
+  rec(at('CR1 =', INIT), 'Three bits in one go: UE (on), RE (receive) and RXNEIE, the first gate.', { cr1: 0x25 });
+  rec(at('NVIC_EnableIRQ', INIT), 'The second gate is open too. Now a byte can interrupt the main loop.', { nvic: 1 });
+  let last = false;
+  for (const c of '$47*') {
+    const code = c.charCodeAt(0), first = c === '$';
+    fn = 'main'; rec(at('while (!done)', MAIN), first ? 'Is the message complete? No, so go in.' : 'Not complete yet: go round again.');
+    k++; rec(at('other_work()', MAIN), `The main loop does something else. Meanwhile ${chr(code)} arrives: it’s in RDR, RXNE is 1, and both gates are open.`, { rdr: code, rxne: 1 });
+    fn = 'handler'; rec(at('if (USART2->ISR', IRQ), first ? 'The hardware calls the handler, in the middle of other_work. Is RXNE 1? Yes.' : 'The handler again. Is RXNE 1? Yes.');
+    rec(at('byte = (uint8_t)', IRQ), `${chr(code)} goes from RDR to byte. Reading RDR also clears RXNE.`, { byte: code, rxne: 0 });
+    rec(at('fresh = true', IRQ), 'Raise the flag. The handler is done, and the main loop goes on where it was.', { fresh: 1 });
+    fn = 'main'; rec(at('if (fresh)', MAIN), 'Did something arrive? Yes.');
+    rec(at('fresh = false', MAIN), 'Take the flag down.', { fresh: 0 });
+    rec(at('done = take', MAIN), `Call take with ${chr(code)}.`);
+    fn = 'take'; v.c = code; rec(at("if (c == '$')", TAKE), first ? 'Is it a $? Yes, a new message starts.' : 'Is it a $? No.');
+    if (first) rec(at('number = 0', TAKE), 'number starts at 0.', { number: 0 });
+    else {
+      rec(at("c == '*'", TAKE), c === '*' ? 'Is it a *? Yes, that’s the end.' : 'Is it a *? No, so it’s a digit.');
+      if (c === '*') last = true;
+      else { const old = v.number; rec(at('number = number', TAKE), `${old} × 10 + ${c} is ${old * 10 + +c}.`, { number: old * 10 + +c }); }
+    }
+    if (last) rec(at('return true', TAKE), 'The message is complete. true goes back to main, and into done.', { done: 1 });
+    else rec(at('return false', TAKE), 'Not complete. false goes back to main, and into done.');
+    v.c = null;
+  }
+  fn = 'main'; rec(at('while (!done)', MAIN), 'done is true, so the loop ends.');
+  rec(at('printf', MAIN), 'Prints “level 47 cm”.');
+  rec(at('return 0', MAIN), 'The end. Four bytes, four interrupts, and one number.');
+  return steps;
+})();
+/* Who had the CPU, one unit per step. */
+const spans = (n, isr) => { const out = []; for (let i = 0; i <= n; i++) if ((STEPS[i].fn === 'handler') === isr) { if (out.length && out.at(-1)[1] === i) out.at(-1)[1] = i + 1; else out.push([i, i + 1]); } return out; };
+const codePic = (p, start) => {
+  const n = STEPS.indexOf(p), v = p.v, c = x => !start && p.chg.includes(x);
+  return '<div class="split">' + lanes({ to: STEPS.length, h: 20, rows: [{ name: 'handler', kind: 'write', run: start ? [] : spans(n, true) }, { name: 'main', kind: 'read', run: start ? [] : spans(n, false) }] })
+    + cells({ cells: [...'$47*'].map((x, i) => !start && i <= p.k ? x : ''), hit: !start && v.rxne ? { [p.k]: 'write' } : {} })
+    + table('USART2', [['RXNEIE', v.cr1 >> 5 & 1, c('cr1')], ['NVIC', v.nvic ? 'on' : 'off', c('nvic')], ['RXNE', v.rxne, c('rxne')], ['RDR', v.rdr ? chr(v.rdr) : 0, c('rdr')]])
+    + table('variables', [['byte', v.byte ? chr(v.byte) : 0, c('byte')], ['fresh', !!v.fresh, c('fresh')], ['number', v.number, c('number')], ['done', !!v.done, c('done')]]) + '</div>';
+};
+
+/* ---------- your turn: practice ---------- */
+const flip8 = v => parseInt(bin(v, 8).split('').reverse().join(''), 2);
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = rnd(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const KEY = { 8: '⌫', 13: '\\r', 10: '\\n' }, key = c => KEY[c] || String.fromCharCode(c);
+function typed() {                                        /* a word with a typo that is erased again */
+  const w = ['led', 'red', 'stop', 'help'][rnd(4)], i = rnd(w.length + 1), bad = 'xqz'[rnd(3)], lead = rnd(3) === 0;
+  const keys = [...(lead ? [8] : []), ...(w.slice(0, i) + bad).split('').map(c => c.charCodeAt(0)), 8, ...w.slice(i).split('').map(c => c.charCodeAt(0))];
+  const raw = w.slice(0, i) + bad + w.slice(i), more = i ? w.slice(0, i - 1) + w.slice(i) : w.slice(1);
+  return { keys, w, wrong: [raw, more] };
+}
+const SHIP = 'SHIP';
+const ASK = [
+  () => { let v; do v = 'ABCDEFGHJKLMNPQRSTVWXYZ123456789adehnrstu'.charCodeAt(rnd(41)); while (flip8(v) === v); const b = v ^ 1 << rnd(7);
+    return { v, ans: v, choices: [...new Set([v, flip8(v), b])].sort((x, y) => x - y).map(x => [x, hex(x)]), text: 'A byte on the wire. Which number is it?' }; },
+  () => { const g = rnd(4) ? [0, 1, 2].map(() => rnd(3) ? 1 : 0) : [1, 1, 1];
+    return { g, ans: stuck(g), choices: [[0, 'RXNEIE'], [1, 'NVIC'], [2, 'PRIMASK'], [3, 'None: the handler runs']], text: 'A byte lands in RDR. Which gate stops the interrupt?' }; },
+  () => { const n = 1 + rnd(4);
+    return { n, ans: SHIP[0], choices: [[SHIP[0], SHIP[0]], ...(n > 1 ? [[SHIP[n - 1], SHIP[n - 1]]] : []), ['all', n > 1 ? `All ${n}` : 'Nothing']], text: `No interrupt, no ring. ${n === 1 ? 'One byte arrives' : n + ' bytes arrive'} while main is busy. Then it reads RDR. What does it get?` }; },
+  () => { const t = typed(); return { ...t, ans: t.w, choices: shuffle([...new Set([t.w, ...t.wrong])]).map(x => [x, x]), text: 'These bytes arrive (⌫ is backspace). What’s in the line at the end?' }; },
+  () => { const e = ENTER[rnd(3)], keys = [97, ...e, ...(rnd(2) ? [98] : []), ...e], l = newLine(); let n = 0; for (const c of keys) if (add(l, c) === 'DONE') { n++; l.text = ''; }
+    return { keys, ans: n, choices: [[1, 1], [2, 2], [3, 3], [4, 4]], text: 'These bytes arrive. How many times is a line finished?' }; },
+  () => { const slow = rnd(2), t = slow ? [10, 20, 50, 100][rnd(4)] : [1, 2, 5, 10, 20][rnd(5)], baud = slow ? 9600 : 115200, l = load(t, baud, 0);
+    return { t, baud, ans: Math.max(16, l.need), n: l.n, choices: [16, 32, 64, 128, 256].map(k => [k, `${k}`]), text: `Bytes keep coming at ${baud} baud, and main is busy for ${t} ms. Which ring is the smallest that loses nothing?` }; }
+];
+const PIC = [
+  q => fit(wave({ rows: [{ name: 'RX', v: frame(q.v), kind: 'write' }], labels: WIRE })),
+  (q, z) => gates(q.g, z.done ? q.ans : 0),
+  (q, z) => fit(lanes({ to: 5, h: 46, rows: [{ name: 'wire', kind: 'write', run: [...SHIP].slice(0, q.n).map((c, i) => z.done && i ? [9, 9] : [i, i + .92, c]), broken: z.done ? [...SHIP].slice(1, q.n).map((c, i) => [i + 1, i + 1.92, c]) : [] },
+    { name: 'main', kind: 'read', run: [[0, q.n + .3, 'busy'], [q.n + .3, q.n + .6, '']] }] })),
+  (q, z) => fit(cap('What arrives, first byte on the left'), cells({ cells: q.keys.map(key) }), z.done ? table('in the line', [['text', q.w, true]]) : table('in the line', [['text', '?']])),
+  q => fit(cap('What arrives, first byte on the left'), cells({ cells: q.keys.map(key) })),
+  (q, z) => fit(table('what you know', [['baud', q.baud], ['one byte', q.baud === 9600 ? '1.04 ms' : '87 µs'], ['main is busy', q.t + ' ms'], ['bytes meanwhile', z.done ? q.n : '?', z.done]]))
+];
+const WHY = [
+  q => `right after the start bit comes bit 0, so read the data bits from right to left: ${bin(q.v, 8)} is ${hex(q.v)}, the letter or digit ${chr(q.v)}.`,
+  q => q.ans === 3 ? 'all three gates are open (PRIMASK 0 means open).' : ['the USART only asks when RXNEIE is 1.', 'the USART asks, but this interrupt is off in the NVIC.', 'PRIMASK 1 means that the CPU takes no interrupts.'][q.ans] + (q.g.lastIndexOf(0) > q.ans ? ' It never gets to the next closed gate.' : ''),
+  q => q.n === 1 ? 'a single byte waits safely in RDR.' : `RDR has room for one byte and keeps the first, S. The other ${q.n - 1 === 1 ? 'one found' : q.n - 1 + ' found'} it full: overrun.`,
+  q => `each ⌫ removes the character before it` + (q.keys[0] === 8 ? ', and one on an empty line does nothing' : '') + `. That leaves “${q.w}”.`,
+  q => q.keys.includes(13) && q.keys.includes(10) ? `\\r\\n is one Enter. The \\n right after a \\r must not count again, so it’s ${q.ans}.` : `each ${q.keys.includes(13) ? '\\r' : '\\n'} is one Enter here, so it’s ${q.ans}.`,
+  q => `${q.n} bytes arrive in ${q.t} ms. One slot stays empty, so ${q.ans} slots hold ${q.ans - 1}.` + (q.ans > 16 ? ` ${q.ans / 2} slots hold only ${q.ans / 2 - 1}.` : '')
+];
+
+/* ---------- your turn: the exercise, with hints ---------- */
+const lineRow = (t, o = {}) => cells({ cells: [...t, ...blank(MAX - t.length)], marks: [{ name: 'len', kind: 'read', at: t.length }], ...o });
+const FLAGS = [['RXNE', 1], ['IDLE', 1, 1], ['ORE', 1], ['NE', 1, 1], ['FE', 1, 1], ['PE', 1, 1]];
+const TASKS = [
+  { name: 'rb_…', sig: 'void rb_init(...)\nbool rb_put(...)\nbool rb_get(...)', what: 'The three ring functions from C kata 01. The ring has 64 slots now (RX_SIZE), and a real interrupt fills it.',
+    pic: ring({ cells: blank(8).map((_, i) => i > 0 && i < 4 ? '•' : ''), marks: [{ name: 'head', kind: 'write', at: 4 }, { name: 'tail', kind: 'read', at: 1 }] }),
+    nudge: 'Copy them from kata 01. In rb_put, the order of the two writes matters for real now. What could the main loop read if head moved first?',
+    steps: ['rb_init: empty means head and tail are both 0.', 'rb_put: next is (head + 1) % RX_SIZE. If next equals tail, the ring is full: return false.', 'Store the byte at head first. Only then make head the new value.', 'rb_get: if head equals tail, it’s empty. Otherwise copy the byte at tail to *out, then move tail.'] },
+  { name: 'uart_rx_irq_init', sig: 'void uart_rx_irq_init(void)', what: 'Start with an empty ring and both counters at 0, then switch the receive interrupt on. The USART is already running: keep its other settings.', pic: gates([0, 0, 1], -1),
+    nudge: 'Two gates are closed. uart_rx.h names both. When should the ring be ready: before or after they open? And for CR1: = or |=?',
+    steps: ['Call rb_init for g_rx, and set g_rx_dropped and g_rx_overruns to 0.', 'Set the bit RXNEIE in USART3->CR1. Use |=, so UE, TE and RE stay on.', 'Open the NVIC gate with NVIC_EnableIRQ, for USART3_IRQn.'] },
+  { name: 'USART3_IRQHandler', sig: 'void USART3_IRQHandler(void)', what: 'Move every waiting byte into the ring. Count the bytes the ring refuses, and the overruns.', pic: fit(cap('USART3-&gt;ISR, the lowest 6 bits, after an overrun'), bits({ width: 6, rows: [{ name: 'ISR', v: 0x28 }], fields: FLAGS })),
+    nudge: 'Two flags can bring you here: RXNE and ORE. For each one, find in uart_rx.h what clears it. One clears when you read a register, the other needs a write.',
+    steps: ['If ISR has ORE: add 1 to g_rx_overruns, and clear the flag by writing USART_ICR_ORECF to ICR.', 'While ISR has RXNE: read the byte from RDR. That clears RXNE.', 'Give the byte to rb_put. If it returns false, add 1 to g_rx_dropped.', 'If you forget to clear ORE, the interrupt fires again at once, forever.'] },
+  { name: 'uart_getc', sig: 'int uart_getc(void)', what: 'Give the main loop the next byte from the ring, or -1 if there is none.', pic: fit(cap('What it can return'), table('uart_getc()', [['a byte', '0 to 255'], ['nothing there', '-1']])),
+    nudge: 'Why is the return type int and not uint8_t?', steps: ['Ask rb_get for a byte from g_rx.', 'If it gave you one, return it. Otherwise return -1.'] },
+  { name: 'line_init', sig: 'void line_init(line_t *line)', what: 'An empty line, once, before the first character ever.', pic: fit(lineRow(''), table('line', [['len', '?'], ['overflow', '?'], ['last_was_cr', '?']])),
+    nudge: 'line_clear does most of it. Which field does it leave alone?', steps: ['Call line_clear.', 'Set last_was_cr to false.'] },
+  { name: 'line_clear', sig: 'void line_clear(line_t *line)', what: 'Make the line ready for the next command. Leave last_was_cr alone.', pic: fit(cap('The bytes after a command. When is line_clear called?'), cells({ cells: ['o', 'n', '\\r', '\\n', 'l', 'e', 'd', '\\r'] })),
+    nudge: 'Think of a terminal that sends \\r\\n: when is line_clear called, and what arrives next?', steps: ['len is 0, text[0] is \'\\0\', and overflow is false.', 'Don’t touch last_was_cr: the \\n of the same Enter may still be coming.'] },
+  { name: 'line_add', sig: 'line_result_t line_add(\n    line_t *line, char c)', what: 'Handle one character, and return what happened. The rules are in uart_rx.h.', pic: fit(lineRow('led'), table('sort it first', [['line ending', '\\r  \\n'], ['erase', '0x08  0x7F'], ['printable', '0x20 to 0x7E'], ['not printable', 'the rest']])),
+    nudge: 'Sort the characters into groups first. Handle one group per if, and let only the last group touch the buffer. The awkward one is \\n after \\r: what do you need to remember from the previous call, and when do you update it?',
+    steps: ['Copy last_was_cr to a variable, was_cr. Then set last_was_cr: is c a \\r?', '\\n right after \\r: IGNORED, it’s the same Enter.', '\\r or \\n: end the text with \'\\0\', DONE.', '0x08 or 0x7F: remove the last character, ERASED. On an empty line: IGNORED.', 'Not between 0x20 and 0x7E: IGNORED.', 'Line full (len is LINE_MAX): set overflow, IGNORED.', 'Otherwise store it at len, add 1 to len, put \'\\0\' behind it, ADDED.'] }
+];
+
+Kit.lesson({ parts: [
+  { id: 'see-it', name: 'See it', steps: [
+    { id: 'byte', name: 'One byte',
+      init: () => newByte(0),
+      view(s) {
+        return { pic: fit(wave({ rows: [{ name: 'RX: the wire to the chip', v: frame(s.v).map((b, i) => i <= s.n ? b : null), kind: 'write' }], now: s.n, labels: WIRE }),
+          bits({ rows: [{ name: 'bits so far', v: soFar(s), changed: s.n > 1 && s.n < 10 ? 1 << bitNo(s.n) : 0 }, { name: 'RDR', v: s.rdr }] })),
+          say: s.say || bitSay(s), line: `RXNE = ${s.rxne};  RDR = ${s.rdr ? chr(s.rdr) : 0};`,
+          ctl: row(btn('bit', 'Next bit', 'w', { off: s.n === 10 }), btn('all', 'Whole byte', '', { off: s.n === 10 })) + row(btn('take', 'Read RDR', 'r', { off: !s.rxne }), btn('next', 'Next byte', '', { off: s.n < 10 || !!s.rxne })),
+          low: `<section><h2>One wire, one bit at a time</h2><p>A <b>UART</b> is a serial port: it sends the bits of a byte one after the other over a single wire. ST calls the hardware for it USART. There’s no clock wire, so both sides must agree on the speed, the <b>baud rate</b>.</p><p>At 115200 baud, one bit lasts 8.7 µs. A byte needs 10 bits on the wire: start, 8 data bits, stop. So a new byte can arrive every <b>87 µs</b>.</p></section><section><h2>Two names to remember</h2><ul><li><b>RDR</b>, the receive data register: the byte that just arrived. There’s room for one.</li><li><b>RXNE</b>, “receive register not empty”: a flag, one bit. The hardware sets it to 1 when a byte lands in RDR. Reading RDR sets it back to 0.</li></ul><p>You know the ring buffer from C kata 01. That part stays the same. New here is how the bytes get out of the hardware in time.</p></section>` };
+      },
+      on: {
+        bit(s) { s.n++; if (s.n === 10) { s.rdr = s.v; s.rxne = 1; } },
+        all(s) { while (s.n < 10) this.bit(s); },
+        take(s) { s.rxne = 0; s.say = `The program read ${chr(s.rdr)}. RXNE is 0 again, so there’s room for the next byte. If nobody reads it in time, the next byte is lost.`; },
+        next(s) { Object.assign(s, newByte(s.k + 1), { rdr: s.rdr, say: undefined }); }
+      } },
+    { id: 'gates', name: 'Three gates',
+      init: () => ({ g: [0, 0, 1], rx: 0, st: -1, runs: 0, line: '', say: 'An interrupt calls your handler by itself, but only through three gates. This is how they are after a reset: two are closed. Let a byte arrive.' }),
+      view: s => ({ pic: gates(s.g, s.st), say: s.say, line: s.line || 'RXNE = ' + s.rx + ';',
+        ctl: '<span class="lab">Open or close a gate (white is open)</span>' + row(btn('gate', 'RXNEIE', '', { v: 0, pressed: !!s.g[0] }), btn('gate', 'NVIC', '', { v: 1, pressed: !!s.g[1] }), btn('gate', 'PRIMASK', '', { v: 2, pressed: !!s.g[2] })) + row(btn('byte', 'A byte arrives', 'w', { off: !!s.rx }), btn('reset', 'Start again')),
+        low: `<section><h2>Who holds which gate</h2><ul><li><b>RXNEIE</b> is a bit in the USART’s register CR1: “ask for an interrupt when RXNE is 1”.</li><li><b>NVIC</b> is the CPU’s interrupt controller. It has a switch for every interrupt of the chip, all off after a reset.</li><li><b>PRIMASK</b> is a bit in the CPU itself: 1 blocks (almost) everything. It’s 0 after a reset, so this gate starts open.</li></ul></section><section><h2>Handler runs so far: ${s.runs}</h2><p>A request isn’t lost at a closed gate. It waits there, and goes on when you open it. Try it: let a byte arrive first, then open the gates.</p><p>But RDR has room for only one byte. If you open the gate too late, others are lost.</p></section>` }),
+      on: {
+        gate(s, i) {
+          s.g[i] ^= 1; s.line = [`RXNEIE = ${s.g[0]};`, s.g[1] ? 'NVIC_EnableIRQ(USART2_IRQn);' : 'NVIC_DisableIRQ(USART2_IRQn);', s.g[2] ? '__enable_irq();' : '__disable_irq();'][i];
+          s.say = `The gate ${['RXNEIE', 'NVIC', 'PRIMASK'][i]} is now ${s.g[i] ? 'open' : 'closed'}.` + (s.g.every(x => x) ? ' All three are open. Let a byte arrive.' : ''); deliver(s);
+        },
+        byte(s) { s.rx = 1; s.line = ''; deliver(s); if (s.st === 3) s.line = 'byte = (uint8_t)USART2->RDR;'; }
+      } },
+    { id: 'line', name: 'A line',
+      init: () => ({ l: newLine(), e: 0, last: null, r: '–', say: 'The main loop gets single bytes and has to build a line from them. Type something, make a typo, erase it, press Enter.' }),
+      view: s => ({ pic: fit(cap(s.l.done ? 'The finished line' : 'The line so far'), lineRow(s.l.text), table('the byte that arrived', [['value', s.last === null ? '–' : `${hex(s.last)} ${s.last > 32 && s.last < 127 ? chr(s.last) : ''}`], ['what happened', s.r]])),
+        say: s.say, line: s.last === null ? 'c = uart_getc();' : `c = ${hex(s.last)};`,
+        ctl: '<div class="nums">' + [...'ledonx'].map(c => btn('key', c, '', { v: c.charCodeAt(0) })).join('') + btn('key', '⌫', '', { v: 127 }) + btn('enter', '⏎', '') + '</div>' + '<span class="lab">This terminal’s Enter sends</span>' + pick('mode', ENTERS, s.e) + row(btn('reset', 'Start again')),
+        low: `<section><h2>Every key is just a byte</h2><p>Enter and Backspace are bytes like all others. Nothing happens by itself: your code has to end the line, or remove a character.</p><ul><li><b>Enter</b> is <code>\\r</code> (0x0D), <code>\\n</code> (0x0A) or both, depending on the terminal.</li><li><b>Backspace</b> is 0x08 or 0x7F, also depending on the terminal.</li></ul></section><section><h2>Too long</h2><p>This line has room for ${MAX} characters, to fit on the screen. The one in the exercise has room for 32. Fill it up and type one more: it must be refused, or it would land on the variable behind the text.</p></section>` }),
+      on: {
+        key(s, c) {
+          if (s.l.done) { s.l.text = ''; s.l.done = false; }
+          s.last = c; s.r = add(s.l, c); const n = s.l.text.length;
+          s.say = s.r === 'ADDED' ? `${chr(c)} is a printable character: it goes to the end of the line, and len is now ${n}.` : s.r === 'ERASED' ? `Backspace is a byte too: 0x7F. The code takes the last character away, and len goes back to ${n}.` : c === 127 ? 'Backspace on an empty line: there’s nothing to remove, so ignore it. Without that check, len would go below 0.' : `The line is full. ${chr(c)} is refused, and the program remembers that the line was too long.`;
+        },
+        enter(s) {
+          if (s.l.done) { s.l.text = ''; s.l.done = false; }
+          const [a, b] = ENTER[s.e], t = s.l.text; s.last = a; s.r = add(s.l, a);
+          s.say = `${ENTERS[s.e].slice(0, 2)} (${hex(a)}) ends the line: “${t}” is complete.`;
+          if (b) { s.last = b; s.r = add(s.l, b); s.say = `Two bytes for one Enter. \\r ends the line: “${t}” is complete. The \\n right behind it belongs to the same Enter, so it’s ignored.`; }
+        },
+        mode(s, i) { s.e = i; s.l.cr = false; s.say = `This terminal sends ${ENTERS[i]} for Enter` + (i === 2 ? ': two bytes. Type a letter, then press Enter.' : '. Type a letter, then press Enter.'); }
+      } }
+  ] },
+
+  Kit.code({ lines: SRC, steps: STEPS, means, pic: codePic,
+    intro: 'A water level sensor sends $47*, and an interrupt catches each character. Run it line by line, or tap a line to see what it means.',
+    low: `<section><h2>Two sides, one flag</h2><p>The coral bar is the handler, the blue one is the main loop. They never call each other. They only share <code>byte</code> and <code>fresh</code>. The bars count lines of code, not time.</p><ul><li>The <b>handler</b> takes the byte out of the hardware, and raises a flag. Three lines, then it’s gone.</li><li>The <b>main loop</b> looks at the flag when it has time, and thinks about what the byte means.</li></ul><p>There’s room for one byte in between. If the main loop needs longer than 87 µs for a round, the next byte overwrites it. That’s what the ring is for.</p></section>
+<section><h2>What’s pretended</h2><p>This runs on your laptop, not on the chip. <code>example.h</code> plays the USART and calls the handler. The register and bit names are ST’s, and <code>example.c</code> also compiles against ST’s own header. The example leaves out the clock, the pin and lost bytes.</p></section>
+<section><h2>Play with it on the laptop</h2><p>This is <code>example.c</code> in <code>stm32/03-uart-rx</code>. Run it there with <code>make example</code>, then change it:</p>
+<details><summary>Delete the line with NVIC_EnableIRQ. What happens?</summary><p>The handler never runs. The first byte stays in RDR, the others are lost, and main waits for a * that never comes. The pretend chip stops with a message. A real chip would wait forever.</p></details>
+<details><summary>Delete the line that reads RDR. What happens?</summary><p>RXNE stays 1, so the interrupt comes back at once, again and again. The pretend chip stops after 1000 calls. See “Break it”.</p></details>
+<details><summary>In example.h, change the text to "3*$47*". What’s printed?</summary><p>“level 3 cm”. The receiver was switched on in the middle of a message, and take() believes any * . How would you make it wait for a $ first?</p></details></section>` }),
+
+  { id: 'break-it', name: 'Break it', steps: [
+    { id: 'storm', name: 'Flag stays up',
+      init: () => ({ m: 1, t: 0 }),
+      view: s => ({ pic: stormPic(s), say: stormSay(s), line: s.m === 2 ? `RXNE = ${+(s.t >= 2 && s.t < 6)};  ORE = ${+(s.t >= 4)};` : `RXNE = ${+(s.m ? s.t >= 2 : s.t === 2 || s.t === 7)};`,
+        ctl: pick('mode', STORM.map(m => m.name), s.m) + row(btn('go', 'Next moment', 'go', { off: s.t === SPAN }), btn('again', 'Start again')),
+        low: `<section><h2>The handler</h2>${prog(HANDLER, -1, s.m === 1 ? [CUT] : [])}<p>${s.m === 2 ? 'It clears RXNE by reading RDR. But ORE, the overrun flag, asks for the same interrupt, and reading RDR doesn’t clear it. What does? Look it up in <code>uart_rx.h</code>.' : 'The interrupt isn’t a single event. The USART keeps asking as long as the flag is 1. So every handler has to clear what called it.'}</p><p>The picture isn’t to scale: a real handler is much shorter than a byte, so it comes back even more often.</p></section><section><h2>What you’d notice</h2><p>The board seems to hang: the prompt doesn’t answer, and nothing in the main loop happens any more. ${s.m === 2 ? 'It works for hours, until the first byte is lost.' : 'It happens at the very first key you press.'}</p><p>Stop it in the debugger a few times, and you’ll always find it in the handler.</p><p>This was measured on an emulated Cortex-M7, with a timer instead of the USART: the handler ran 100 000 times in a row, and the main loop didn’t get one turn.</p></section>` }),
+      on: { mode(s, m) { s.m = m; s.t = 0; }, go(s) { s.t++; }, again(s) { s.t = 0; } } },
+    { id: 'poll', name: 'No interrupt',
+      init: () => ({ n: 3 }),
+      view(s) {
+        const lost = Math.max(0, s.n - 1);
+        return { pic: pollPic(s.n), line: `ORE = ${lost ? 1 : 0};`,
+          say: s.n === 0 ? 'The main loop looks at RXNE all the time, so it gets every byte. But it can’t do anything else.' : lost ? `${s.n} bytes finish while the main loop is busy. RDR keeps the first one, H. The other${lost > 1 ? ` ${lost} find` : ' one finds'} it full and ${lost > 1 ? 'are' : 'is'} lost. Main gets “${got(s.n)}”.` : 'One byte finishes while the main loop is busy. It waits in RDR. Nothing is lost, but it was close.',
+          ctl: slider('n', 0, 5) + row(btn('reset', 'Start again')),
+          sliders: { n: { value: s.n, label: s.n ? `Busy for ${s.n + .5} bytes (${Math.round((s.n + .5) * 1e4 / 115.2)} µs)` : 'Never busy' } },
+          low: `<section><h2>The code</h2>${prog(['for (;;) {', '    other_work();', '    if (USART2->ISR', '        & USART_ISR_RXNE_RXFNE) {', '        c = (char)USART2->RDR;', '    }', '}'])}<p>Asking again and again is called <b>polling</b>. It works as long as one round takes less than a byte: 87 µs.</p></section><section><h2>Overrun</h2><p>When a byte is complete and RDR is still full, that’s an <b>overrun</b>. The USART sets the flag ORE. The byte in RDR survives, and the new one is lost.</p><p>You’d notice missing letters, and only when the main loop has much to do. Printing a line, or writing to flash, is enough.</p><p>ST’s manual for a sister chip, the STM32F412, says so: RDR isn’t lost, and what arrives after it is. For your chip, look it up in RM0468, “Overrun error”. It hasn’t been tried on a board here.</p></section>` };
+      },
+      on: { n(s, v) { s.n = v; } } },
+    { id: 'name', name: 'Wrong name',
+      init: () => ({ bad: 1, hit: 0 }),
+      view: s => ({ pic: vector(s), line: `void ${NAMES[s.bad]}(void)`,
+        say: !s.hit ? s.bad ? 'One letter is missing in the name. It compiles without a warning. Let a byte arrive.' : 'The name is right, so the table holds your function. Let a byte arrive.' : s.bad ? 'The CPU looks in entry 55 and finds Default_Handler: an empty endless loop. The main loop never runs again.' : 'The CPU looks in entry 55, finds your handler and runs it. Then the main loop goes on.',
+        ctl: pick('bad', ['Right name', 'One letter missing'], s.bad) + row(btn('byte', 'A byte arrives', 'w', { off: !!s.hit }), btn('again', 'Start again')),
+        low: `<section><h2>How the CPU finds your function</h2><p>A table at the start of the flash holds one address per interrupt: the <b>vector table</b>. USART3 is interrupt 39, and the first 16 entries belong to the CPU itself, so it’s entry 55.</p><p>In <code>common/startup.c</code>, every entry starts as <code>Default_Handler</code>. If one of your functions has exactly the right name, the linker puts it in instead.</p></section><section><h2>What you’d notice</h2><p>The board hangs at the first byte. In the debugger, it sits in <code>Default_Handler</code>, and <code>g_unhandled_vector</code> tells you who called: 55.</p><p>The compiler can’t know that you meant a handler. It sees a function that nobody calls. That was checked by building the exercise with this typo: no warning.</p></section>` }),
+      on: { bad(s, v) { s.bad = v; s.hit = 0; }, byte(s) { s.hit = 1; }, again(s) { s.hit = 0; } } },
+    { id: 'print', name: 'Print in it',
+      init: () => ({ n: 3 }),
+      view(s) {
+        const r = chatty(s.n);
+        return { pic: fit(lanes({ to: r.T, h: 46, rows: [
+            { name: 'wire', kind: 'write', run: r.kept.flatMap((k, i) => k ? [[i, i + .92, 'ABCDEFGH'[i]]] : []), broken: r.kept.flatMap((k, i) => k ? [] : [[i, i + .92, 'ABCDEFGH'[i]]]) },
+            { name: 'handler', kind: 'write', run: r.runs.map(([a, b]) => [a, Math.min(b, r.T) - .08, '']) },
+            { name: 'main', kind: 'read', run: mainTime(r) }] })),
+          line: s.n ? `uart_puts("${'got A!..'.slice(0, s.n)}");` : 'rb_put(&g_rx, c);',
+          say: s.n === 0 ? 'The handler only stores the byte. That’s so short that you can hardly see it, and the main loop has nearly all the time.' : s.n === 1 ? 'Sending one character takes as long as receiving one. Nothing is lost yet, but the main loop gets no time at all.' : `The handler sends ${s.n} characters for each byte. That takes ${s.n * 87} µs, and ${s.n} new bytes arrive meanwhile. ${r.lost} of these 8 are lost.`,
+          ctl: slider('n', 0, 6) + row(btn('reset', 'Start again')),
+          sliders: { n: { value: s.n, label: `The handler prints ${s.n} character${s.n === 1 ? '' : 's'}` } },
+          low: `<section><h2>Why it’s so tempting</h2><p>You want to see whether the interrupt works, so you print something in it. With slow typing, it even works. When you paste a line, letters are missing.</p><p><code>uart_putc</code> waits until there’s room for the next character. At 115200 baud, that’s 87 µs for each one: more than 5000 clock ticks at 64 MHz.</p></section><section><h2>The rule</h2><p>In a handler: take the data, store it, leave. The main loop does everything that takes time.</p><p>Simplified: the first two characters go out a little faster, because the sending side has room for them.</p></section>` };
+      },
+      on: { n(s, v) { s.n = v; } } }
+  ] },
+
+  { id: 'at-work', name: 'At work',
+    init: () => ({ b: 7, baud: 1, ring: 2 }),
+    view(s) {
+      const t = BUSY[s.b], slots = SLOTS[s.ring], r = load(t, BAUD[s.baud], slots), to = t * 1.25, full = Math.min(r.full, t), one = r.n <= 10;
+      const ticks = [[0, '0'], [t, ms(t)]]; if (r.lost && r.full > to * .15 && r.full < t - to * .2) ticks.splice(1, 0, [r.full, ms(r.full)]);
+      return {
+        pic: fit(lanes({ to, h: 48, ticks, rows: [
+          { name: 'wire', kind: 'write', run: one ? [...Array(r.n).keys()].map(k => [k * r.byte, (k + .9) * r.byte, '']) : [[0, t, `${r.n} bytes`]] },
+          { name: slots ? 'ring' : 'RDR', run: r.n ? [[r.byte, r.lost ? full : t, label('filling', r.byte, r.lost ? full : t, to)]] : [], broken: r.lost ? [[full, t, label(`${r.lost} lost`, full, t, to)]] : [] },
+          { name: 'main', kind: 'read', run: [[0, t, 'busy'], [t, to, label('reads', t, to, to)]] }] })),
+        say: `In ${ms(t)}, ${r.n} byte${r.n === 1 ? '' : 's'} arrive. ` + (slots ? `The ring holds ${r.room}` : 'Without a ring, only RDR holds one') + (r.lost ? ` and is full after ${ms(r.full)}. ${r.lost} ${r.lost === 1 ? 'is' : 'are'} lost.` : ', so nothing is lost.'),
+        ctl: slider('busy', 0, BUSY.length - 1) + '<span class="lab">Baud rate</span>' + pick('baud', BAUDS, s.baud) + '<span class="lab">Slots in the ring</span>' + pick('ring', ['None', '16', '64', '256'], s.ring),
+        sliders: { busy: { value: s.b, label: `Main loop busy for ${ms(t)}` } },
+        low: `<section><h2>A GPS receiver and a display</h2><p>The receiver sends its position in long bursts. Meanwhile the main loop redraws a display, and can’t look at the serial port. How big must the ring be?</p><ul><li>One byte is 10 bits: 10 / ${BAUD[s.baud]} s = <b>${r.byte < 1 ? (r.byte * 1000).toFixed(r.byte < .02 ? 0 : 1) + ' µs' : r.byte.toFixed(2) + ' ms'}</b>.</li><li>In ${ms(t)}, that’s <b>${r.n}</b> bytes.</li><li>One slot stays empty, so you need at least ${r.n + 1} slots. The next power of 2 is <b>${r.need}</b>.</li></ul></section><section><h2>What to take with you</h2><p>The ring doesn’t need to hold a whole message. It needs to hold what arrives during the <b>longest</b> time in which the main loop doesn’t look. That’s a number you should know for every device you build.</p><p>Here the sender never pauses, and a byte starts just when the main loop gets busy. Real designs add some room on top.</p><p>Use “None” to find out how long a main loop may be busy without an interrupt.</p></section>`
+      };
+    },
+    on: { busy(s, v) { s.b = v; }, baud(s, v) { s.baud = v; }, ring(s, v) { s.ring = v; } } },
+
+  { id: 'your-turn', name: 'Your turn', steps: [
+    Kit.quiz({
+      ask() { const kind = rnd(ASK.length); return { kind, ...ASK[kind]() }; },
+      pic: (q, z) => PIC[q.kind](q, z),
+      why: q => WHY[q.kind](q),
+      ready: '<p>Then go to “Write it”, above. You already know every rule it needs.</p></section><section><h2>If you’re stuck</h2><p>The questions are about the wire, the gates, overrun, single keys, Enter, and the size of the ring. Each has its picture in “See it”, “Break it” or “At work”.</p>'
+    }),
+    Kit.write({ tasks: TASKS, run: [['On the laptop, terminal 1', ['picocom -b 115200 /dev/ttyACM0']], ['Terminal 2', ['cd ~/microzed-linux/practice', 'cd stm32/03-uart-rx', 'make flash']]],
+      intro: 'Leave this terminal open. The board prints its results here. Write your code in <code>exercise.c</code>, then run <code>make flash</code> in the second terminal. It builds your code and writes it to the board, and the checks print PASS or FAIL in terminal 1.',
+      after: 'When the board asks, type <code>hello</code> and press Enter. That goes through your own interrupt. Then try the command <code>busy</code>, and keep typing during it. When all checks pass, <code>make diff</code> compares your code with the model solution.',
+      low: `<section><h2>What’s different from the example</h2><ul><li>It’s <b>USART3</b>, the one that goes to your laptop. <code>uart_init()</code> has already set it up, so you only add the interrupt.</li><li>The handler puts each byte in a <b>ring</b>, not in a single variable.</li><li>It also has to handle <b>ORE</b>. The example doesn’t.</li><li>The main loop builds a <b>line of text</b> instead of a number.</li></ul><h2>New in the header</h2><ul><li><code>line_result_t</code> is an <b>enum</b>: a list of names for the numbers 0, 1, 2 and 3.</li><li><code>'\\0'</code> is the byte 0. It marks the end of a text in C, so the array needs one place more: <code>LINE_MAX + 1</code>.</li></ul><p>Nobody has run this exercise on a real board yet. If a check fails with <code>make flash-solution</code> too, the mistake is in the kit.</p></section>` })
+  ] }
+] });
+}
+</script>
+</body>
+</html>
