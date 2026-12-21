@@ -86,6 +86,8 @@ In `exercise.c`:
 
 `i2c_probe` already has its outline. Fill the helpers in first; everything else uses them. The rules for errors and cleanup are in `i2c.h`.
 
+Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
+
 ## Run
 
 Terminal 1 (laptop):

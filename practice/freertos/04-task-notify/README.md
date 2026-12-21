@@ -37,9 +37,11 @@ This exercise makes the lost-event problem visible. Every 5th ISR call raises **
 
 The starter works with a binary semaphore. Run it first and watch the counters drift apart. Then follow TODO 1 to 5:
 
-- Replace the semaphore handle with a `TaskHandle_t`, filled in by `xTaskCreate(..., &g_event_task_handle)`.
-- In the ISR: `vTaskNotifyGiveFromISR(g_event_task_handle, higher_priority_task_woken)`.
-- In the task: `pending_events = ulTaskNotifyTake(pdTRUE, portMAX_DELAY)`.
+- Replace the semaphore handle with a handle to the event task.
+- In the ISR: notify that task instead of giving the semaphore.
+- In the task: wait for notifications, and use the count you get.
+
+Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
 
 ## Build and run
 

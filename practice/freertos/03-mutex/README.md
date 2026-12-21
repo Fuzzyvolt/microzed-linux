@@ -40,8 +40,10 @@ Rule of thumb: **mutex for protecting a resource, binary semaphore or task notif
 ## What to write
 
 1. Run the starter **as it is** and look at the garbled output.
-2. TODO 1 to 4: declare the mutex, create it in `main()` with `xSemaphoreCreateMutex()`, take it in `uart_lock()` and give it in `uart_unlock()`.
+2. TODO 1 to 4: declare the mutex, create it in `main()`, take it in `uart_lock()` and give it back in `uart_unlock()`.
 3. TODO 5: print the inherited priority note.
+
+Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
 
 ## Build and run
 

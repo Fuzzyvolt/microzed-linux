@@ -63,9 +63,11 @@ Calling the port's real `portYIELD_FROM_ISR()` from the tick hook would call `vP
 
 In `exercise.c`:
 
-1. `main()`: create the queue with `xQueueCreate(ADC_QUEUE_LENGTH, sizeof(adc_sample_t))`.
-2. The ISR: send with `xQueueSendFromISR()`, count `errQUEUE_FULL`, end with `simulated_yield_from_isr()`.
-3. The task: block on `xQueueReceive(..., portMAX_DELAY)`, detect gaps in `sequence_number`, print each sample, and run the slow job every 20 samples.
+1. `main()`: create the queue.
+2. The ISR: send the sample, count the ones that don't fit, ask for a task switch if one is needed.
+3. The task: sleep until a sample arrives, detect gaps in `sequence_number`, print each sample, and run the slow job every 20 samples.
+
+Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
 
 ## Build and run
 

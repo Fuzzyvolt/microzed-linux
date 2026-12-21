@@ -10,6 +10,8 @@
  * Step 2: fill in the TODOs to protect the UART with a mutex. Run again.
  *
  * Build and run:   make EX=03-mutex run
+ *
+ * Stuck? HINTS.md: a nudge for each part, then the steps.
  */
 
 #include <stdint.h>
@@ -30,8 +32,7 @@
 #define ALARM_PERIOD_MS            75
 #define UART_CHARACTER_TICKS       1
 
-/* TODO 1: declare the mutex handle here:
- *     static SemaphoreHandle_t g_uart_mutex = NULL;          */
+/* TODO 1: a handle for the mutex. */
 
 /* ---- The pretend UART driver ---- */
 
@@ -53,14 +54,12 @@ static void uart_send_string( const char * text )
 
 static void uart_lock( void )
 {
-    /* TODO 2: take the mutex, waiting as long as needed:
-     *     xSemaphoreTake( g_uart_mutex, portMAX_DELAY );          */
+    /* TODO 2: take the mutex, for as long as that takes. */
 }
 
 static void uart_unlock( void )
 {
-    /* TODO 3: give the mutex back:
-     *     xSemaphoreGive( g_uart_mutex );                         */
+    /* TODO 3: give the mutex back. */
 }
 
 /* ---- Tasks ---- */
@@ -84,9 +83,8 @@ void status_task( void * parameters )
         uart_send_string( line );
 
         /* TODO 5 (after the mutex works): while still holding the lock,
-         * read our own priority with uxTaskPriorityGet( NULL ). If it is
-         * not STATUS_TASK_PRIORITY, send a short note such as
-         * "  ^ sent at priority 3 (inherited)\n". */
+         *         find out whether we inherited a higher priority. If so, send
+         *         a short note such as "  ^ sent at priority 3 (inherited)\n". */
 
         uart_unlock();
 
@@ -122,9 +120,8 @@ int main( void )
 {
     helpers_init();
 
-    /* TODO 4: create the mutex BEFORE the tasks that use it:
-     *     g_uart_mutex = xSemaphoreCreateMutex();
-     *     configASSERT( g_uart_mutex != NULL );                   */
+    /* TODO 4: create the mutex and check the result. Why here, before the
+     *         tasks? */
 
     BaseType_t result = pdFAIL;
 

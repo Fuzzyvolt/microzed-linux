@@ -46,9 +46,11 @@ Why "misc": a misc device is a normal character device with major 10. `misc_regi
 
 ## What to write
 
-In `practice.c`, the bodies of `practice_read()` and `practice_write()` (TODO 1-5 and 1-4). Registration and the file_operations table are given.
+In `practice.c`, the bodies of `practice_read()` and `practice_write()`. Registration and the file_operations table are given.
 
 Model solution: `solution/practice.c` (with its own `solution/Makefile`).
+
+Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
 
 ## Build and run
 

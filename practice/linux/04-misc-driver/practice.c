@@ -12,6 +12,8 @@
  * It compiles and loads as it is: read returns 0 (empty), write returns
  * -EINVAL. Fill in the TODOs, then run test.sh on the board.
  * Compare when done: diff -u practice.c solution/practice.c
+ *
+ * Stuck? HINTS.md: a nudge for each part, then the steps.
  */
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
@@ -31,14 +33,11 @@ static ssize_t practice_read(struct file *file, char __user *ubuf,
 			     size_t count, loff_t *ppos)
 {
 	/*
-	 * TODO 1: take practice_lock with mutex_lock_interruptible()
-	 *         (return -ERESTARTSYS if it fails). Unlock on EVERY way out.
-	 * TODO 2: if *ppos is at or past practice_len, return 0 (end of file).
-	 * TODO 3: bytes to copy = the smaller of count and (practice_len - *ppos).
-	 *         Do the subtraction only after the check in TODO 2. Why?
-	 * TODO 4: copy_to_user(ubuf, practice_buf + *ppos, n).
-	 *         It returns the number of bytes NOT copied: not 0 -> -EFAULT.
-	 * TODO 5: advance *ppos by n, return n.
+	 * TODO: copy stored bytes from *ppos to user space, at most count,
+	 *       and move *ppos. Return how many, or 0 at the end.
+	 *       -ERESTARTSYS if a signal interrupts the wait for the lock,
+	 *       -EFAULT for a bad user pointer. Unlock on EVERY way out.
+	 *       Which check must come before practice_len - *ppos?
 	 */
 	return 0;
 }
@@ -47,16 +46,10 @@ static ssize_t practice_write(struct file *file, const char __user *ubuf,
 			      size_t count, loff_t *ppos)
 {
 	/*
-	 * TODO 1: take the lock (as in read).
-	 * TODO 2: free space = PRACTICE_BUF_SIZE - *ppos (careful if *ppos
-	 *         is already >= PRACTICE_BUF_SIZE). If count > space:
-	 *         pr_info() a message and return -ENOSPC.
-	 * TODO 3: copy_from_user(practice_buf + *ppos, ubuf, count);
-	 *         not 0 -> -EFAULT.
-	 * TODO 4: practice_len = *ppos + count; advance *ppos; return count.
-	 *         Not 0: why does "echo hi > /dev/practice" hang if write
-	 *         returns 0?
-	 * Never call write() or vfs_write() from in here.
+	 * TODO: store count bytes at *ppos and move *ppos. The data now ends
+	 *       where this write ended. Does not fit: store nothing, log a
+	 *       message, return -ENOSPC. Other errors as in read.
+	 *       Why does "echo hi > /dev/practice" hang if you return 0?
 	 */
 	return -EINVAL;
 }

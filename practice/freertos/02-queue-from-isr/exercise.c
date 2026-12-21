@@ -12,6 +12,8 @@
  * This file compiles and runs as it is, but nothing is sent or received yet.
  * Fill in the TODOs in order (main first, then the ISR, then the task).
  * Build and run:   make EX=02-queue-from-isr run
+ *
+ * Stuck? HINTS.md: a nudge for each part, then the steps.
  */
 
 #include <stdint.h>
@@ -62,15 +64,14 @@ void adc_conversion_complete_isr( void )
 
     g_next_sequence_number = g_next_sequence_number + 1;
 
-    /* TODO 2: declare   BaseType_t higher_priority_task_woken = pdFALSE;
-     *         and send the sample with xQueueSendFromISR( queue, &item, &woken ). */
+    /* TODO 2: send the sample to the queue. You are in an ISR: which
+     *         version of the send function, and what is its third argument? */
 
-    /* TODO 3: if the send returned errQUEUE_FULL, add 1 to g_dropped_samples. */
+    /* TODO 3: the queue may be full. Count what you lose. */
 
-    /* TODO 4: end the ISR with
-     *             simulated_yield_from_isr( higher_priority_task_woken );
-     *         (on a Cortex-M: portYIELD_FROM_ISR( higher_priority_task_woken );
-     *          README.md explains the difference). */
+    /* TODO 4: end the ISR by asking for a task switch if one is needed
+     *         (simulated_yield_from_isr here; README.md explains the
+     *         difference from a Cortex-M). */
 
     ( void ) sample;   /* placeholder: delete when TODO 2 uses `sample` */
 }
@@ -84,21 +85,16 @@ void adc_processing_task( void * parameters )
 
     for( ; ; )
     {
-        /* TODO 5: block on xQueueReceive( g_adc_queue, &sample, portMAX_DELAY ).
-         *         Check that it returned pdPASS. */
+        /* TODO 5: sleep until a sample arrives, and check that you got one. */
 
-        /* TODO 6: if sample.sequence_number is not expected_sequence_number,
-         *         log a GAP line with the number of missing samples and
-         *         the value of g_dropped_samples. Then set
-         *         expected_sequence_number = sample.sequence_number + 1. */
+        /* TODO 6: notice lost samples: log how many are missing and the
+         *         ISR's drop counter (the GAP line in README.md). */
 
-        /* TODO 7: log the sample: number, value, how long it waited
-         *         (xTaskGetTickCount() - sample.tick_taken) and
-         *         uxQueueMessagesWaiting( g_adc_queue ). */
+        /* TODO 7: log the sample, how long it waited in the queue, and how
+         *         many more are waiting. */
 
-        /* TODO 8: count samples_processed; every SLOW_JOB_EVERY_N_SAMPLES
-         *         samples, log "slow job" and busy_wait_ticks() for
-         *         SLOW_JOB_MS. */
+        /* TODO 8: every SLOW_JOB_EVERY_N_SAMPLES samples, do a slow job that
+         *         keeps the CPU for SLOW_JOB_MS, and log it. */
 
         /* Placeholders: delete when you write TODO 5-8. */
         ( void ) expected_sequence_number;
@@ -111,12 +107,8 @@ int main( void )
 {
     helpers_init();
 
-    /* TODO 1: create the queue:
-     *     g_adc_queue = xQueueCreate( ADC_QUEUE_LENGTH, sizeof( adc_sample_t ) );
-     *     configASSERT( g_adc_queue != NULL );
-     * It must exist before the ISR starts. (Try sending from the ISR before
-     * you create the queue: the kernel's configASSERT stops the program and
-     * prints the file and line.) */
+    /* TODO 1: create the queue: ADC_QUEUE_LENGTH samples. Check the result.
+     *         Why must it exist before the ISR starts? */
 
     BaseType_t result = xTaskCreate( adc_processing_task,
                                      "PROC",

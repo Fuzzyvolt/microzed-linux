@@ -1,6 +1,8 @@
 /*
  * Project 03 - UART receive interrupt, ring buffer, line editor.
  * Your code goes here. Read uart_rx.h and README.md first.
+ *
+ * Stuck? HINTS.md: a nudge for each part, then the steps.
  */
 #include "uart_rx.h"
 
@@ -8,14 +10,13 @@
 
 void rb_init(rx_buffer_t *rb)
 {
-    /* TODO: empty: head = tail = 0 */
+    /* TODO: your kata 01 code. */
     (void)rb;
 }
 
 bool rb_put(rx_buffer_t *rb, uint8_t byte)
 {
-    /* TODO (kata 01): next = (head + 1) % RX_SIZE; full if next == tail;
-     *       store the byte at head FIRST, then publish head = next. */
+    /* TODO: your kata 01 code, with RX_SIZE slots. */
     (void)rb;
     (void)byte;
     return false;
@@ -23,7 +24,7 @@ bool rb_put(rx_buffer_t *rb, uint8_t byte)
 
 bool rb_get(rx_buffer_t *rb, uint8_t *out)
 {
-    /* TODO (kata 01): empty if head == tail; *out = data[tail]; tail = next. */
+    /* TODO: your kata 01 code. */
     (void)rb;
     (void)out;
     return false;
@@ -37,27 +38,21 @@ volatile uint32_t g_rx_overruns;
 
 void uart_rx_irq_init(void)
 {
-    /* TODO:
-     *   rb_init(&g_rx), both counters = 0
-     *   USART3->CR1 |= USART_CR1_RXNEIE_RXFNEIE
-     *   NVIC_EnableIRQ(USART3_IRQn)
-     */
+    /* TODO: empty ring, counters at 0, and the interrupt switched on.
+     *       It has to be enabled in two places. The USART is already running:
+     *       don't lose its other settings. */
 }
 
 void USART3_IRQHandler(void)
 {
-    /* TODO:
-     *   if ISR has ORE: count it in g_rx_overruns, clear it (ICR = USART_ICR_ORECF)
-     *   while ISR has RXNE:
-     *       byte = (uint8_t)USART3->RDR        (reading clears RXNE)
-     *       if rb_put fails: count it in g_rx_dropped
-     * Forgetting to clear ORE: the interrupt fires again at once, forever.
-     */
+    /* TODO: move every waiting byte into the ring. Count the bytes the ring
+     *       refuses (g_rx_dropped) and the overruns (g_rx_overruns).
+     *       What brings the CPU straight back here if you forget it? */
 }
 
 int uart_getc(void)
 {
-    /* TODO: if rb_get(&g_rx, &byte) gives a byte, return it, else -1 */
+    /* TODO: the next byte, or -1 if there is none. */
     return -1;
 }
 
@@ -65,27 +60,21 @@ int uart_getc(void)
 
 void line_init(line_t *line)
 {
-    /* TODO: line_clear(line), and last_was_cr = false */
+    /* TODO: an empty line, before the first character ever. */
     (void)line;
 }
 
 void line_clear(line_t *line)
 {
-    /* TODO: len = 0, text[0] = '\0', overflow = false. Leave last_was_cr alone. */
+    /* TODO: ready for the next line. Leave last_was_cr alone: why? */
     (void)line;
 }
 
 line_result_t line_add(line_t *line, char c)
 {
-    /* TODO, in this order:
-     *   was_cr = line->last_was_cr;  line->last_was_cr = (c == '\r')
-     *   '\n' right after '\r'         -> IGNORED (same Enter)
-     *   '\r' or '\n'                  -> text[len] = '\0'; DONE
-     *   0x08 or 0x7F (backspace/DEL)  -> remove the last char: ERASED, or IGNORED if empty
-     *   not 0x20..0x7E                -> IGNORED
-     *   line full (len == LINE_MAX)   -> overflow = true; IGNORED
-     *   otherwise                     -> text[len++] = c; text[len] = '\0'; ADDED
-     */
+    /* TODO: the rules are with line_result_t in uart_rx.h. text must stay
+     *       '\0'-terminated, and a character that isn't printable must not
+     *       set overflow. */
     (void)line;
     (void)c;
     return LINE_IGNORED;

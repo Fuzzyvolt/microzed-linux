@@ -5,6 +5,8 @@
  * Every register name used below is defined in ST's stm32h735xx.h, for
  * example RCC_AHB4ENR_GPIOCEN or SysTick_CTRL_ENABLE_Msk. In VSCodium with
  * clangd, Ctrl+click a name to see its definition.
+ *
+ * Stuck? HINTS.md: a nudge for each part, then the steps.
  */
 #include "blinky.h"
 
@@ -12,28 +14,21 @@
 
 void led_init(void)
 {
-    /* TODO:
-     *   1. RCC->AHB4ENR |= RCC_AHB4ENR_GPIOCEN, then read it back once
-     *      ((void)RCC->AHB4ENR) so the clock is running before step 2
-     *   2. both LEDs OFF first: pins 2 and 3 HIGH, with one write to GPIOC->BSRR
-     *   3. GPIOC->MODER: for pins 2 and 3, clear the 2-bit field, then set it
-     *      to 01 (output). Read MODER once, change the copy, write it once.
-     *      Leave every other pin's bits alone.
-     */
+    /* TODO: both LED pins become outputs, with the LEDs off from the first
+     *       moment (no flash). Every other pin of port C keeps its settings.
+     *       A peripheral ignores you until its clock runs. */
 }
 
 void led_set(led_t led, bool on)
 {
-    /* TODO: pin = LED_GREEN_PIN or LED_RED_PIN.
-     *       on  -> pin LOW:  GPIOC->BSRR = 1 << (pin + 16)
-     *       off -> pin HIGH: GPIOC->BSRR = 1 << pin           */
+    /* TODO: one write to GPIOC->BSRR. The LEDs are active LOW. */
     (void)led;
     (void)on;
 }
 
 void led_toggle(led_t led)
 {
-    /* TODO: read GPIOC->ODR: if the pin is HIGH (LED off), turn it on, else off. */
+    /* TODO: the opposite of what the pin does now. */
     (void)led;
 }
 
@@ -43,28 +38,23 @@ volatile uint32_t g_tick_ms;
 
 void SysTick_Handler(void)
 {
-    /* TODO: add 1 to g_tick_ms */
+    /* TODO: called once per millisecond. */
 }
 
 void tick_init(void)
 {
-    /* TODO:
-     *   SysTick->LOAD = SYSCLK_HZ / 1000 - 1
-     *   SysTick->VAL  = 0                  (start counting from LOAD)
-     *   SysTick->CTRL = SysTick_CTRL_CLKSOURCE_Msk | SysTick_CTRL_TICKINT_Msk
-     *                 | SysTick_CTRL_ENABLE_Msk
-     */
+    /* TODO: SysTick_Handler runs every 1 ms, from the CPU clock (SYSCLK_HZ). */
 }
 
 uint32_t tick_ms(void)
 {
-    /* TODO: return g_tick_ms */
+    /* TODO: milliseconds since tick_init(). */
     return 0;
 }
 
 void tick_wait_ms(uint32_t ms)
 {
-    /* TODO: start = tick_ms(); wait while (uint32_t)(tick_ms() - start) < ms */
+    /* TODO: return after ms milliseconds, also across the wrap. */
     (void)ms;
 }
 
@@ -72,19 +62,14 @@ void tick_wait_ms(uint32_t ms)
 
 void every_init(every_t *timer, uint32_t period_ms)
 {
-    /* TODO: start_ms = tick_ms(), period_ms = period_ms */
+    /* TODO: first time due: one period from now. */
     (void)timer;
     (void)period_ms;
 }
 
 bool every_due(every_t *timer)
 {
-    /* TODO:
-     *   if (uint32_t)(tick_ms() - start_ms) >= period_ms:
-     *       start_ms += period_ms        (store it!)
-     *       return true
-     *   return false
-     */
+    /* TODO: true once per period, no drift, wrap-safe (kata 06). */
     (void)timer;
     return false;
 }

@@ -21,6 +21,8 @@ Do the one-time setup in the [track README](../README.md): tools, `dialout` grou
 ## What to write
 In `exercise.c`: `led_init`, `led_set`, `led_toggle`, `SysTick_Handler`, `tick_init`, `tick_ms`, `tick_wait_ms`, `every_init` and `every_due`. The registers and the timing picture are in `blinky.h`.
 
+Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
+
 ## Run
 
 Terminal 1 (laptop), the serial port, left open:

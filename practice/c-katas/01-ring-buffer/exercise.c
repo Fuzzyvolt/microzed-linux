@@ -4,6 +4,8 @@
  *
  * Build and run the tests:   make
  * Compare with the answer:   make diff   (only after you are done!)
+ *
+ * Stuck? HINTS.md: a nudge for each part, then the steps.
  */
 #include "ring_buffer.h"
 
@@ -13,26 +15,22 @@
  */
 static size_t rb_next(size_t index)
 {
-    /* TODO: index + 1, wrapping to 0 when it reaches RB_SIZE.
-     *       Use an if/else (or % RB_SIZE). */
+    /* TODO: the index after this one. The buffer is a circle of RB_SIZE slots. */
     (void)index;
     return 0;
 }
 
 void rb_init(ring_buffer_t *rb)
 {
-    /* TODO: make the buffer empty (what must head and tail be?). */
+    /* TODO: make the buffer empty. */
     (void)rb;
 }
 
 bool rb_put(ring_buffer_t *rb, uint8_t byte)
 {
-    /* TODO:
-     *   1. compute where head would go next
-     *   2. if that is tail, the buffer is full: return false
-     *   3. store the byte at the CURRENT head
-     *   4. store the new head (don't forget this step!)
-     */
+    /* TODO: store one byte, or refuse and change nothing if the buffer is full.
+     *       The main loop may run rb_get at any moment: what must be true
+     *       before it can see the new byte? */
     (void)rb;
     (void)byte;
     (void)rb_next;   /* remove this line once rb_next is used */
@@ -41,11 +39,7 @@ bool rb_put(ring_buffer_t *rb, uint8_t byte)
 
 bool rb_get(ring_buffer_t *rb, uint8_t *out)
 {
-    /* TODO:
-     *   1. if head == tail the buffer is empty: return false, don't touch *out
-     *   2. copy the byte at tail into *out
-     *   3. store the new tail
-     */
+    /* TODO: take the oldest byte, or return false and leave *out alone if empty. */
     (void)rb;
     (void)out;
     return false;
@@ -53,9 +47,7 @@ bool rb_get(ring_buffer_t *rb, uint8_t *out)
 
 size_t rb_count(const ring_buffer_t *rb)
 {
-    /* TODO: number of bytes between tail and head.
-     *       Careful when head has wrapped and is now smaller than tail:
-     *       head - tail on size_t would underflow to a huge number. */
+    /* TODO: how many bytes are waiting (0 .. RB_CAPACITY), wrapped or not. */
     (void)rb;
     return 0;
 }

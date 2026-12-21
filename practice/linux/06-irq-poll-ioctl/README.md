@@ -148,6 +148,8 @@ Probe, remove, open, the struct and the file_operations table are given. `pbtest
 
 Model solution: `solution/pbutton.c` (with its own `solution/Makefile`).
 
+Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
+
 ## Put the node on the board
 
 Same steps as exercise 05: edit a copy of the `.dtb` on the laptop, replace the file on the boot partition, reboot. Keep the original.

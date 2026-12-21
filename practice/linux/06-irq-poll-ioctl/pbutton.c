@@ -24,6 +24,8 @@
  * Compare when done: diff -u pbutton.c solution/pbutton.c
  *
  * myled_irq owns line 51 at boot. Stop it first: /etc/init.d/S30myled stop
+ *
+ * Stuck? HINTS.md: a nudge for each part, then the steps.
  */
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
@@ -87,13 +89,11 @@ static inline struct pbutton *file_to_pbutton(struct file *file)
 static irqreturn_t pbutton_hardirq(int irq, void *data)
 {
 	/*
-	 * TODO 1: struct pbutton *pb = data;
-	 *         Take the time first: u64 now = ktime_get_ns().
-	 *         Under pb->lock: count the edge (pb->edges++) and store
-	 *         the time in pb->edge_ns.
-	 *         Which spin_lock variant here? Interrupts are already off.
-	 *         Return IRQ_WAKE_THREAD (it is already there). What happens
-	 *         if you return IRQ_HANDLED instead?
+	 * TODO 1: record the time of this edge and count it.
+	 *         data is the struct pbutton. What do you do first, so that the
+	 *         time is as exact as possible? Which spin_lock variant, with
+	 *         interrupts already off? What happens if you return
+	 *         IRQ_HANDLED instead of IRQ_WAKE_THREAD?
 	 */
 	return IRQ_WAKE_THREAD;		/* run pbutton_thread() next */
 }
@@ -106,18 +106,11 @@ static irqreturn_t pbutton_hardirq(int irq, void *data)
 static irqreturn_t pbutton_thread(int irq, void *data)
 {
 	/*
-	 * TODO 2: debounce, then queue a press.
-	 *   a) Sleep READ_ONCE(pb->debounce_ms) ms with msleep() (skip if 0).
-	 *   b) level = gpiod_get_value_cansleep(pb->button).
-	 *      level < 0 or level == pb->stable: a bounce, return IRQ_HANDLED.
-	 *      Otherwise store it in pb->stable. level 0 (release): return.
-	 *   c) A press. Under pb->lock (which variant? interrupts are ON in
-	 *      a thread, and the hard handler takes the same lock):
-	 *      presses++, fill a struct pbutton_event (timestamp_ns from
-	 *      pb->edge_ns, count = presses), kfifo_put(&pb->events, ev).
-	 *      kfifo_put returns 0 when the queue is full: count pb->lost.
-	 *   d) After unlocking: wake_up_interruptible(&pb->wq), then
-	 *      dev_info() "press N" (not under the lock: printing is slow).
+	 * TODO 2: wait until the contacts have settled, then decide: bounce,
+	 *         release or press? For a press: count it, queue a struct
+	 *         pbutton_event with the time of the EDGE (a full queue counts
+	 *         as lost), wake the readers, and log it.
+	 *         Which spin_lock variant here, and what must stay outside it?
 	 */
 	return IRQ_HANDLED;
 }
@@ -136,20 +129,12 @@ static ssize_t pbutton_read(struct file *file, char __user *buf,
 			    size_t count, loff_t *ppos)
 {
 	/*
-	 * TODO 3: struct pbutton *pb = file_to_pbutton(file);
-	 *         struct pbutton_event ev[PBUTTON_READ_MAX];
-	 *   a) count smaller than one event: -EINVAL.
-	 *      max = the smaller of count / sizeof(ev[0]) and PBUTTON_READ_MAX.
-	 *   b) Loop:
-	 *      - under pb->lock: n = kfifo_out(&pb->events, ev, max)
-	 *      - n > 0: leave the loop
-	 *      - O_NONBLOCK set in file->f_flags: return -EAGAIN
-	 *      - wait_event_interruptible(pb->wq, <queue not empty>).
-	 *        Condition: !kfifo_is_empty_spinlocked(&pb->events, &pb->lock)
-	 *        Not 0 (a signal): return -ERESTARTSYS.
-	 *      Why a loop, and not one wait then one kfifo_out()?
-	 *   c) copy_to_user(buf, ev, n * sizeof(ev[0])), AFTER unlocking.
-	 *      Not 0 -> -EFAULT. Return the number of bytes.
+	 * TODO 3: return 1 to PBUTTON_READ_MAX whole events, as many as fit in
+	 *         count. Nothing queued: sleep until there is, or -EAGAIN with
+	 *         O_NONBLOCK. No room for one event: -EINVAL. A signal:
+	 *         -ERESTARTSYS. A bad pointer: -EFAULT.
+	 *         copy_to_user() may sleep: where can it not be? After a
+	 *         wake-up, can you be sure there is an event for you?
 	 */
 	return 0;
 }
@@ -157,10 +142,8 @@ static ssize_t pbutton_read(struct file *file, char __user *buf,
 static __poll_t pbutton_poll(struct file *file, poll_table *wait)
 {
 	/*
-	 * TODO 4: poll_wait(file, &pb->wq, wait) (it does not sleep),
-	 *         then EPOLLIN | EPOLLRDNORM if the queue is not empty,
-	 *         else 0.
-	 *         Without poll_wait(), when does poll() in user space wake up?
+	 * TODO 4: say whether an event is ready now, and which wait queue to
+	 *         watch. This function never sleeps.
 	 */
 	return 0;
 }
@@ -169,17 +152,10 @@ static long pbutton_ioctl(struct file *file, unsigned int cmd,
 			  unsigned long arg)
 {
 	/*
-	 * TODO 5: switch (cmd), commands in pbutton.h. void __user *uarg =
-	 *         (void __user *)arg.
-	 *   PBUTTON_IOC_GET_COUNT: copy presses, edges, lost into a struct
-	 *       pbutton_count under the lock, unlock, then copy_to_user().
-	 *   PBUTTON_IOC_RESET: under the lock, zero the three counters and
-	 *       kfifo_reset(&pb->events).
-	 *   PBUTTON_IOC_SET_DEBOUNCE: copy_from_user() a u32. More than
-	 *       PBUTTON_DEBOUNCE_MAX_MS: -EINVAL. Else WRITE_ONCE().
-	 *   PBUTTON_IOC_GET_DEBOUNCE: READ_ONCE(), copy_to_user().
-	 *   copy_*_user not 0: -EFAULT.
-	 *   default: -ENOTTY (already here).
+	 * TODO 5: the four commands in pbutton.h. arg is a user-space pointer.
+	 *         Bad pointer: -EFAULT. Debounce above PBUTTON_DEBOUNCE_MAX_MS:
+	 *         -EINVAL. RESET also empties the queue.
+	 *         Unknown command: -ENOTTY (already here).
 	 */
 	return -ENOTTY;
 }
