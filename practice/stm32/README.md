@@ -32,6 +32,8 @@ Only project 10 needs wiring (one jumper). Projects 09 and 11 both use flash sec
 
 Each project works like a kata: a header and README explain the idea, `exercise.c` has the `TODO`s, `solution.c` is the model answer. The given `main.c` runs **self-checks on the board** and prints `PASS`/`FAIL` lines over the serial port, then runs a small demo.
 
+01, 03, 05, 07 and 08 also have a lesson page in [`../visual/`](../visual/README.md), with the hints. Its program is `example.c`. It uses ST's register names, but runs on the laptop against a pretend chip (`example.h`), so you don't need the board for it: `make example` in the project's folder.
+
 See the suggested path in [`../README.md`](../README.md) for when to do each one.
 
 Everything was compiled here with `arm-none-eabi-gcc` 13.2 and no warnings, but **none of it has run on a board yet**. If a check fails with the model solution (`make flash-solution`), the bug is probably mine: paste the output.

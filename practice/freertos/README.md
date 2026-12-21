@@ -2,7 +2,7 @@
 
 Six small exercises that teach the FreeRTOS basics by writing them yourself: tasks, a queue fed by an ISR, a mutex, task notifications, periodic timing, and an event-group watchdog. They run on the Mint laptop with the official FreeRTOS **POSIX/Linux port**. No board is needed.
 
-> **Not compiled yet.** This kit was written on a Windows machine without the FreeRTOS source. It was syntax-checked against stub headers only, never built against the real kernel. If `make` fails, paste the first error and it will be fixed.
+> **Tested** with gcc 13.3 on Ubuntu 24.04 and the kernel release below: all starters and model solutions build and run, and the solutions print what the READMEs show, apart from a tick or two. Not tried on Linux Mint. If `make` fails, paste the first error and it will be fixed.
 
 ## How each exercise works
 
@@ -11,6 +11,8 @@ Each folder `0N-name/` has:
 - `README.md`: the concept with a diagram, what to write, the expected output, "Check yourself" questions and common mistakes. **Read it first.**
 - `exercise.c`: a starter that compiles and runs, with `/* TODO */` markers.
 - `solution.c`: a model answer. Compare after you have tried.
+
+01 to 04 also have a lesson page in [`../visual/`](../visual/README.md), with the hints, and `example.c`, the complete program that the page explains. New to the topic? Start there.
 
 Starters can show "unused variable" warnings until you fill in the TODOs. They are harmless.
 
@@ -87,6 +89,12 @@ Shortcut that builds and runs in one go:
 
 ```
 make EX=01-tasks run
+```
+
+Run the lesson's example for 3 seconds (01 to 04):
+
+```
+make EX=01-tasks example
 ```
 
 Run for 3 seconds only and keep the log in a file:
@@ -196,13 +204,13 @@ A difference to remember: here the "ISR" fires only on tick boundaries (1 ms res
 ```
 practice/freertos/
   README.md            this file
-  Makefile             make EX=<folder> [SOLUTION=1] [run]
+  Makefile             make EX=<folder> [SOLUTION=1] [run], or make EX=<folder> example
   FreeRTOSConfig.h     kernel configuration, every line commented
   common/
     main_helpers.h     log_line(), busy_wait_ticks(), simulated ISR API
     main_helpers.c     ... and the hook functions the kernel calls
   01-tasks/ ... 06-event-group-watchdog/
-    README.md  exercise.c  solution.c
+    README.md  exercise.c  solution.c  (01 to 04: example.c)
   build/               created by make (not in git)
 ```
 

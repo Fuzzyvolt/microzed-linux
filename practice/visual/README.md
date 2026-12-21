@@ -10,11 +10,23 @@ Interactive pages that show an idea before you write it. Open one in a browser, 
 | `state-machine.html` | C kata 07 |
 | `isr-shared-data.html` | C kata 12 |
 | `bug-hunt.html` | C kata 13 |
+| `gpio-tick.html` | STM32 01 |
+| `uart-rx.html` | STM32 03 |
+| `hardfault.html` | STM32 05 |
+| `adc-dma.html` | STM32 07 |
+| `i2c.html` | STM32 08 |
+| `tasks.html` | FreeRTOS 01 |
+| `queue-from-isr.html` | FreeRTOS 02 |
+| `mutex.html` | FreeRTOS 03 |
+| `task-notify.html` | FreeRTOS 04 |
+| `char-driver.html` | Linux 04 |
+| `device-tree.html` | Linux 05 |
+| `driver-irq.html` | Linux 06 |
 | `design.html` | the design sheet: four small pictures in the shared style |
 
 ## One page per topic
 
-The page is the whole lesson. The only other thing to open is the kata's `exercise.c`, on the laptop. Nothing has to be typed on the phone. Five parts, in this order:
+The page is the whole lesson. The only other thing to open is the exercise's starter file, on the laptop. Nothing has to be typed on the phone. Five parts, in this order:
 
 1. **See it:** the smallest version of the idea, one line of C at a time.
 2. **Code:** the complete `example.c` beside its picture. "Next line" runs it, and tapping a line explains what it means.
@@ -22,7 +34,7 @@ The page is the whole lesson. The only other thing to open is the kata's `exerci
 4. **At work:** the same idea in a real device, with something to adjust.
 5. **Your turn:** *Predict* (quick questions, five in a row), then *Write it* (what each function must do, a hint, then the steps). Kata 13 has bugs to find instead of functions to write, so there the second step is called *Find them*.
 
-`ring-buffer.html` and `register-field.html` are the models. A finished page replaces the kata's `LESSON.md` and `HINTS.md`: move everything useful onto the page, then delete them and fix the links.
+`ring-buffer.html` and `register-field.html` are the models for a C kata, `tasks.html` for FreeRTOS, `gpio-tick.html` for STM32 and `char-driver.html` for Linux. The hints live only on the page: there's no separate hints file.
 
 A part can have two steps, shown as tabs (`steps`).
 
@@ -38,7 +50,7 @@ A part can have two steps, shown as tabs (`steps`).
 **Content**
 - Assume basic C only. Explain a word the first time it's used.
 - The example is the kata's `example.c`, a *different* problem from the kata. The page shows the file exactly, so keep its lines to 36 characters and change both together.
-- Don't show the kata's answer. Read its `exercise.c`, header and `HINTS.md` first, and never copy from `solution.c`. A question that points at the next step is fine.
+- Don't show the kata's answer. Read its `exercise.c`, header and README first, and never copy from `solution.c`. A question that points at the next step is fine.
 - The sentence says what changed and why, with the actual numbers.
 - Every "Break it" shows a bug that really happens in firmware, and what you'd notice.
 
@@ -93,6 +105,7 @@ Kit.lesson({ parts: [
 - `reset` works without a function: it calls `init` again.
 - `tap(s, n)` is called when someone taps a slot or a bit in the picture.
 - `tick(s)` runs again and again while `s.run` is true, and returns the delay in ms.
+- Don't call a field of your state `run`, unless it's the play flag that goes with `tick`: the kit sets it to false when you change tabs.
 - In `Kit.quiz`, don't use `start` as the name of a field in a question. It means "tap the bits, then Check".
 - `Kit.write` has `name`, `label`, `intro`, `first` and `after` to change its texts. Outside `c-katas/`, use `run` instead of `folder`: `[['On the laptop', ['cd ~/microzed-linux/practice/stm32/01-blinky', 'make flash']]]`.
 - `Kit.code` has `big` for the text of its second button ("Whole call"), for programs where another stop makes more sense, such as the next task switch.

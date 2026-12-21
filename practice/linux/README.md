@@ -36,6 +36,7 @@ Do them in order. 03 uses the program from 01. 04 is the first kernel module; 05
 Every Makefile has the same targets:
 - `make`: build your version (the starter you edit)
 - `make solution`: build the model solution instead
+- `make push-example` (04, 05 and 06): build the lesson's example and copy it to `/root/exNN/example/`. The lesson pages are in [`../visual/`](../visual/README.md), with the hints: start there if the topic is new.
 - `make push` / `make push-solution`: build, then `scp -O` to the board, into `/root/exNN/` (03 installs into `/usr/bin` and `/etc/init.d`)
 
 ## GPIO ownership (exercise 02)
@@ -84,8 +85,9 @@ Run your version first and compare its behaviour with the README's "Expected out
 
 ## What could not be tested
 
-The kit was written without the board, the ARM toolchain or the kernel tree. In detail:
-- **Nothing was cross-compiled or run on the board.** The first `make` on the laptop is the real compile test, especially for the two kernel modules (04, 05), which were not compiled at all.
+The kit was written without the board and without your Buildroot tree. In detail:
+- **Nothing has run on the real board**, and nothing was built with Buildroot's compiler and kernel tree. The first `make` on the laptop is the real compile test.
+- 04, 05 and 06: the starters, solutions and examples were built for 32-bit ARM against Linux 6.12.70, and run on an emulated ARM board (QEMU).
 - 01: compiled with the laptop's gcc and run against a fake IIO tree (`make native`); output as expected.
 - 02: syntax-checked against the libgpiod v1.6 and v2 prototypes; not run on GPIO hardware or on gpio-sim.
 - 03: tested in a BusyBox 1.30 shell on a PC (start, stop, restart, status, stale pid file). Not tested: init respawn, syslogd output on the board.
