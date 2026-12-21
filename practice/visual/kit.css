@@ -102,6 +102,8 @@ g[data-tap]{cursor:pointer}g[data-tap]:focus{outline:none}g[data-tap]:focus-visi
 .term span{display:block;padding:0 10px;white-space:pre-wrap;overflow-wrap:anywhere;min-height:1.55em}
 .term .cmd{font-weight:700}
 .term .now{background:var(--ink);color:var(--bg)}
+/* below the picture the page is as dark as a cell, so use the lighter grey there */
+.low .term,.low .lane-row,.low .lane-row .sleep s{background:var(--stage)}.low .term{margin-bottom:12px}
 /* who has the CPU, over time */
 .lanes{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px 10px;width:100%;align-items:center}
 .lanes>b{font:700 13px/1.15 "Red Hat Mono",monospace;max-width:76px;overflow-wrap:anywhere}

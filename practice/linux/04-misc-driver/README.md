@@ -1,8 +1,10 @@
 # 04: Misc character driver /dev/practice
 
+**Start here:** [`visual/char-driver.html`](../../visual/char-driver.html). One page with the picture, the example driver explained line by line, practice questions, and hints for writing it yourself. Open it in a browser, on the laptop or the phone.
+
 An out-of-tree kernel module that creates `/dev/practice`, a 64-byte buffer you can write to and read from with `echo`, `cat` and `dd`.
 
-Not compiled. There was no kernel tree or ARM cross compiler in the session that wrote it. The API was checked against the 6.12 headers (`struct miscdevice`, `misc_register`, `misc_deregister`, `MISC_DYNAMIC_MINOR`). `test.sh` passes `sh -n`; it was not run. The first build on the laptop is the real compile test. Expect "defined but not used" warnings from the starter until you fill in the TODOs.
+What was tested: the starter, the model solution and the example were built for 32-bit ARM against Linux 6.12.70, and run in QEMU (emulated ARM board, 2 CPUs). The solution and the example build without warnings. The starter gives "defined but not used" warnings until you fill in the TODOs. With the solution, all 8 steps of `test.sh` gave the output below. **Not tested:** the build with Buildroot's compiler and kernel tree, and anything on the real board.
 
 ## Concept
 
@@ -50,7 +52,7 @@ In `practice.c`, the bodies of `practice_read()` and `practice_write()`. Registr
 
 Model solution: `solution/practice.c` (with its own `solution/Makefile`).
 
-Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
+Stuck? The page has a hint for each function, then the steps: "Your turn", then "Write it".
 
 ## Build and run
 

@@ -13,7 +13,7 @@
  * -EINVAL. Fill in the TODOs, then run test.sh on the board.
  * Compare when done: diff -u practice.c solution/practice.c
  *
- * Stuck? HINTS.md: a nudge for each part, then the steps.
+ * Stuck? Hints for each function: practice/visual/char-driver.html, "Your turn".
  */
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
