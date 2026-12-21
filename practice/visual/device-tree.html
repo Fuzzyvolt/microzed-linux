@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Device tree playground</title>
+<meta name="claude:search" content="An interactive lesson on the Linux device tree and platform drivers for embedded boards. You bring a device and a driver together by their compatible string, read properties from a node, run a complete kernel module line by line with an explanation of each line, break the match on purpose and find the cause in sysfs and dmesg, load drivers for a coffee machine, and answer practice questions, with hints for writing your own driver. Dark grey page with blue, white and coral boxes.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Mono:wght@500;700&family=Red+Hat+Text:wght@400;600&display=swap">
+<link rel="stylesheet" href="kit.css">
+<style>
+.say{min-height:5.6em}
+.scene{width:100%;align-self:start}
+.scene .prog{background:var(--cell);margin:0 0 6px;padding:6px 0;font-size:13px;line-height:1.65}
+.scene .prog span{padding:0 9px}
+.scene .vars{margin:0}
+.trio{display:grid;grid-template-columns:minmax(0,1fr) 20px minmax(0,1.15fr) 20px minmax(0,1.15fr);align-items:center;margin-bottom:8px;text-align:center}
+.trio b{font:500 13px/1.6 "Red Hat Text",sans-serif;color:var(--mute)}
+.trio div{height:30px;border:2px solid var(--rule);border-radius:7px;display:grid;place-content:center;font:700 14px/1.35 "Red Hat Mono",monospace;overflow:hidden}
+.trio.big div{height:74px}
+.trio small{display:block;font-size:13px;font-weight:500}
+.trio .sh{background:var(--read);border-color:var(--read);color:var(--onmark)}
+.trio .hw{background:var(--write);border-color:var(--write);color:var(--onmark)}
+.trio .no{border-style:dashed;color:var(--mute);background:none}
+.trio i{font:700 18px/1 "Red Hat Mono",monospace;font-style:normal}
+</style>
+</head>
+<body>
+<header class="in"><h1>Device tree and drivers</h1><p>Goes with Linux exercise 05</p></header>
+<nav class="in" id="nav" aria-label="Parts of the lesson"></nav>
+<main class="in" id="main"></main>
+<script src="kit.js"></script>
+<script>
+{
+const { prog, term, chart, vars: table, btn, row, rnd, esc } = Kit;
+const scene = html => `<div class="scene">${html}</div>`;
+
+/* ---------- pictures: the program (blue), the driver (white), the hardware (coral) ---------- */
+/* sh, drv, dev: [name, small text]; drvOn, devOn: false draws a dashed box. a, b: the signs in between. */
+const trio = ({ sh, drv, drvOn = true, dev, devOn = true, a = '', b = '', big = false }) => {
+  const box = (cls, [n, sub]) => `<div class="${cls}">${esc(n)}${big ? `<small>${esc(sub || '')}</small>` : ''}</div>`;
+  return `<div class="trio ${big ? 'big' : ''}"><b>shell</b><b></b><b>driver</b><b></b><b>hardware</b>`
+    + box(sh ? 'sh' : 'no', sh || ['–']) + `<i>${a}</i>` + box(drvOn ? 'on' : 'no', drv) + `<i>${b}</i>` + box(devOn ? 'hw' : 'no', dev) + '</div>';
+};
+/* Drivers on the left, devices on the right, a line for every pair that belongs together.
+   drivers: [name, what it wants, loaded]. devices: [name, what it is, there]. links: [[driver, device]]. */
+function map({ drivers, devices, links, tap = false }) {
+  const H = 272, y = (i, n) => 24 + (H - 24) * (i + .5) / n, bh = 50;
+  const box = (x, w, cy, [t, sub, on], kind, i) => `<g ${tap && kind === 'ink' ? `data-tap="${i}" role="button" tabindex="0" aria-label="${esc(t)}, ${on ? 'loaded' : 'not loaded'}"` : ''}>`
+    + `<path d="M${x + 9} ${cy - bh / 2}h${w - 18}a9 9 0 0 1 9 9v${bh - 18}a9 9 0 0 1 -9 9h${18 - w}a9 9 0 0 1 -9 -9v${18 - bh}a9 9 0 0 1 9 -9Z" fill="var(--${on ? kind : 'cell'})" stroke="var(--${on ? kind : 'rule'})" stroke-width="2.5" ${on ? '' : 'stroke-dasharray="5 4"'}/>`
+    + [[t, -9, 14, 700], [sub, 10, 12.5, 500]].map(([s, dy, z, b]) => `<text x="${x + w / 2}" y="${cy + dy}" font-size="${z}" font-weight="${b}" fill="var(--${on ? kind === 'ink' ? 'bg' : 'onmark' : 'ink'})">${esc(s)}</text>`).join('') + '</g>';
+  return `<svg viewBox="0 0 352 ${H}" text-anchor="middle" dominant-baseline="central" role="group" aria-label="Drivers and devices">`
+    + `<text x="66" y="10" font-size="13" fill="var(--mute)">drivers</text><text x="272" y="10" font-size="13" fill="var(--mute)">hardware</text>`
+    + links.map(([a, b]) => { const y1 = y(a, drivers.length), y2 = y(b, devices.length); return `<path data-link="${a}-${b}" d="M133 ${y1}C163 ${y1} 163 ${y2} 193 ${y2}" stroke="var(--ink)" stroke-width="4" fill="none"/>`; }).join('')
+    + drivers.map((d, i) => box(2, 130, y(i, drivers.length), d, 'ink', i)).join('') + devices.map((d, i) => box(194, 156, y(i, devices.length), d, 'write', i)).join('') + '</svg>';
+}
+
+/* A node as text. p: {compatible, status, 'max-rpm', ...}. A number becomes <3000>, a text gets quotes. */
+const nodeText = (name, p) => [name + ' {', ...Object.entries(p).filter(e => e[1] !== undefined).map(([k, v]) => `    ${k} = ${typeof v === 'number' ? `<${v}>` : `"${v}"`};`), '};'];
+const FAN = { compatible: 'kit,fan', 'max-rpm': 3000 };
+
+/* ---------- see it: two halves ---------- */
+const KINDS = { fan: 'kit,fan', pump: 'kit,pump' };
+function meet(s, first) {
+  const same = s.kind === 'fan';
+  if (!s.dev && !s.drv) return s.say = 'No device and no driver, so there’s nothing to do.';
+  if (!s.dev) return s.say = 'The driver is loaded, but there’s no device. It waits, and that’s not an error.';
+  if (!s.drv) return s.say = `The ${s.kind} is on the list of devices, but no driver has asked for ${KINDS[s.kind]} yet. It waits, and that’s not an error.`;
+  if (same) { s.ran++; return s.say = `Both are here, and the two strings are the same. The kernel calls the driver’s probe function. It would do the same if the ${first === 'dev' ? 'driver' : 'device'} came last.`; }
+  s.say = 'Both are here, but kit,pump isn’t kit,fan. The kernel doesn’t call probe, and it doesn’t tell you either.';
+}
+const halves = {
+  init: () => ({ dev: false, drv: false, kind: 'fan', ran: 0, say: 'A driver is code for one kind of hardware. How does it find its fan? Add the device and load the driver, in any order.' }),
+  view(s) {
+    const both = s.dev && s.drv, ok = both && s.kind === 'fan';
+    return { pic: scene(trio({ big: true, sh: s.drv ? ['insmod', 'loads it'] : null, a: s.drv ? '→' : '', drv: ['kitfan', 'kit,fan'], drvOn: s.drv, dev: [s.kind, KINDS[s.kind]], devOn: s.dev, b: both ? ok ? '=' : '≠' : '' })
+      + `<div style="min-height:164px;margin-top:14px">${prog(nodeText(s.kind, { compatible: KINDS[s.kind] }), s.dev ? 1 : -1)}${term(['# dmesg', ...(ok ? ['… kitfan fan: probe'] : [])], { top: true, h: 62 })}</div>`),
+      say: s.say, line: ok ? 'ret = drv->probe(dev);' : '{ .compatible = "kit,fan" },',
+      ctl: row(btn('dev', s.dev ? 'Remove device' : 'Add device', 'w'), btn('drv', s.drv ? 'Unload driver' : 'Load driver', 'r')) + '<span class="lab">What is on the board?</span>' + row(...['fan', 'pump'].map(k => btn('kind', 'A ' + k, '', { v: k, pressed: s.kind === k })), btn('reset', 'Start again')),
+      low: `<section><h2>Why is there a device tree?</h2><p>A USB stick tells the computer what it is. A fan on two pins can’t. The chip has no way to find out what is soldered to it.</p><p>So someone writes a list, in a text file: the <b>device tree</b>. Each thing on the board is a <b>node</b>. Its <code>compatible</code> says which kind of hardware it is.</p>
+<div class="pic" style="min-height:0">${chart({ view: '0 0 352 196', h: 196, w: 116, bh: 44, name: 'The way of the device tree', nodes: [['board.dts', 62, 34], ['board.dtb', 290, 34], ['the kernel', 290, 152], ['devices', 62, 152]], edges: [{ d: 'M122 34H226', x: 175, y: 18, t: 'dtc' }, { d: 'M290 58V126', x: 248, y: 92, t: 'U-Boot' }, { d: 'M230 152H126', x: 178, y: 170, t: 'boot' }] })}</div>
+<p>The tool <code>dtc</code> turns the text into a small file, the <code>.dtb</code>. The boot program U-Boot hands it to the kernel, and at boot the kernel makes a device from each node like this one.</p></section>
+<section><h2>Three new words</h2><ul><li><b>driver</b>: the code. Here it’s a <b>module</b>, a file you load into the running kernel with <code>insmod</code>.</li><li><b>probe</b>: the driver’s function that the kernel calls when a matching device is there.</li><li><b>bound</b>: the device and the driver belong together now.</li></ul><p>The top line of code is the driver’s side. When the two match, you see the line in the kernel that calls probe.</p><p>Usually the devices are there first, from boot. Here you can choose the order, and a test on the emulated board gave the same result both ways. The log line is shortened: the driver in the next part says more.</p></section>` };
+  },
+  on: {
+    dev(s) { s.dev = !s.dev; if (s.dev) meet(s, 'dev'); else s.say = s.drv ? 'The device is gone. The driver stays loaded, and waits for the next one.' : 'No device and no driver, so there’s nothing to do.'; },
+    drv(s) { s.drv = !s.drv; if (s.drv) meet(s, 'drv'); else s.say = s.dev ? 'The driver is gone. The device is still on the list, now without a driver.' : 'No device and no driver, so there’s nothing to do.'; },
+    kind(s, k) { if (s.kind === k) return; Object.assign(s, { kind: k, dev: false, drv: false }); s.say = k === 'pump' ? 'Now the board has a pump, and the node says so. The driver is still the one for a fan. Add the device and load the driver.' : 'The board has a fan again. Add the device and load the driver.'; }
+  }
+};
+
+/* ---------- see it: one driver, two boards ---------- */
+const BOARDS = [{ ...FAN }, { ...FAN, 'max-rpm': 5400, 'pulses-per-revolution': 4 }];
+const READS = ['u32 max_rpm, pulses;\nint ret;', 'ret = device_property_read_u32(\n    dev, "max-rpm", &max_rpm);', 'ret = device_property_read_u32(\n  … "pulses-per-revolution" …', 'if (ret)\n    pulses = 2;'];
+const numbers = {
+  init: () => ({ b: 0, at: 0 }),
+  view(s) {
+    const p = BOARDS[s.b], rpm = p['max-rpm'], pul = p['pulses-per-revolution'], end = s.at === 3;
+    const say = [`Board ${'AB'[s.b]} has ${s.b ? 'a fast' : 'a slow'} fan. The driver has no numbers in it: it asks the node. Tap “Next read”.`,
+      `The driver asks for max-rpm and gets ${rpm}: the highest speed, in turns per minute. The driver can’t guess this number, so the property is required.`,
+      pul ? `This node also says how many pulses the fan’s sensor gives per turn: ${pul}. The driver reads it the same way.` : 'This node doesn’t say how many pulses the fan’s sensor gives per turn. The function tells the driver: ret isn’t 0.',
+      pul ? 'The read worked, so the driver skips its default. Same driver, other board, other numbers.' : 'So the driver uses its default: 2. A property with a default is optional, and most boards can leave it out. Now try board B.'][s.at];
+    return { pic: scene(trio({ sh: ['insmod'], a: '→', drv: ['kitfan'], b: '=', dev: ['fan'] }) + `<div style="min-height:122px">${prog(nodeText('fan', p), s.at === 1 ? 2 : s.at === 2 && pul ? 3 : -1)}</div>`
+      + table('in the driver', [['max_rpm', s.at ? rpm : '?', s.at === 1], ['pulses', s.at === 2 && pul ? pul : s.at === 3 ? pul || 2 : '?', s.at === 2 && !!pul || s.at === 3 && !pul]])),
+      say, line: READS[s.at],
+      ctl: '<span class="lab">Which board?</span>' + row(...[0, 1].map(i => btn('b', 'Board ' + 'AB'[i], '', { v: i, pressed: s.b === i }))) + row(btn('next', 'Next read', end ? '' : 'go', { off: end }), btn('reset', 'Start again', end ? 'go' : '')),
+      low: `<section><h2>How to read a node</h2><ul><li><code>fan { … };</code> is one node. <code>fan</code> is its name.</li><li><code>compatible = "kit,fan";</code> is a <b>property</b>: a name and a value. Text goes in quotes. <code>kit</code> is who made it (here: this practice kit), <code>fan</code> is what it is.</li><li><code>max-rpm = &lt;3000&gt;;</code> is a number. Numbers go between &lt; and &gt;.</li></ul></section>
+<section><h2>What does this save?</h2><p>Without the tree, the 3000 would be in the driver, and a board with another fan would need another driver. Now one compiled driver works for both boards. Only the text differs.</p><p><code>max-rpm</code> and <code>pulses-per-revolution</code> are names the kernel’s own fan drivers use too.</p></section>` };
+  },
+  on: { b(s, i) { s.b = i; s.at = 0; }, next(s) { s.at++; } }
+};
+
+/* ---------- the whole example, line by line ---------- */
+/* Exactly example/example.c in linux/05-platform-driver-dt. Change both together. */
+const SRC = String.raw`#include <linux/mod_devicetable.h>
+#include <linux/module.h>
+#include <linux/platform_device.h>
+#include <linux/property.h>
+
+struct fan {
+    u32 max_rpm;
+    u32 pulses;
+};
+
+static int fan_probe(
+    struct platform_device *pdev)
+{
+    struct device *dev = &pdev->dev;
+    struct fan *fan;
+    int ret;
+
+    fan = devm_kzalloc(dev,
+        sizeof(*fan), GFP_KERNEL);
+    if (!fan)
+        return -ENOMEM;
+
+    ret = device_property_read_u32(
+        dev, "max-rpm",
+        &fan->max_rpm);
+    if (ret)
+        return dev_err_probe(dev,
+            ret, "no max-rpm\n");
+
+    ret = device_property_read_u32(
+        dev,
+        "pulses-per-revolution",
+        &fan->pulses);
+    if (ret)
+        fan->pulses = 2;
+
+    platform_set_drvdata(pdev, fan);
+    dev_info(dev,
+        "%u rpm, %u pulses\n",
+        fan->max_rpm, fan->pulses);
+    return 0;
+}
+
+static void fan_remove(
+    struct platform_device *pdev)
+{
+    struct fan *fan =
+        platform_get_drvdata(pdev);
+
+    dev_info(&pdev->dev,
+        "bye, %u rpm\n",
+        fan->max_rpm);
+}
+
+static const struct of_device_id
+fan_match[] = {
+    { .compatible = "kit,fan" },
+    { }
+};
+MODULE_DEVICE_TABLE(of, fan_match);
+
+static struct platform_driver
+drv = {
+    .probe = fan_probe,
+    .remove = fan_remove,
+    .driver = {
+        .name = "kitfan",
+        .of_match_table = fan_match,
+    },
+};
+module_platform_driver(drv);
+
+MODULE_LICENSE("GPL");
+MODULE_DESCRIPTION("Example fan");`.split('\n');
+const at = (text, from = 0) => SRC.findIndex((l, i) => i >= from && l.includes(text));
+const MEANS = {
+  '#include <linux/mod_devicetable.h>': 'Kernel code has its own headers, and no stdio.h. This one describes the table of compatible strings, further down.',
+  '#include <linux/module.h>': 'Everything a module needs, such as the MODULE_ lines at the end.',
+  '#include <linux/platform_device.h>': 'A platform device is one that can’t announce itself, so the kernel learns about it some other way. Here: from the device tree.',
+  '#include <linux/property.h>': 'The functions that read properties from a node.',
+  'struct fan {': 'What the driver remembers about one fan. With two fans, there are two of these.',
+  'u32 max_rpm;': 'u32 is the kernel’s name for an unsigned number of 32 bits. rpm means turns per minute.',
+  'u32 pulses;': 'How many pulses the fan’s sensor gives in one turn.',
+  'static int fan_probe(': 'The kernel calls this for every device that matches. It returns 0 if all is well, or a negative error number. static: only this file can see the name.',
+  'struct platform_device *pdev)': 'pdev is a pointer to the device it’s about. The kernel fills it in.',
+  'struct device *dev = &pdev->dev;': 'Inside a platform_device is a general struct device. Most functions want the address of that part, so give it a short name.',
+  'struct fan *fan;': 'A pointer to a struct fan. There’s no struct behind it yet.',
+  'int ret;': 'For what a function returns: 0 means it worked.',
+  'fan = devm_kzalloc(dev,': 'Asks the kernel for memory, filled with zeros. devm means “managed for this device”: the kernel gives it back by itself.',
+  'sizeof(*fan), GFP_KERNEL);': 'How much memory: the size of what fan points to. GFP_KERNEL is the normal kind of request, which may have to wait a moment.',
+  'if (!fan)': '!fan is true when fan is NULL: there was no memory left.',
+  'return -ENOMEM;': 'ENOMEM means “no memory”. The kernel’s functions report errors as negative numbers.',
+  'ret = device_property_read_u32(': 'Reads one number from the node of this device. It returns 0 if that worked.',
+  'dev, "max-rpm",': 'Which device, and the name of the property. It must be spelled exactly as in the node.',
+  '&fan->max_rpm);': 'Where the number must go: the address of the field max_rpm.',
+  'if (ret)': 'Anything but 0 means that the read failed.',
+  'return dev_err_probe(dev,': 'Writes a message to the kernel log, and gives back the error number. So one line does both.',
+  'ret, "no max-rpm\\n");': 'The error number, and your text. probe returns the error, so the driver won’t take this device.',
+  'dev,': 'Which device.',
+  '"pulses-per-revolution",': 'The name of the second property. This one may be missing.',
+  '&fan->pulses);': 'Where this number must go. If the property is missing, nothing is written.',
+  'fan->pulses = 2;': 'The default, for nodes that don’t say it.',
+  'platform_set_drvdata(pdev, fan);': 'Remembers the pointer in the device, so other functions can find it. drvdata is short for “driver data”.',
+  'dev_info(dev,': 'The kernel’s printf. The text goes to the kernel log, with the names of driver and device in front. You read the log with dmesg.',
+  '"%u rpm, %u pulses\\n",': 'The text. Each %u is replaced by an unsigned number.',
+  'fan->max_rpm, fan->pulses);': 'The two numbers for the text.',
+  'return 0;': 'All is well. The device and the driver now belong together.',
+  'static void fan_remove(': 'The kernel calls this when driver and device part, for example at rmmod.',
+  'struct fan *fan =': 'A pointer to the fan’s data. The next line says where it comes from.',
+  'platform_get_drvdata(pdev);': 'Gives back the pointer that probe stored with platform_set_drvdata.',
+  'dev_info(&pdev->dev,': 'Writes to the kernel log again. Here the address of the general part is written out.',
+  '"bye, %u rpm\\n",': 'The text. %u is replaced by a number.',
+  'fan->max_rpm);': 'The number for the text. No free() anywhere: devm takes care of the memory.',
+  'static const struct of_device_id': 'A table of the hardware this driver can handle. of stands for “open firmware”, the old name of this idea.',
+  'fan_match[] = {': 'The name of the table. Every line in it is one kind of hardware.',
+  '{ .compatible = "kit,fan" },': 'One kind. The kernel compares this text with the compatible of the node. In C, .compatible = sets one field of the struct by its name.',
+  '{ }': 'An empty entry: the end of the table. The kernel reads on until it finds one, because it doesn’t know how long the table is.',
+  'MODULE_DEVICE_TABLE(of, fan_match);': 'Writes the table into the module file too, so that tools can find the right module for a node. The build also checks the empty entry.',
+  'static struct platform_driver': 'The type of the next line: a driver for platform devices.',
+  'drv = {': 'The driver itself: a struct that tells the kernel which functions to call, and when.',
+  '.probe = fan_probe,': 'A function’s name without ( ) is its address. You don’t call fan_probe yourself: the kernel does.',
+  '.remove = fan_remove,': 'What to call at the end.',
+  '.driver = {': 'A struct inside the struct, for the parts that every kind of driver has.',
+  '.name = "kitfan",': 'The driver’s name in the log and in /sys. Careful: if the strings don’t match, a driver with the same name as the node still gets the device.',
+  '.of_match_table = fan_match,': 'Which hardware it can handle: the table above.',
+  'module_platform_driver(drv);': 'Makes two tiny functions: one hands drv to the kernel at insmod, the other takes it back at rmmod. A module has no main.',
+  'MODULE_LICENSE("GPL");': 'Says that the code is open source under the GPL. Without it, the kernel refuses to give you some of its functions.',
+  'MODULE_DESCRIPTION("Example fan");': 'One line for people: what is this module?'
+};
+const means = i => MEANS[SRC[i].trim()] || '';
+
+/* Every line in the order it ran on the emulated board (recorded with gdb), with the values it had there.
+   kernel: true is a line of the table: the kernel reads it, it isn't run. */
+const STEPS = (() => {
+  const out = [], st = { sh: 'insmod', bound: false, fan: null, ret: '?', drv: true };
+  const rec = (ln, say, o = {}) => out.push({ ln, say, node: -1, chg: [], ...o, ...st, fan: st.fan && { ...st.fan } });
+  const REM = at('static void fan_remove'), reads = at('ret = device_property_read_u32(');
+  rec(at('module_platform_driver'), 'You type insmod, and the module is loaded. This line runs first: it hands drv to the kernel. insmod waits until the kernel is done with it.', { main: true });
+  rec(at('.compatible = "kit,fan"'), 'The kernel goes through its list of devices. The node fan has the same string, so the kernel calls fan_probe with that device.', { node: 1, kernel: true });
+  rec(at('*dev = &pdev->dev'), 'fan_probe runs. dev is now the address of the fan’s device.', { main: true });
+  st.fan = { max_rpm: 0, pulses: 0 }; rec(at('devm_kzalloc'), 'The kernel gives memory for one struct fan, all zeros. It also notes that this memory belongs to the device.', { chg: ['max_rpm', 'pulses'] });
+  rec(at('if (!fan)'), 'Is fan NULL? No, there was enough memory.');
+  st.ret = 0; st.fan.max_rpm = 3000; rec(reads, 'max-rpm is in the node, so 3000 goes into the struct. The function returns 0: it worked.', { node: 2, chg: ['max_rpm', 'ret'], main: true });
+  rec(at('if (ret)'), 'ret is 0, so there’s no error. Skip the next line.');
+  st.ret = -22; rec(at('ret = device_property_read_u32(', reads + 1), 'pulses-per-revolution isn’t in the node. The function returns -22, and leaves pulses alone. -22 is EINVAL, “invalid argument”.', { chg: ['ret'], main: true });
+  rec(at('if (ret)', reads + 6), 'ret isn’t 0. But this property is optional, so the driver doesn’t give up.');
+  st.fan.pulses = 2; rec(at('fan->pulses = 2'), 'The driver uses its default: 2 pulses per turn.', { chg: ['pulses'] });
+  rec(at('platform_set_drvdata'), 'Store the pointer in the device. fan is a local variable, so it’s gone when probe returns. The memory isn’t.', { main: true });
+  rec(at('dev_info(dev,'), 'One line for the kernel log. In front come the driver’s name and the device’s name.', { log: ['# dmesg | tail -n 1', '… kitfan fan: 3000 rpm, 2 pulses'] });
+  st.bound = true; rec(at('return 0;'), '0 means yes: the fan is bound to this driver. insmod can finish now, and you get your prompt back.', { log: ['# ls /sys/bus/platform/drivers/kitfan', 'bind  fan  module  uevent  unbind'] });
+  Object.assign(st, { sh: 'rmmod' }); rec(at('module_platform_driver'), 'Later you type rmmod. This line also made the function that takes the driver back. First, the kernel calls fan_remove for the fan.', { main: true });
+  st.ret = null; rec(at('struct fan *fan =', REM), 'A different function, but the same struct: here’s the pointer that probe stored.', { main: true });
+  Object.assign(st, { bound: true }); rec(at('dev_info(&pdev->dev'), 'The last line in the log. After this the kernel gives the memory back, because devm asked it to. The fan is without a driver again.', { log: ['# dmesg | tail -n 1', '… kitfan fan: bye, 3000 rpm'], main: true });
+  return out;
+})();
+const codePic = (p, start) => scene(trio(start ? { sh: null, drv: ['kitfan'], drvOn: false, dev: ['fan'] } : { sh: [p.sh], a: '→', drv: ['kitfan'], dev: ['fan'], b: p.fan || p.bound || p.kernel ? '=' : '' })
+  + prog(nodeText('fan', FAN), start ? -1 : p.node)
+  + `<div style="min-height:70px">${start ? '' : p.log ? term(p.log, { top: true, h: 68 }) : `<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">${table('struct fan', p.fan ? [['max_rpm', p.fan.max_rpm, p.chg.includes('max_rpm')], ['pulses', p.fan.pulses, p.chg.includes('pulses')]] : [['no memory', '']])}${table(p.ret === null ? 'fan_remove' : 'fan_probe', p.ret === null ? [['fan', '→ struct']] : [['ret', p.ret, p.chg.includes('ret')]])}</div>`}</div>`);
+
+/* ---------- break it: every text below was recorded on the emulated board ---------- */
+/* … marks what was left out: the time in the log, and parts of long names. */
+const TAINT = '… example: loading out-of-tree module taints kernel.', D = '/sys/bus/platform/devices', R = '/sys/bus/platform/drivers/kitfan';
+const EMUL = '<section><h2>Is this the real kernel?</h2><p>Yes. The text was recorded on an emulated ARM board with Linux 6.12.70, not on a MicroZed. Where something was left out, you see …</p><p>The first part of each log line, left out here, is the time since boot.</p></section>';
+const TYPO = {
+  ins: ['insmod example.ko', [], 'insmod says nothing. So the driver is loaded, but that doesn’t mean it found a device. Look in the log.'],
+  log: ['dmesg | tail -n 1', [TAINT], 'Not a word from kitfan, so probe never ran. This line comes once, for any module that isn’t part of the kernel. It’s harmless here.'],
+  drv: [`ls ${R}`, ['bind    module  uevent  unbind'], 'The driver is there. With a match you’d see the name fan in this list too.'],
+  dev: [`ls ${D} | grep fan`, ['fan'], 'The device is there too. So both halves are here, but they don’t fit. Compare the two strings.'],
+  cmp: [`cat ${D}/fan/of_node/compatible`, ['kit,fna'], 'Found it: kit,fna. The driver asks for kit,fan. The letters a and n are swapped in the node.'],
+  mod: ['modinfo example.ko | grep alias', ['alias:          of:N*T*Ckit,fanC*', 'alias:          of:N*T*Ckit,fan'], 'What the driver asks for is behind the C: kit,fan. MODULE_DEVICE_TABLE put it in the file. Compare it with the node.']
+};
+const typo = {
+  init: () => ({ log: [], ran: [], say: 'You load the driver for your fan. The fan doesn’t work, and there’s no error. Which of the two halves is wrong? Find out.' }),
+  view(s) {
+    const has = k => s.ran.includes(k), in1 = has('ins'), found = has('cmp');
+    return { pic: scene(trio({ sh: in1 ? ['insmod'] : null, a: in1 ? '→' : '', drv: ['kitfan'], drvOn: in1, dev: ['fan'], b: in1 ? found ? '≠' : '?' : '' }) + term(s.log.length ? s.log : ['# '], { h: 212 })), say: s.say, line: found ? 'compatible = "kit,fna";' : '{ .compatible = "kit,fan" },',
+      ctl: row(btn('do', 'insmod', in1 ? '' : 'go', { v: 'ins', off: in1 }), btn('do', 'dmesg', in1 && !has('log') ? 'go' : '', { v: 'log', off: !in1 }), btn('do', 'ls driver', '', { v: 'drv', off: !in1 }))
+        + row(btn('do', 'ls devices', '', { v: 'dev' }), btn('do', 'cat compatible', '', { v: 'cmp' })) + row(btn('do', 'modinfo', '', { v: 'mod' }), btn('reset', 'Start again', found ? 'go' : '')),
+      low: '<section><h2>Silence is the symptom</h2><p>The kernel can’t know that you meant kit,fan. Maybe the driver for kit,fna simply comes later. So a wrong letter gives no error, on either side.</p><p>The folder <code>/sys</code> shows what the kernel knows. Compare the string in the node with the string in the driver, letter by letter.</p><p>One small surprise: capitals don’t matter in <code>compatible</code>. In the names of properties they do.</p></section>' + EMUL };
+  },
+  on: { do(s, k) { const [cmd, out, say] = TYPO[k]; s.log.push('# ' + cmd, ...out); s.ran.push(k); s.say = say; } }
+};
+
+const RPM = [
+  { name: 'A number', v: 3000, out: ['… kitfan fan: 3000 rpm, 2 pulses'], ok: true, say: 'This is right: a number between < and >. The driver reads 3000.' },
+  { name: 'Left out', v: undefined, out: ['… kitfan fan: error -22: no max-rpm', '… kitfan fan: probe with driver kitfan failed with error -22'], say: 'The first line comes from the driver, the second from the kernel. probe returned an error, so the fan has no driver. insmod itself still reports success!' },
+  { name: 'In quotes', v: '3000', out: ['… kitfan fan: 858796080 rpm, 2 pulses'], say: 'No error, but 858796080 rpm? In quotes it’s text. The codes of 3, 0, 0 and 0 are 33 30 30 30 in hex, and the driver took them as one number.' }
+];
+const number = {
+  init: () => ({ k: 1 }),
+  view(s) {
+    const c = RPM[s.k];
+    return { pic: scene(trio({ sh: ['insmod'], a: '→', drv: ['kitfan'], dev: ['fan'], b: s.k === 1 ? '×' : '=' }) + `<div style="min-height:106px">${prog(nodeText('fan', { compatible: 'kit,fan', 'max-rpm': c.v }), s.k === 1 ? -1 : 2)}</div>` + term(['# insmod example.ko', '# dmesg | grep kitfan', ...c.out], { top: true, h: 132 })),
+      say: c.say, line: s.k === 1 ? 'return dev_err_probe(dev,\n    ret, "no max-rpm\\n");' : 'ret = device_property_read_u32(\n    dev, "max-rpm", …',
+      ctl: '<span class="lab">What does the node say for max-rpm?</span>' + row(...RPM.map((x, i) => btn('k', x.name, '', { v: i, pressed: s.k === i }))),
+      low: '<section><h2>A good message saves an hour</h2><p>dev_err_probe names the driver, the device, the error and your own text. Write what is missing, not just “error”.</p><p>-22 is the number behind the name EINVAL. Many kernels print <code>-EINVAL</code> here instead of the number. That’s a setting of the kernel.</p></section><section><h2>Check the value too</h2><p>In the tree, a property is just bytes. Nothing stores which type it has. This function looks only whether there are enough bytes: 4 or more.</p><p>So a careful driver also asks: can this number be right? For a fan, 858796080 can’t.</p></section>' + EMUL };
+  },
+  on: { k(s, i) { s.k = i; } }
+};
+
+const STATUS = [
+  { name: 'No status', v: undefined, ok: true, say: 'Without a status, the node counts. The kernel made a device from it at boot, and the driver got it.' },
+  { name: 'okay', v: 'okay', ok: true, say: 'okay means the same as no status at all: the hardware is there, use it.' },
+  { name: 'disabled', v: 'disabled', ok: false, say: 'The node is still in the tree. But at boot the kernel skipped it, so there’s no device, and probe never ran. Again without an error.' }
+];
+const status = {
+  init: () => ({ k: 2 }),
+  view(s) {
+    const c = STATUS[s.k];
+    return { pic: scene(trio({ sh: ['insmod'], a: '→', drv: ['kitfan'], dev: ['fan'], devOn: c.ok, b: c.ok ? '=' : '' }) + `<div style="min-height:122px">${prog(nodeText('fan', { ...FAN, status: c.v }), c.v ? 3 : -1)}</div>`
+      + term(['# ls /proc/device-tree | grep fan', 'fan', `# ls ${D} | grep fan`, ...(c.ok ? ['fan'] : []), '# insmod example.ko', '# dmesg | tail -n 1', c.ok ? '… kitfan fan: 3000 rpm, 2 pulses' : TAINT], { top: true, h: 194 })),
+      say: c.say, line: c.v ? `status = "${c.v}";` : '// no status in the node', ctl: row(...STATUS.map((x, i) => btn('k', x.name, '', { v: i, pressed: s.k === i }))),
+      low: `<section><h2>Two places to look</h2><ul><li><code>/proc/device-tree</code> is the tree, as the kernel got it. Is your node in there?</li><li><code>${D}</code> has the devices. A node in the tree but not in here is a disabled one, or it has no <code>compatible</code>.</li></ul></section><section><h2>What is it good for?</h2><p>The maker of a chip describes everything that’s inside it, and marks many parts as disabled. The file for your board then switches on only the parts it uses.</p><p>So “my driver does nothing” often means: nobody wrote <code>status = "okay"</code>.</p></section>` + EMUL };
+  },
+  on: { k(s, i) { s.k = i; } }
+};
+
+const TABLE = ['static const struct of_device_id', 'fan_match[] = {', '    { .compatible = "kit,fan" },', '    { }', '};', 'MODULE_DEVICE_TABLE(of, fan_match);'];
+const END = [
+  { name: 'Delete { }', gone: [3], out: ['$ make', '…', 'ERROR: modpost: …/example: struct of_device_id is not terminated with a NULL entry!', '…'], say: 'The empty entry is gone, and the build stops. modpost checks each module after compiling. It knows the table from MODULE_DEVICE_TABLE.' },
+  { name: 'Delete both lines', gone: [3, 5], out: ['# insmod example.ko', '# dmesg | tail -n 1', '… kitfan fan: 3000 rpm, 2 pulses'], say: 'Nothing warns you now, and it even works. That’s luck: the kernel read past the end of the table, and the memory there happened to be 0.' }
+];
+const ending = {
+  init: () => ({ k: 0 }),
+  view(s) {
+    const c = END[s.k];
+    return { pic: scene(prog(TABLE, -1, c.gone) + term(c.out, { top: true, h: 158 })), say: c.say, line: 'for (; …; matches++) {',
+      ctl: row(...END.map((x, i) => btn('k', x.name, '', { v: i, pressed: s.k === i }))),
+      low: '<section><h2>How does the kernel know where to stop?</h2><p>It gets only the address of the table, not its length. So it looks at one entry after the other, until it finds one that’s empty. The line of code above is that loop, in the kernel’s <code>drivers/of/base.c</code>. The part left out asks: does this entry have any text in it?</p><p>Without the empty entry, it goes on into whatever comes next in memory. In our run that was 0, so the loop stopped just in time. With something else there, the driver could get the wrong device, or the kernel could crash.</p></section><section><h2>The same idea in C</h2><p>A text in C ends with a 0 for the same reason. Many tables in the kernel end this way. Always keep the empty entry, and always keep <code>MODULE_DEVICE_TABLE</code> too: it lets the build check your work.</p></section>' + EMUL };
+  },
+  on: { k(s, i) { s.k = i; } }
+};
+
+/* ---------- at work: a coffee machine ---------- */
+const DRV = [['kitpump', 'kit,pump'], ['kitheater', 'kit,heater'], ['kitdisplay', 'kit,display']], SHORT = ['pump', 'heater', 'display'];
+const DEV = [['water-pump', ['kit,pump']], ['milk-pump', ['kit,pump'], true], ['heater', ['kit,heater-v2', 'kit,heater']], ['display', ['kit,display'], true]];
+const there = (s, j) => s.deluxe || !DEV[j][2];
+const takes = (s, i) => DEV.map((d, j) => j).filter(j => there(s, j) && DEV[j][1].includes(DRV[i][1]));
+function toggle(s, i) {
+  const got = takes(s, i), names = got.map(j => DEV[j][0]), on = s.on[i] = !s.on[i];
+  s.log.push(`# ${on ? 'insmod' : 'rmmod'} ${SHORT[i]}${on ? '.ko' : ''}`, ...(on ? names : [...names].reverse()).map(n => `… ${DRV[i][0]} ${n}: ${on ? 'ready' : 'bye'}`));
+  if (!on) return s.say = got.length ? `${DRV[i][0]} is gone, and ${names.join(' and ')} ${got.length > 1 ? 'have' : 'has'} no driver any more. The other drivers don’t notice.` : `${DRV[i][0]} is gone. It had no device.`;
+  s.say = !got.length ? `${DRV[i][0]} is loaded, but the basic machine has no display: its node is disabled. The driver does no harm, it just waits.`
+    : i === 0 ? got.length > 1 ? 'One driver, two pumps. The kernel called probe twice, once for each pump. That’s why a driver keeps its data in a struct for each device.' : 'The basic machine has only one pump switched on, so probe ran once.'
+    : i === 1 ? 'The heater’s node has two names: kit,heater-v2 first, then kit,heater. This driver knows only the older one. That’s enough.'
+    : 'kitdisplay found its display. Each driver looks only for its own string.';
+}
+const machine = deluxe => ({ deluxe, on: [false, false, false], log: [], say: deluxe ? 'The deluxe coffee machine: the kernel found four devices in the tree, and all of them wait. Load the drivers, or tap them in the picture.' : 'The basic machine has no milk pump and no display. The tree says so with status = "disabled". It’s the same software, with one other file.' });
+
+/* ---------- your turn ---------- */
+const NODES = ['kit,fan', 'kit,fan', 'kit,fan', 'kit,fna', 'kit,fans', 'kit_fan', 'kit,pump'];
+const pick = a => a[rnd(a.length)], uniq = a => [...new Set(a)];
+const RESULT = { ok: 'Probe works', err: 'Probe fails', no: 'Probe doesn’t run', none: 'There’s no device' };
+const fate = p => p.status === 'disabled' ? 'none' : p.compatible !== 'kit,fan' ? 'no' : p['max-rpm'] === undefined ? 'err' : 'ok';
+const FAULT = { cmp: 'The strings differ', dis: 'It’s disabled', prop: 'A property is missing', tree: 'No such node' };
+const HISTORY = [
+  { cmd: ['insmod'], kind: 'ok', yes: 1, why: 'probe returned 0, so the fan is bound and the memory stays.' },
+  { cmd: ['insmod', 'rmmod'], kind: 'ok', yes: 0, why: 'rmmod parted the driver and the fan, and then the kernel gave the memory back.' },
+  { cmd: ['insmod', 'rmmod', 'insmod'], kind: 'ok', yes: 1, why: 'the first struct was given back at rmmod. The second insmod ran probe again, and that made a new one.' },
+  { cmd: ['insmod'], kind: 'err', yes: 0, why: 'max-rpm is missing, so probe returned an error. The kernel then gives back everything that devm asked for.' },
+  { cmd: ['insmod'], kind: 'no', yes: 0, why: 'the strings differ, so probe never ran and never asked for memory.' }
+];
+function ask() {
+  const kind = rnd(5), rpm = pick([1200, 1800, 3000, 5400]);
+  if (kind === 0) {
+    const p = { compatible: pick(NODES), 'max-rpm': rnd(3) ? rpm : undefined, 'pulses-per-revolution': rnd(3) ? undefined : 4, status: pick([undefined, undefined, 'okay', 'disabled']) };
+    return { kind, p, ans: fate(p), choices: Object.entries(RESULT), text: 'The board boots with this node. Then you load the fan driver from the Code part. What happens?' };
+  }
+  if (kind === 1) {
+    const pul = pick([undefined, undefined, 1, 4]), which = rnd(3) ? 'pulses' : 'max_rpm', p = { compatible: 'kit,fan', 'max-rpm': rpm, 'pulses-per-revolution': pul };
+    return { kind, p, which, ans: which === 'pulses' ? pul ?? 2 : rpm, choices: uniq([0, 2, pul ?? 4, rpm]).sort((a, b) => a - b).map(v => [v, String(v)]), text: `probe has finished for this node. What is in fan->${which}?` };
+  }
+  if (kind === 2) {
+    const dev = [...Array(4)].map((_, i) => ({ name: 'fan-' + (i + 1), compatible: rnd(3) ? 'kit,fan' : pick(NODES.slice(3)), off: rnd(4) === 0 }));
+    return { kind, dev, ans: dev.filter(d => !d.off && d.compatible === 'kit,fan').length, choices: [0, 1, 2, 3, 4].map(v => [v, v]), text: 'The driver kitfan is being loaded. How many times does the kernel call its probe function?' };
+  }
+  if (kind === 3) {
+    const ans = pick(Object.keys(FAULT)), bad = pick(['kit,fna', 'kit,fans', 'kit_fan']);
+    const out = { cmp: [`# ls ${R}`, 'bind    module  uevent  unbind', `# cat ${D}/fan/of_node/compatible`, bad], dis: ['# ls /proc/device-tree | grep fan', 'fan', `# ls ${D} | grep fan`, '# '], prop: ['# dmesg | grep kitfan', ...RPM[1].out], tree: ['# ls /proc/device-tree | grep fan', `# ls ${D} | grep fan`, '# '] }[ans];
+    return { kind, out, bad, ans, choices: Object.entries(FAULT), text: 'The driver kitfan (it wants kit,fan) is loaded, but the fan has no driver. This is what you see. What’s wrong with the node?' };
+  }
+  const h = rnd(HISTORY.length); return { kind, h, ans: HISTORY[h].yes, choices: [[1, 'Yes'], [0, 'No']], text: 'After these commands, is there a struct fan in memory, from devm_kzalloc?' };
+}
+const NODE_OF = { ok: FAN, err: { compatible: 'kit,fan' }, no: { ...FAN, compatible: 'kit,fna' } };
+const tall = html => scene(`<div style="min-height:240px;padding-top:20px">${html}</div>`);
+function quizPic(q, z) {
+  if (q.kind < 2) return tall(prog(nodeText('fan', q.p)) + (z.done && q.kind === 1 ? table('struct fan', [['max_rpm', q.p['max-rpm'], q.which === 'max_rpm'], ['pulses', q.p['pulses-per-revolution'] ?? 2, q.which === 'pulses']]) : ''));
+  if (q.kind === 2) return map({ drivers: [['kitfan', 'kit,fan', true]], devices: q.dev.map(d => [d.name, d.off ? 'disabled' : d.compatible, !d.off]), links: z.done ? q.dev.flatMap((d, j) => !d.off && d.compatible === 'kit,fan' ? [[0, j]] : []) : [] });
+  if (q.kind === 3) return tall(term(q.out, { top: true, h: 200 }));
+  const h = HISTORY[q.h]; return tall(prog(nodeText('fan', NODE_OF[h.kind])) + term(h.cmd.map(c => `# ${c} example${c === 'insmod' ? '.ko' : ''}`), { top: true, h: 84 }));
+}
+function why(q) {
+  if (q.kind === 0) return { ok: 'the strings are the same, the node isn’t disabled, and max-rpm is there. pulses-per-revolution is optional.', err: 'the strings match, so probe runs. But max-rpm is required and it’s missing, so probe returns an error.', no: `the driver wants kit,fan, and this node says ${q.p.compatible}. No match, no probe, no message.`, none: 'the node is disabled, so the kernel makes no device from it. Nothing else matters then.' }[q.ans];
+  if (q.kind === 1) return q.which === 'max_rpm' ? `the driver copies the number from the node: ${q.ans}.` : q.p['pulses-per-revolution'] === undefined ? 'the node doesn’t have pulses-per-revolution, so the driver uses its default, 2.' : `the node says ${q.ans}, so the default isn’t used.`;
+  if (q.kind === 2) return `probe runs once for each device that is there and says kit,fan: ${q.ans}.`;
+  if (q.kind === 3) return { cmp: `the driver is loaded and the device is there, but it says ${q.bad}, not kit,fan.`, dis: 'the node is in the tree, but the kernel made no device from it. Look at its status.', prop: 'probe ran, didn’t find max-rpm, and returned an error. Both lines are in the log.', tree: 'the tree the kernel got has no node called fan. Maybe the board booted with another .dtb than you think.' }[q.ans];
+  return HISTORY[q.h].why;
+}
+
+const PRACTICE = ['practice {', '    compatible = "fabio,practice";', '    practice,greeting = "Hello …";', '    practice,repeat = <3>;', '};'];
+const task = (now, ...out) => scene(prog(PRACTICE, now) + (out.length ? term(out, { top: true, h: 104 }) : ''));
+const TASKS = [
+  { name: 'TODO 1', sig: '"todo,fill-me-in"', what: 'Let the driver find its node. Until you do, it loads and nothing else happens. Afterwards the log says “probe”, once.', pic: task(-1, '# dmesg | tail -n 1', '… dtpractice practice: probe'),
+    nudge: 'The kernel compares this string with the one in the node, character by character. The node is at the top of the file.', steps: ['Put the compatible string of the node there.'] },
+  { name: 'TODO 2', sig: '/* TODO 2: practice,greeting */', what: 'Read the greeting. It’s a text this time, not a number. It’s required: without it, log why, and refuse the device.', pic: task(2),
+    nudge: 'The function names start with device_property_read_, followed by the type. They return 0 on success. For a required property, dev_err_probe() logs and returns the error in one call.', steps: ['Read "practice,greeting" with device_property_read_string().', 'If it fails, refuse to bind: return dev_err_probe(dev, ret, "missing practice,greeting\\n");'] },
+  { name: 'TODO 3', sig: '/* TODO 3: practice,repeat */', what: 'Read how often to say it. It’s optional: the default is 1, and the log must say that you used the default.', pic: task(3),
+    nudge: 'The same family of functions, another type. What does the example do when its optional number is missing? And what does the exercise want on top of that?', steps: ['Read "practice,repeat" with device_property_read_u32().', 'If it fails, log that and use 1.'] },
+  { name: 'TODO 4', sig: '/* TODO 4: log the greeting */', what: 'Log the greeting “repeat” times, but at most MAX_REPEAT times.', pic: task(-1, '# dmesg | tail -n 3', '… dtpractice practice: 1: Hello from the device tree', '…'),
+    nudge: 'What must happen when the node says 1000? And which placeholder lines in probe() can go when you’re done?', steps: ['Log the greeting min(repeat, MAX_REPEAT) times with dev_info().'] }
+];
+
+Kit.lesson({ parts: [
+  { id: 'see-it', name: 'See it', steps: [{ id: 'halves', name: 'Two halves', ...halves }, { id: 'numbers', name: 'Numbers from the node', ...numbers }] },
+
+  Kit.code({ lines: SRC, steps: STEPS, means, pic: codePic, big: 'Next part',
+    intro: 'A driver for a pretend fan. It starts at the bottom: tap “Next line”. Or tap any line to see what it means.',
+    low: `<section><h2>How this was recorded</h2><p>The order of the lines, the numbers and the log come from a real run on an emulated ARM board with Linux 6.12.70, not from a MicroZed. There’s no real fan: the driver only reads the node and logs.</p><p>At the line with <code>.compatible</code>, no code of yours runs. The kernel reads your table there.</p></section>
+<section><h2>Run it on the board</h2><p>You don’t have to: reading along is enough. To run it, the fan needs its own node. Add it when you make <code>practice.dtb</code> for the exercise (README, “Put the node on the board”), right after <code>add-practice-node.sh</code>. Then one reboot gives you both nodes.</p>
+<pre class="prog">${['fdtput -c practice.dtb /fan', 'fdtput -t s practice.dtb /fan \\', '  compatible kit,fan', 'fdtput -t u practice.dtb /fan \\', '  max-rpm 3000', 'make push-example'].map(l => `<span>${esc(l)}</span>`).join('')}</pre>
+<p>That’s on the laptop, and the README says how to load it on the board. Then change something:</p>
+<details><summary>Write 5400 instead of 3000 in the node. Must you compile the driver again?</summary><p>No. Only the .dtb changes, and the board has to boot with it. The log then says 5400 rpm.</p></details>
+<details><summary>Load the example, then look for fan in ${R.replace('/sys/bus/platform/', '…/')}. What is it?</summary><p>A link to the fan’s device. It’s there as long as the two are bound.</p></details></section>` }),
+
+  { id: 'break-it', name: 'Break it', steps: [{ id: 'typo', name: 'Typo', ...typo }, { id: 'number', name: 'Bad number', ...number }, { id: 'status', name: 'Disabled', ...status }, { id: 'ending', name: 'No end', ...ending }] },
+
+  { id: 'at-work', name: 'At work',
+    init: () => machine(true),
+    view: s => ({
+      pic: map({ drivers: DRV.map(([n, c], i) => [n, c, s.on[i]]), devices: DEV.map(([n, c], j) => [n, there(s, j) ? c.at(-1) : 'disabled', there(s, j)]), links: DRV.flatMap((_, i) => s.on[i] ? takes(s, i).map(j => [i, j]) : []), tap: true }), say: s.say,
+      ctl: '<span class="lab">Load or unload a driver</span>' + row(...SHORT.map((n, i) => btn('drv', n, '', { v: i, pressed: s.on[i] }))) + '<span class="lab">Which machine? (this boots it again)</span>' + row(btn('model', 'Basic', '', { v: 0, pressed: !s.deluxe }), btn('model', 'Deluxe', '', { v: 1, pressed: s.deluxe })),
+      low: `<section><h2>What dmesg shows</h2>${term(s.log.length ? s.log : ['# '], { h: 150 })}<p>Every line starts with the driver’s name and the device’s name.</p></section>
+<section><h2>The heater has two names</h2>${prog(['heater {', '    compatible = "kit,heater-v2",', '                 "kit,heater";', '};'])}<p>The most exact name comes first. If nobody knows it, an older driver can still take the device by the second name. A new version of a chip often works this way from day one.</p></section>
+<section><h2>Try this</h2><p>The basic and the deluxe machine run the same drivers. How many times does probe run in each, with all three drivers loaded?</p><details><summary>The answer</summary><p>Four times in the deluxe one, twice in the basic one: water-pump and heater. kitdisplay is loaded there too, but it has nothing to do.</p></details><p>The machine is made up, but the matching is real: small test drivers with these names gave the same result on the emulated board, for every combination.</p></section>`
+    }),
+    tap: toggle,
+    on: { drv: toggle, model(s, v) { Object.assign(s, machine(!!v)); } } },
+
+  { id: 'your-turn', name: 'Your turn', steps: [
+    Kit.quiz({ ask, pic: quizPic, why,
+      ready: '<p>Then go to “Write it”, above. The exercise is a driver just like this one, with a greeting instead of a fan.</p></section><section><h2>The order of the questions</h2><p>When a driver does nothing, ask in this order:</p><ol><li>Is the node in the tree?</li><li>Is there a device, or is the node disabled?</li><li>Are the two strings the same?</li><li>Did probe return an error?</li></ol>' }),
+    Kit.write({ tasks: TASKS,
+      run: [['On the laptop', ['cd ~/microzed-linux/practice/linux', 'cd 05-platform-driver-dt', 'make push']], ['On the board', ['insmod /root/ex05/dtpractice.ko', 'dmesg | tail -n 5', 'cd /sys/bus/platform/devices', 'cat practice/greeting', 'cat practice/repeat', 'rmmod dtpractice']]],
+      intro: 'First put the node on the board: README, “Put the node on the board”. You do that once. Then write your code in <code>dtpractice.c</code>, and after each TODO:',
+      first: 'Try each TODO on your own first. The steps are nearly the answer.',
+      after: 'When the log shows the greeting three times, compare your code with the model solution, on the laptop: <code>diff -u dtpractice.c solution/dtpractice.c</code>',
+      low: '<section><h2>What’s different from the example</h2><ul><li>One property is a <b>text</b>. The function gives you a pointer to the text in the tree, so there’s nothing to copy or to free.</li><li>The names start with <code>practice,</code>. Properties that belong to one maker have its name in front.</li><li>The optional number has a <b>limit</b>. The tree is written by people, and a typo there mustn’t fill your log.</li></ul></section><section><h2>Given in the file</h2><ul><li>Two small files in <code>/sys</code>, greeting and repeat, show what the driver has read. <code>greeting_show</code> and <code>repeat_show</code> fill them.</li><li><code>priv</code> plays the part of <code>fan</code>. Until you write TODO 2 and 3, it holds placeholders: greeting shows “TODO”.</li><li>The <code>#if</code> around remove is for older kernels, where that function returned a number.</li></ul></section>' })
+  ] }
+] });
+}
+</script>
+</body>
+</html>

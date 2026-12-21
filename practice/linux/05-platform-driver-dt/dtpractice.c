@@ -17,7 +17,7 @@
  * match table (TODO 1). Compare when done:
  *     diff -u dtpractice.c solution/dtpractice.c
  *
- * Stuck? HINTS.md: a nudge for each part, then the steps.
+ * Stuck? Hints for each TODO: practice/visual/device-tree.html, "Your turn".
  */
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
