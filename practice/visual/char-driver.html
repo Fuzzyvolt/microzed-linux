@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Character driver playground</title>
+<meta name="claude:search" content="An interactive lesson on Linux character device drivers in C: what happens between cat /dev/x and the driver's read function, file_operations, user pointers, copy_to_user and copy_from_user, the file position, end of file, the return value of write, and the mutex. You step through one read, run a complete misc driver line by line, break it on purpose and see the recorded kernel messages, change the chunk size of a read, answer practice questions, and get hints for writing /dev/practice yourself. Dark grey page with a program above and a driver below.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Mono:wght@500;700&family=Red+Hat+Text:wght@400;600&display=swap">
+<link rel="stylesheet" href="kit.css">
+<style>
+.say{min-height:5.6em}
+/* the program above, the driver below, and what goes between them */
+.world{width:100%;align-self:start}
+.world .bar{height:28px;border-radius:6px;padding:0 10px;margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;font-weight:600;font-size:14px;white-space:nowrap}
+.bar.u{background:var(--read);color:var(--onmark)}.bar.k{background:var(--ink);color:var(--bg)}
+.world .cells{margin-bottom:2px}.world .cells div{height:38px;font-size:18px}
+.world .trip{height:32px;display:grid;place-items:center;font:700 14px "Red Hat Mono",monospace;white-space:pre}
+.world .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px;margin-top:6px}
+.world .prog{background:var(--cell);margin-bottom:8px}
+</style>
+</head>
+<body>
+<header class="in"><h1>Character driver</h1><p>Goes with Linux exercise 04</p></header>
+<nav class="in" id="nav" aria-label="Parts of the lesson"></nav>
+<main class="in" id="main"></main>
+<script src="kit.js"></script>
+<script>
+{
+const { cells, term, prog, vars: table, btn, row, slider, rnd, esc } = Kit;
+const blank = n => Array(n).fill('');
+/* A text as slots: ␣ is a space, ↵ is the end of the line. */
+const slots = t => [...t].map(c => c === ' ' ? '␣' : c === '\n' ? '↵' : c === '\0' ? '\\0' : c);
+const seen = t => slots(t).join('');
+const world = html => `<div class="world">${html}</div>`;
+const user = (name, right = 'user space') => `<div class="bar u"><span>${esc(name)}</span><span>${esc(right)}</span></div>`;
+const driver = (name, right = 'kernel') => `<div class="bar k"><span>${esc(name)}</span><span>${esc(right)}</span></div>`;
+const trip = t => `<div class="trip">${esc(t) || ' '}</div>`;
+const all = (n, kind) => Object.fromEntries([...Array(n).keys()].map(i => [i, kind]));
+const RECORDED = 'The output on this page was recorded on an <b>emulated</b> ARM board with Linux 6.12, not on a real MicroZed. A … marks what was left out, and the times in front of kernel messages are left out too.';
+
+/* ---------- see it: one read ---------- */
+const V1 = 'visit 1\n';
+const READ = [
+  { say: 'cat shows what’s in a file. /dev/visits looks like a file, but behind the name is a driver: C code inside Linux.', line: 'cat /dev/visits' },
+  { say: 'cat opens /dev/visits. Linux finds the driver that made this name. This opened file starts at position 0.', line: 'open("/dev/visits", O_RDONLY)', trip: '↓ open', pos: 0 },
+  { say: 'cat asks for data: at most 65536 bytes, to be put in its buffer. Linux calls the driver’s read function.', line: 'read(fd, buf, 65536)', trip: '↓ read, at most 65536', pos: 0 },
+  { say: 'The driver makes its answer, 8 bytes, in its own memory. cat can’t look in there.', line: 'len = scnprintf(…);', text: 'write', pos: 0 },
+  { say: 'copy_to_user copies the 8 bytes across the border, into cat’s buffer.', line: 'copy_to_user(ubuf, text, 8)', trip: '↑ 8 bytes', text: '', buf: 'write', pos: 0 },
+  { say: 'The driver moves the position to 8 and returns 8: “you got 8 bytes”. cat prints them.', line: '*ppos = 8;  return 8;', trip: '↑ returns 8', text: '', buf: '', pos: 8, out: true },
+  { say: 'Is there more? cat can’t know, so it always asks again.', line: 'read(fd, buf, 65536)', trip: '↓ read, at most 65536', buf: '', pos: 8, out: true },
+  { say: 'The position isn’t 0 any more: this reader has had everything. The driver returns 0, and that means end of file. cat stops.', line: 'if (*ppos > 0) return 0;', trip: '↑ returns 0', buf: '', pos: 8, out: true }
+];
+const readPic = p => world(user('cat')
+  + cells({ cells: p.buf === undefined ? blank(8) : slots(V1), hit: p.buf ? all(8, p.buf) : {} })
+  + trip(p.trip || '')
+  + driver('driver of /dev/visits')
+  + cells({ cells: p.text === undefined ? blank(8) : slots(V1), hit: p.text ? all(8, p.text) : {} })
+  + table('kept by Linux for this open file', [['position', p.pos === undefined ? '–' : p.pos, p.pos === 8 && p.trip === '↑ returns 8']]));
+const seeRead = {
+  id: 'read', name: 'Read',
+  init: () => ({ at: 0 }),
+  view(s) {
+    const p = READ[s.at], end = s.at === READ.length - 1;
+    return { pic: readPic(p), say: p.say, line: p.line,
+      ctl: row(end ? btn('reset', 'Start again', 'go') : btn('next', 'Next step', 'go'), btn('back', 'Back', '', { off: s.at === 0 })),
+      low: `<section><h2>On the board’s screen</h2>${term(['# cat /dev/visits', ...(p.out ? ['visit 1'] : [])], { h: 66 })}<p>The two rows of slots in the picture are two pieces of memory. ␣ is a space, and ↵ is the end of the line, <code>\\n</code>: also one byte.</p></section>
+<section><h2>New words</h2><ul><li><b>Kernel:</b> Linux itself. It may touch everything: all memory and all hardware.</li><li><b>User space:</b> where programs such as cat run. A program can only reach its own memory, so it has to ask the kernel for the rest.</li><li><b>Driver:</b> a part of the kernel that knows one device. It can be loaded later, as a <b>module</b>.</li><li><b>Character device:</b> a device you read and write as a row of bytes.</li></ul><p>Most drivers have hardware behind them. This one only counts its visitors, so you can look at the driver itself.</p></section>` };
+  },
+  on: { next(s) { s.at++; }, back(s) { s.at--; } }
+};
+
+/* ---------- see it: one write. Recorded with a small test driver that returns what you tell it to. ---------- */
+const SINK = {
+  3: { log: ['# echo hi > /dev/sink', '# dmesg', '…', 'sink: got "hi\\n", returns 3'], say: '“hi” and the end of the line are 3 bytes. The driver returns 3: I took them all. echo is done.' },
+  1: { log: ['# echo hi > /dev/sink', '# dmesg', '…', 'sink: got "hi\\n", returns 1', 'sink: got "i\\n", returns 1', 'sink: got "\\n", returns 1'], say: 'The driver took only 1 byte. That’s allowed. echo writes again with the rest, until everything is gone: three writes.' },
+  0: { log: ['# echo hi > /dev/sink', '(nothing happens)', '# dmesg      (in a second window)', '…', 'sink: got "hi\\n", returns 0', 'sink: got "hi\\n", returns 0', '…'], say: '0 means: I took nothing. It isn’t an error, so echo tries again with the same 3 bytes. And again, forever. echo hangs.' },
+  '-28': { log: ['# echo hi > /dev/sink', 'sh: write error: No space left on device'], say: 'A negative number is an error. 28 is ENOSPC, and the shell turns it into a sentence. echo gives up.' }
+};
+const seeWrite = {
+  id: 'write', name: 'Write',
+  init: () => ({ r: 3 }),
+  view: s => ({
+    pic: world(user('echo hi > /dev/sink') + trip('↓ 3 bytes: h i ↵') + driver('driver of /dev/sink') + trip(`↑ returns ${s.r}`) + term(SINK[s.r].log, { top: true, h: 162 })),
+    say: SINK[s.r].say, line: `return ${s.r === -28 ? '-ENOSPC' : s.r};`,
+    ctl: '<span class="lab">What does the driver’s write function return?</span>' + row(...[3, 1, 0, -28].map(v => btn('r', { 3: '3', 1: '1', 0: '0', '-28': '-ENOSPC' }[v], '', { v, pressed: s.r === v }))),
+    low: `<section><h2>The return value is the answer</h2><ul><li><b>More than 0:</b> how many bytes went over. For write: how many I took.</li><li><b>0:</b> for read, the end of the file. For write, nothing was taken.</li><li><b>Less than 0:</b> an error. A driver returns a minus and a name, such as <code>-EINVAL</code>.</li></ul></section>
+<section><h2>What’s /dev/sink?</h2><p>A small test driver, made for this page. It returns whatever number you choose. <code>dmesg</code> shows the messages that drivers write.</p><p>${RECORDED}</p></section>` }),
+  on: { r(s, v) { s.r = v; } }
+};
+
+/* ---------- the whole example, line by line ---------- */
+/* Exactly example/example.c in linux/04-misc-driver. Change both together. */
+const SRC = String.raw`#include <linux/fs.h>
+#include <linux/miscdevice.h>
+#include <linux/module.h>
+#include <linux/mutex.h>
+#include <linux/uaccess.h>
+
+static int visits;
+static DEFINE_MUTEX(visits_lock);
+
+static ssize_t visits_read(
+    struct file *file,
+    char __user *ubuf,
+    size_t count, loff_t *ppos)
+{
+    char text[24];
+    int len;
+
+    if (*ppos > 0)
+        return 0;
+    if (count < sizeof(text))
+        return -EINVAL;
+
+    if (mutex_lock_interruptible(
+            &visits_lock))
+        return -ERESTARTSYS;
+    visits++;
+    len = scnprintf(
+        text, sizeof(text),
+        "visit %d\n", visits);
+    mutex_unlock(&visits_lock);
+
+    if (copy_to_user(ubuf,
+            text, len))
+        return -EFAULT;
+    *ppos = len;
+    return len;
+}
+
+static const struct file_operations
+visits_fops = {
+    .owner = THIS_MODULE,
+    .read = visits_read,
+};
+
+static struct miscdevice
+visits_dev = {
+    .minor = MISC_DYNAMIC_MINOR,
+    .name = "visits",
+    .fops = &visits_fops,
+};
+
+static int __init visits_init(void)
+{
+    return misc_register(
+        &visits_dev);
+}
+
+static void __exit visits_exit(void)
+{
+    misc_deregister(&visits_dev);
+}
+
+module_init(visits_init);
+module_exit(visits_exit);
+
+MODULE_LICENSE("GPL");
+MODULE_DESCRIPTION("Visitor count");`.split('\n');
+const at = (text, from = 0) => SRC.findIndex((l, i) => i >= from && l.includes(text));
+const MEANS = {
+  '#include <linux/fs.h>': 'Kernel code has its own headers. There’s no stdio.h in here. This one gives you struct file and struct file_operations.',
+  '#include <linux/miscdevice.h>': 'Gives you struct miscdevice, the short way to make a character device.',
+  '#include <linux/module.h>': 'Every module needs this one.',
+  '#include <linux/mutex.h>': 'Gives you the mutex: a lock that only one can hold at a time.',
+  '#include <linux/uaccess.h>': 'Gives you copy_to_user and copy_from_user.',
+  'static int visits;': 'The count. There’s one, shared by every program that reads. It starts at 0. static: only this file can see it.',
+  'static DEFINE_MUTEX(visits_lock);': 'Makes a lock with the name visits_lock. Our rule: only touch visits while you hold it.',
+  'static ssize_t visits_read(': 'Linux calls this when a program reads /dev/visits. ssize_t is a size that can also be negative, for errors.',
+  'struct file *file,': 'The open file. We don’t need it here.',
+  'char __user *ubuf,': 'Where the program wants its bytes. __user marks it as an address of the program, not of the kernel. Don’t use it directly.',
+  'size_t count, loff_t *ppos)': 'count: how many bytes fit there. ppos: the address of the position in the file. loff_t is a 64-bit number.',
+  'char text[24];': 'Room for the answer, in the kernel’s own memory. The longest possible text needs 18 bytes, and one more for the \\0.',
+  'int len;': 'How many bytes the text really has.',
+  'if (*ppos > 0)': 'Has this reader been here already? Then the position has moved.',
+  'return 0;': 'For read, 0 means: end of file.',
+  'if (count < sizeof(text))': 'Is there enough room for the longest text? A shortcut: this driver only gives its answer in one piece.',
+  'return -EINVAL;': 'An error: “Invalid argument”. In the kernel you return errors as negative numbers.',
+  'if (mutex_lock_interruptible(': 'Take the lock. If someone else has it, sleep until it’s free. It returns 0 once you have it.',
+  '&visits_lock))': '& means “the address of”: which lock to take.',
+  'return -ERESTARTSYS;': 'You pressed Ctrl-C while it was waiting. We don’t have the lock, so there’s nothing to unlock. Linux deals with the rest.',
+  'visits++;': 'Add 1. On two CPUs, two readers could do this at the same moment and lose a visit. That’s why there’s a lock.',
+  'len = scnprintf(': 'Like printf, but into an array. It returns how many characters it wrote, without the \\0 at the end.',
+  'text, sizeof(text),': 'Where to write, and how much room there is. It never writes more than that.',
+  '"visit %d\\n", visits);': '%d is replaced by visits, and \\n ends the line.',
+  'mutex_unlock(&visits_lock);': 'Give the lock back. From here on we only use text, and that’s our own copy.',
+  'if (copy_to_user(ubuf,': 'Copies bytes from the kernel to the program. First the address in the program.',
+  'text, len))': 'Then where they are now, and how many. It returns how many bytes it could NOT copy, so 0 is good.',
+  'return -EFAULT;': '“Bad address”: the program gave an address it can’t use. You choose this error yourself. copy_to_user only counts bytes.',
+  '*ppos = len;': 'Move the position. The next read of the same open file starts here.',
+  'return len;': 'How many bytes the program got.',
+  'static const struct file_operations': 'A struct full of function pointers. A function pointer is a variable that holds the address of a function.',
+  'visits_fops = {': 'The name of our table: what this driver can do.',
+  '.owner = THIS_MODULE,': '.owner = sets one field by name. This one keeps the module loaded while the file is open.',
+  '.read = visits_read,': 'On read, call visits_read. There’s no .write, so writing gives the error “Invalid argument”.',
+  'static struct miscdevice': 'A misc device is a simple character device. Linux takes care of the numbers and of the name in /dev.',
+  'visits_dev = {': 'Our device. The next lines fill in its fields.',
+  '.minor = MISC_DYNAMIC_MINOR,': 'Every device has a number. This says: Linux, pick a free one.',
+  '.name = "visits",': 'The name in /dev.',
+  '.fops = &visits_fops,': 'The address of our table. This is how Linux gets from /dev/visits to visits_read.',
+  'static int __init visits_init(void)': 'Runs once, when you load the module. __init: Linux may throw this code away afterwards.',
+  'return misc_register(': 'Tells Linux about our device. The next line says which one.',
+  '&visits_dev);': 'Makes /dev/visits. It returns 0 if that worked. If not, loading the module fails with that error.',
+  'static void __exit visits_exit(void)': 'Runs once, when you remove the module.',
+  'misc_deregister(&visits_dev);': 'Takes /dev/visits away again.',
+  'module_init(visits_init);': 'There’s no main in a driver. This says which function to run when the module is loaded.',
+  'module_exit(visits_exit);': 'And this one when it’s removed.',
+  'MODULE_LICENSE("GPL");': 'The licence of your code. Many kernel functions can only be used by modules with a GPL licence.',
+  'MODULE_DESCRIPTION("Visitor count");': 'A short text about the module, for people who look it up.'
+};
+const means = i => MEANS[SRC[i].trim()] || '';
+
+/* Every line in the order the emulated board ran it. */
+const STEPS = (() => {
+  const out = [], log = [], d = { visits: 0, lock: 'free' }; let u = null, r = null;
+  const rec = (text, from, say, chg = [], main = false) => out.push({ ln: at(text, from), say, main, chg, log: [...log], d: { ...d }, u: { ...u }, r: r && { ...r } });
+  const READ = at('visits_read('), MID = at('if (count <'), LOCK = at('mutex_lock_int');
+  log.push('# insmod example.ko'); u = { name: 'insmod' };
+  rec('return misc_register', 0, 'insmod loads the module, and Linux calls visits_init. From now on there’s a /dev/visits.', [], true);
+  let pos = 0;
+  const call = (say, name, count) => { u = { name, count, buf: u.buf || '' }; r = { pos, len: '', text: '' }; rec('if (*ppos > 0)', READ, say, [], true); };
+  for (const n of [1, 2]) {
+    log.push('# cat /dev/visits'); u = {}; pos = 0;
+    call(n === 1 ? 'cat opened the file and reads. Linux finds .read in our table and calls visits_read. The position is 0, so go on.' : 'Another cat, so another open file, and that one starts at position 0. But visits is still 1.', 'cat', 65536);
+    rec('if (count <', READ, `Is ${u.count} less than 24? No, there’s plenty of room.`);
+    d.lock = 'taken'; rec('if (mutex_lock_int', READ, 'The lock was free. Now it’s ours, and any other reader has to wait here.', ['lock']);
+    d.visits++; rec('visits++;', READ, `visits goes from ${n - 1} to ${n}.`, ['visits']);
+    Object.assign(r, { text: `visit ${n}\n`, len: 8 }); rec('len = scnprintf(', READ, `The text is “visit ${n}” and the end of the line: 8 bytes. It’s still only in the kernel.`, ['text', 'len']);
+    d.lock = 'free'; rec('mutex_unlock', READ, 'We’re done with visits, so give the lock back at once.', ['lock']);
+    u.buf = r.text; rec('if (copy_to_user', READ, 'All 8 bytes are in cat’s buffer. 0 bytes were left over, so skip the error.', ['buf']);
+    pos = r.pos = 8; rec('*ppos = len;', READ, 'Move the position to 8, so that the next read knows.', ['*ppos']);
+    log.push(`visit ${n}`); rec('return len;', READ, `cat gets the 8 and prints the 8 bytes.` + (n === 1 ? ' But it doesn’t know that this was all.' : ''));
+    call('cat asks again, with the same open file. The position is 8 now, and that’s more than 0.', 'cat', 65536);
+    rec('return 0;', READ, n === 1 ? 'So return 0: end of file. cat stops. Nothing was counted this time.' : 'Return 0 again, and cat stops. visits stays 2.');
+  }
+  log.push('# dd if=/dev/visits bs=4 count=1'); u = {}; pos = 0;
+  call('dd is a program that lets you choose how much it asks for. Here 4 bytes. The position is 0, so go on.', 'dd', 4);
+  rec('if (count <', READ, 'Is 4 less than 24? Yes. This driver can’t give its answer in pieces.');
+  log.push('dd: /dev/visits: Invalid argument'); rec('return -EINVAL;', MID, 'So it returns an error, and dd turns it into words. Your driver in the exercise will do better.');
+  log.push('# rmmod example'); u = { name: 'rmmod' }; r = null;
+  rec('misc_deregister', 0, 'rmmod removes the module, and Linux calls visits_exit. /dev/visits is gone, and so is the count.', [], true);
+  return out;
+})();
+const codePic = (p, start) => {
+  const show = (n, v) => [n, v === '' || v === undefined ? '–' : typeof v === 'string' ? seen(v) : v, !start && p.chg.includes(n)];
+  const u = start ? {} : p.u, r = start ? {} : p.r || {};
+  return `<div class="split"><div style="grid-column:1/-1">${term(start ? ['# '] : p.log, { h: 78 })}</div>`
+    + `<div>${table(start ? 'program' : 'program: ' + p.u.name, [show('count', u.count), show('buf', u.buf)])}${table('whole driver', start ? [['visits', '–'], ['lock', '–']] : [show('visits', p.d.visits), show('lock', p.d.lock)])}</div>`
+    + table('this call', [show('*ppos', r.pos), show('len', r.len), show('text', r.text)]) + '</div>';
+};
+
+/* ---------- break it. All output was recorded with a changed example.c. ---------- */
+const noPos = {
+  id: 'pos', name: 'Position',
+  init: () => ({ bad: 1, n: 0, done: false }),
+  view(s) {
+    const out = [...Array(s.bad ? s.n : Math.min(1, s.n)).keys()].map(i => `visit ${i + 1}`), pos = s.bad || !s.n ? 0 : 8;
+    return { pic: world(prog(['if (copy_to_user(ubuf,', '        text, len))', '    return -EFAULT;', '*ppos = len;', 'return len;'], -1, s.bad ? [3] : [])
+        + `<div class="two">${table('the open file', [['*ppos', pos, pos === 8 && s.n === 1]])}${table('last read', [['returned', !s.n ? '–' : s.done ? 0 : 8]])}</div>`
+        + term(['# cat /dev/visits', ...out, ...(s.done ? ['# '] : [])], { h: 122 })),
+      say: s.bad ? !s.n ? 'The line that moves the position is gone. Let cat read a few times.'
+          : s.n < 3 ? `cat got 8 bytes, so it asks again. The position is still 0: the driver thinks this is a new reader.` : `${s.n} reads, and never a 0. cat will go on until you press Ctrl-C.`
+        : !s.n ? 'Now the line is back. Let cat read.' : s.done ? 'The position is 8, so the second read returns 0, and cat stops.' : 'cat got 8 bytes, and the position moved to 8. Let cat ask again.',
+      line: !s.n ? '*ppos = len;' : s.done ? 'if (*ppos > 0)  // 8: yes' : s.bad ? 'if (*ppos > 0)  // 0: no' : 'if (*ppos > 0)  // 0: no',
+      ctl: row(btn('read', 'cat reads', 'go', { off: s.done }), btn('again', 'Start again')) + row(btn('bad', 'Line deleted', '', { v: 1, pressed: !!s.bad }), btn('bad', 'Line there', '', { v: 0, pressed: !s.bad })),
+      low: `<section><h2>What you’d notice</h2><p>The screen fills up as soon as you use <code>cat</code>. On the emulated board it printed about 25,000 lines in one second.</p><p>With <code>cp /dev/visits file</code> it’s worse: you see nothing, and the file grows until the disk is full.</p></section><section><h2>Why the driver must do it</h2><p>Linux keeps one position for each open file, and gives your function its address. But it doesn’t know how much you handed out, so it never moves the position by itself.</p></section>` };
+  },
+  on: { read(s) { s.n++; if (!s.bad && s.n > 1) s.done = true; }, again(s) { s.n = 0; s.done = false; }, bad(s, v) { Object.assign(s, { bad: v, n: 0, done: false }); } }
+};
+
+const LOCKED = ['# dmesg', '…', 'WARNING: cat/43 still has locks held!', '…', '1 lock held by cat/43:', ' #0: … (visits_lock) …, at: visits_read+0x40/0x11c [example]', '…'];
+const noUnlock = {
+  id: 'unlock', name: 'Lock',
+  init: () => ({ n: 0, wait: false, now: -1, log: [], say: 'Someone moved the check for the end below the lock. That’s fine by itself. But look at how it leaves. Run cat.' }),
+  view: s => ({
+    pic: world(prog(['if (mutex_lock_interruptible(', '        &visits_lock))', '    return -ERESTARTSYS;', 'if (*ppos > 0)', '    return 0;'], s.now)
+      + table('whole driver', [['visits', s.n ? 1 : 0], ['lock', s.n ? 'taken' : 'free', s.n === 1 && !s.wait]])
+      + term([...s.log, ...(s.wait ? [] : ['# '])], { h: 96, mark: ['still has locks'] })),
+    say: s.say, line: s.now === 0 ? 'mutex_lock_interruptible(…)' : s.now === 2 ? 'return -ERESTARTSYS;' : s.n ? 'return 0;  // and the lock?' : 'if (*ppos > 0)',
+    ctl: row(btn('cat', 'cat /dev/visits', s.n ? '' : 'go', { off: s.wait }), btn('msg', 'dmesg', '', { off: s.wait || !s.n })) + row(btn('stop', 'Ctrl-C', '', { off: !s.wait }), btn('reset', 'Start again')),
+    low: `<section><h2>What you’d notice</h2><p>The first test passes. The next program that opens the device hangs, and so does every one after it. The hint comes from the lock, but the bug is in the call before.</p></section><section><h2>Who warned you?</h2><p>The emulated kernel has a lock checker switched on (<code>CONFIG_PROVE_LOCKING</code>). It makes everything slower, so most boards run without it, and then you get no message at all.</p></section><section><h2>The habit</h2><p>Count the ways out of the part between lock and unlock. Every one of them must unlock, also the errors. Our example has only one way out there, and that’s the easiest fix.</p></section>` }),
+  on: {
+    cat(s) {
+      s.log.push('# cat /dev/visits'); s.n++;
+      if (s.n === 1) { s.now = 4; s.log.push('visit 1'); s.say = 'It looks perfect! But cat read twice. The second read returned 0 from inside the lock, and never gave it back.'; }
+      else { s.wait = true; s.now = 0; s.say = 'This cat waits for the lock. The one who took it is long gone, so it waits forever.'; }
+    },
+    msg(s) { s.log.push(...LOCKED); s.say = 'This kernel has a lock checker, and it caught it: the first cat ended while it still held visits_lock, taken in visits_read.'; },
+    stop(s) { s.wait = false; s.now = 2; s.log.push('^C'); s.say = 'You get your prompt back, because of “interruptible” in the name. But the lock is still taken: the next cat hangs too.'; }
+  }
+};
+
+const OOPS = (cmd, fault, kind) => [`# ${cmd}`, 'Segmentation fault', '# dmesg', '…', fault, kind, '…', 'Call trace:', ' mmiocpy from visits_read+0xa0/0xd0 [example]', '…'];
+const CAT = 'cat /dev/visits', BADREAD = './badread /dev/visits';
+/* key: way (c: copy_to_user, m: memcpy), address (g: good, b: bad), protection (1: on, 0: off) */
+const DIRECT = {
+  cg1: ['# ' + CAT, 'visit 1'], cg0: ['# ' + CAT, 'visit 1'],
+  cb1: ['# ' + BADREAD, 'read returned -1 (Bad address)'], cb0: ['# ' + BADREAD, 'read returned -1 (Bad address)'],
+  mg1: OOPS(CAT, 'Unhandled fault: page domain fault (0x81b) at 0xb6f1d000', 'Internal error: : 81b [#1] SMP ARM'),
+  mg0: ['# ' + CAT, 'visit 1'],
+  mb1: OOPS(BADREAD, 'Unhandled fault: page domain fault (0x81b) at 0x00001000', 'Internal error: : 81b [#2] SMP ARM'),
+  mb0: OOPS(BADREAD, 'Unable to handle kernel paging request at virtual address 00001000 when write', 'Internal error: Oops: 817 [#1] SMP ARM')
+};
+const direct = {
+  id: 'direct', name: 'Pointer',
+  init: () => ({ way: 'm', to: 'g', pan: 1 }),
+  view(s) {
+    const k = s.way + s.to + s.pan;
+    return { pic: world(term(DIRECT[k], { top: true, h: 262, mark: ['page domain fault', 'Unable to handle'] })),
+      say: s.way === 'c' ? s.to === 'g' ? 'The right way: 8 bytes in cat’s buffer, whatever the protection is set to.' : 'copy_to_user sees that the address is wrong and copies nothing. The driver returns -EFAULT. Nothing breaks.'
+        : k === 'mg1' ? 'The address is fine, and it still crashes. The kernel may not touch a program’s memory directly, and here that’s enforced.'
+        : k === 'mg0' ? 'It works! That’s the trap: this kernel was built without the protection, so your test passes. Now try a wrong address.'
+        : k === 'mb0' ? 'The program passes a wrong address, and it’s the kernel that crashes, in the middle of your driver.' : 'It crashes before it even matters whether the address is right: the kernel may not touch any of these.',
+      line: s.way === 'c' ? 'copy_to_user(ubuf, text, len)' : 'memcpy(ubuf, text, len);',
+      ctl: row(btn('way', 'memcpy', '', { v: 'm', pressed: s.way === 'm' }), btn('way', 'copy_to_user', '', { v: 'c', pressed: s.way === 'c' }))
+        + row(btn('to', 'cat’s buffer', '', { v: 'g', pressed: s.to === 'g' }), btn('to', 'Wrong address', '', { v: 'b', pressed: s.to === 'b' }))
+        + row(btn('pan', 'Protection on', '', { v: 1, pressed: s.pan === 1 }), btn('pan', 'Off', '', { v: 0, pressed: s.pan === 0 })),
+      low: `<section><h2>What the message says</h2><p>A crash in the kernel is called an <b>oops</b>. Read it from “Call trace”: visits_read called mmiocpy, and that’s another name for memcpy on ARM.</p><p>“Segmentation fault” is what you see in the shell. Linux stopped the program, but the bug is in the driver. After an oops, restart the board: the kernel may have been left half done.</p></section>
+<section><h2>The protection</h2><p>It’s called <b>PAN</b>, privileged access never. Linux 6.12 for 32-bit ARM switches it on unless someone turns it off (<code>CONFIG_ARM_PAN</code>). Both cases were recorded, on one emulated kernel with it and one without.</p><p>What does your board have? <code>zcat /proc/config.gz | grep ARM_PAN</code> tells you, if its kernel was built with that file.</p><p>copy_to_user opens the door for just this one copy, and closes it again.</p></section>
+<section><h2>Three more reasons</h2><ul><li>The compiler doesn’t warn you. <code>__user</code> is only a note for people and for a separate checker, sparse.</li><li>A program can pass any number as an address, by mistake or on purpose.</li><li>The buffer may not be in memory yet. In the recorded run, cat’s buffer had no memory at all until copy_to_user made Linux fetch some. That takes time, so copy_to_user can sleep.</li></ul><p><code>badread</code> is a small test program that calls read with the address 0x1000.</p></section>` };
+  },
+  on: { way(s, v) { s.way = v; }, to(s, v) { s.to = v; }, pan(s, v) { s.pan = v; } }
+};
+
+/* A driver that keeps a message of up to 8 bytes. msg is what's in its memory, stored is how much of it counts. */
+const OLD = 'pin 47\n\0', NEWER = 'ok\n 47\n\0', U32 = 2 ** 32;
+const BELOW = [
+  { m: OLD, stored: 7, pos: 0, say: 'A driver keeps a message for whoever reads it, in 8 bytes of memory. Now it’s “pin 47” and the end of the line: 7 bytes.' },
+  { m: OLD, stored: 7, pos: 4, got: 'pin ', hit: [0, 4], say: 'A program reads 4 bytes and gets “pin␣”. Its position is 4.' },
+  { m: NEWER, stored: 3, pos: 4, got: 'pin ', say: 'Now someone else writes a new message, “ok”. Only 3 bytes count. The outlined ones are left over from before.' },
+  { m: NEWER, stored: 3, pos: 4 }
+];
+/* slots 0 to stored - 1 count (solid), the rest is left over from before (outline). took: the slots that were read. */
+const memory = (m, stored, pos, took, bad) => `<div class="cells" style="grid-template-columns:repeat(8,minmax(0,1fr))">${slots(m).map((x, i) => `<div class="${i < stored ? 'on' : took(i) && bad ? 'broken' : 'off'} ${took(i) ? 'hit-read' : ''}">${x}</div>`).join('')}${slots(m).map((_, i) => `<span>${i}${i === pos ? '<b style="background:var(--read)">pos</b>' : ''}</span>`).join('')}</div>`;
+const below = {
+  id: 'below', name: 'Below zero',
+  init: () => ({ at: 0, bad: 1 }),
+  view(s) {
+    const p = BELOW[s.at], end = s.at === 3, got = end ? s.bad ? '47\n\0' : '' : p.got || '';
+    const hit = p.hit || (end && s.bad ? [4, 8] : [0, 0]);
+    return { pic: world(user('a program', end && !s.bad ? 'read returned 0' : got ? 'got ' + seen(got) : '') + trip(end ? '↓ read, at most 4' : ' ') + driver('driver', `stored = ${p.stored}`)
+        + memory(p.m, p.stored, p.pos, i => i >= hit[0] && i < hit[1], end)
+        + table('in the driver', [['stored - pos', `${p.stored} - ${p.pos}`], ['left', end && !s.bad ? 'not calculated' : p.stored >= p.pos ? p.stored - p.pos : s.at === 2 ? '?' : p.stored - p.pos + U32, end && s.bad]])),
+      say: !end ? p.say : s.bad ? '3 - 4 becomes 4294967295, because size_t can’t go below 0. “Plenty left”, thinks the driver, and gives away the old 47.'
+        : 'First question: is the position at or past the end? 4 is past 3, so return 0. No old bytes get out.',
+      line: s.bad ? 'size_t left = stored - pos;\nn = min(count, left);' : 'if (pos >= stored)\n    return 0;',
+      ctl: row(end ? btn('again', 'Start again', 'go') : btn('next', 'Next step', 'go'), btn('back', 'Back', '', { off: !s.at })) + row(btn('bad', 'Subtract at once', '', { v: 1, pressed: !!s.bad }), btn('bad', 'Check first', '', { v: 0, pressed: !s.bad })),
+      low: `<section><h2>Why 4294967295?</h2><p><code>size_t</code> is <b>unsigned</b>: it has no minus sign. On this board it has 32 bits, so it counts from 0 to 4294967295. One step below 0 is the highest number. That’s called an <b>underflow</b>.</p></section>
+<section><h2>What you’d notice</h2><p>Usually nothing, and that’s the worst case. The program got bytes it should never see: an old message, or whatever comes next in the kernel’s memory.</p><p>A program that asks for more goes further. With <code>cat</code>, which asked for 65536 bytes, the emulated board crashed:</p>${term(['Unable to handle kernel paging request at virtual address bf00f000 when read', '…', 'Call trace:', ' __copy_to_user_std from r+0x100/0x128 [msg]', '…'], { top: true, h: 150 })}<p>This message driver is another small one, written for this page. copy_to_user protects you from a wrong address in the <b>program</b>. The other address, in the kernel, is your job.</p></section>` };
+  },
+  on: { next(s) { s.at++; }, back(s) { s.at--; }, again(s) { s.at = 0; }, bad(s, v) { s.bad = v; } }
+};
+
+/* ---------- at work: dd with a chunk size ---------- */
+const CLIMATE = '23.5 C 40 %\n', LEN = CLIMATE.length;
+const work = {
+  id: 'at-work', name: 'At work',
+  init: () => ({ bs: 5, pos: 0, reads: [] }),
+  view(s) {
+    const last = s.reads.at(-1), end = last === 0, full = s.reads.filter(r => r === s.bs).length, part = s.reads.filter(r => r && r < s.bs).length, from = s.pos - (last || 0);
+    const big = 100000, calls = Math.ceil(big / s.bs) + 1;
+    return { pic: world(user(`dd if=/dev/climate bs=${s.bs}`, '') + trip(last === undefined ? '' : `↑ read ${s.reads.length} returns ${last}`) + driver('driver of a climate sensor')
+        + cells({ cells: slots(CLIMATE), marks: s.pos < LEN ? [{ name: 'pos', kind: 'read', at: s.pos }] : [], hit: last ? Object.fromEntries([...Array(last).keys()].map(i => [from + i, 'read'])) : {} })
+        + table('so far', [['*ppos', s.pos], ['calls to read', s.reads.length], ['dd has', seen(CLIMATE.slice(0, s.pos)) || '–']])),
+      say: last === undefined ? `A sensor’s driver has a line of ${LEN} bytes ready. dd asks for ${s.bs} at a time. Move the slider, or start reading.`
+        : end ? `The position is ${LEN}, the end. So this read returns 0, and dd stops. It took ${s.reads.length} calls to read.`
+        : last < s.bs ? `dd asked for ${s.bs}, but only ${last} ${last === 1 ? 'was' : 'were'} left. It gets ${last}. Less than you asked for is not an error.`
+        : `${last} byte${last > 1 ? 's go' : ' goes'} over, and the position moves from ${from} to ${s.pos}.`,
+      line: last === undefined ? `read(fd, buf, ${s.bs})` : `read(fd, buf, ${s.bs}) = ${last}`,
+      ctl: slider('bs', 1, 16) + row(btn('one', 'Next read', 'go', { off: end }), btn('rest', 'All reads', '', { off: end }), btn('again', 'Start again')),
+      sliders: { bs: { value: s.bs, label: `dd asks for ${s.bs} byte${s.bs > 1 ? 's' : ''} at a time` } },
+      low: `<section><h2>What dd prints</h2>${term([`# dd if=/dev/climate bs=${s.bs}`, ...(end ? [CLIMATE.trim(), `${full}+${part} records in`, `${full}+${part} records out`] : [])], { top: true, h: 104 })}<p>${end ? `${full}+${part} means: ${full} full read${full === 1 ? '' : 's'}, and ${part} that got less.` : 'Let dd finish to see it.'} The last read, the one that returns 0, isn’t counted.</p><p>The sensor is made up, and so is its line of text. The driver and dd were run on the emulated board, with every size from 1 to 16.</p></section>
+<section><h2>Why the size matters</h2><p>Every call to read is a trip into the kernel and back. For a log of ${big.toLocaleString('en-US')} bytes, ${s.bs} at a time takes <b>${calls.toLocaleString('en-US')}</b> calls. With 4096 at a time, it’s 26.</p><p>The program chooses the size, not you. So a good driver gives the right bytes for <b>every</b> size: small pieces, big ones, and an end that comes in the middle of a piece.</p><p>Our example took a shortcut: it refuses a small buffer. Your driver in the exercise can’t do that.</p></section>` };
+  },
+  on: {
+    bs(s, v) { Object.assign(s, { bs: v, pos: 0, reads: [] }); },
+    one(s) { const n = Math.min(s.bs, LEN - s.pos); s.reads.push(n); s.pos += n; },
+    rest(s) { do this.one(s); while (s.reads.at(-1)); },
+    again(s) { this.bs(s, s.bs); }
+  }
+};
+
+/* ---------- your turn: questions ---------- */
+const TEXTS = ['23.5 C\n', 'on\n', 'empty\n', 'ready\n', 'off\n', '47 %\n'];
+const mix = list => { const a = [...list]; for (let i = a.length - 1; i > 0; i--) { const j = rnd(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const WAYS = [
+  { code: ['mutex_lock(&lock);', 'if (empty)', '    return 0;', 'send();', 'mutex_unlock(&lock);'], when: 'empty is true', ans: 'hang', why: 'it returned between lock and unlock, so the lock stays taken.' },
+  { code: ['if (empty)', '    return 0;', 'mutex_lock(&lock);', 'send();', 'mutex_unlock(&lock);'], when: 'empty is true', ans: 'ok', why: 'it returned before it took the lock, so there was nothing to unlock.' },
+  { code: ['mutex_lock(&lock);', 'if (error) {', '    mutex_unlock(&lock);', '    return -EIO;', '}', 'mutex_unlock(&lock);'], when: 'error is true', ans: 'ok', why: 'this way out unlocks before it returns.' },
+  { code: ['mutex_lock(&lock);', 'if (error)', '    return -EIO;', 'mutex_unlock(&lock);', 'return n;'], when: 'error is true', ans: 'hang', why: 'the error leaves without mutex_unlock.' },
+  { code: ['mutex_lock(&lock);', 'if (error)', '    return -EIO;', 'mutex_unlock(&lock);', 'return n;'], when: 'error is false', ans: 'ok', why: 'without an error it reaches mutex_unlock. The bug only shows when something goes wrong.' }
+];
+const quiz = Kit.quiz({
+  ask() {
+    const kind = rnd(6);
+    if (kind === 0) {
+      const t = TEXTS[rnd(TEXTS.length)], pos = rnd(t.length + 1), count = 1 + rnd(7);
+      return { kind, t, pos, count, ans: Math.min(count, t.length - pos), choices: [0, 1, 2, 3, 4, 5, 6, 7].map(v => [v, v]), text: `The driver has ${t.length} bytes. A program calls read and asks for ${count}. What does read return?` };
+    }
+    if (kind === 1) {
+      const len = 5 + rnd(20), bs = 2 + rnd(8), ans = Math.ceil(len / bs) + 1;
+      return { kind, len, bs, ans, choices: [ans - 1, ans, ans + 1, ans + 3].map(v => [v, v]), text: `A driver has ${len} bytes ready. dd reads until the end, ${bs} bytes at a time. How often does it call read?` };
+    }
+    if (kind === 2) {
+      const n = 4 + rnd(9), r = rnd(3) ? 1 + rnd(n) : 0;
+      if (rnd(2)) return { kind, n, r, sub: 0, ans: n - r, choices: mix([...new Set([n, r, 0, n - r])]).map(v => [v, `${v} bytes`]), text: `copy_to_user(ubuf, text, ${n}) returns ${r}. How many bytes arrived?` };
+      return { kind, n, r, sub: 1, ans: r ? 'fault' : 'n', choices: [['n', `${n}`], ['fault', '-EFAULT'], ...(r && r !== n ? [['r', `${r}`]] : [['z', '0']])], text: `copy_to_user(ubuf, text, ${n}) returns ${r}. What should the driver’s read function return?` };
+    }
+    if (kind === 3) {
+      const w = 3 + rnd(12), r = [w, 1 + rnd(w - 1), 0, -28][rnd(4)];
+      return { kind, w, r, ans: r === w ? 'done' : r > 0 ? 'rest' : r === 0 ? 'same' : 'error',
+        choices: [['done', 'It’s done'], ['rest', r > 0 && r < w ? `Writes the other ${w - r}` : 'Writes the rest'], ['same', 'Same again, forever'], ['error', 'Reports an error']], text: `echo writes ${w} bytes. The driver’s write function returns ${r === -28 ? '-ENOSPC' : r}. What does echo do next?` };
+    }
+    if (kind === 4) {
+      const a = 1 + rnd(20), d = 1 + rnd(9), under = rnd(3) > 0, stored = under ? a : a + d, pos = under ? a + d : a;
+      return { kind, stored, pos, d, ans: under ? U32 - d : d, choices: mix([d, -d, 0, U32 - d]).map(v => [v, String(v)]), text: `size_t has 32 bits here. stored is ${stored} and pos is ${pos}. What’s in left?` };
+    }
+    const w = rnd(WAYS.length); return { kind, w, ans: WAYS[w].ans, choices: [['ok', 'It works'], ['hang', 'It waits forever']], text: `One program came through here, and ${WAYS[w].when}. What happens to the next one?` };
+  },
+  pic(q, z) {
+    if (q.kind === 0) return world(user('a program', `asks for ${q.count}`) + trip('') + driver('driver', `${q.t.length} bytes`)
+      + cells({ cells: [...slots(q.t), ...blank(8 - q.t.length)], marks: [{ name: 'pos', kind: 'read', at: q.pos }], hit: z.done ? Object.fromEntries([...Array(q.ans).keys()].map(i => [q.pos + i, 'read'])) : {} }));
+    if (q.kind === 1) return world(user(`dd bs=${q.bs}`) + trip('') + driver('driver', `${q.len} bytes`) + (z.done ? table('what read returns', [[[...Array(q.ans).keys()].map(i => Math.min(q.bs, q.len - i * q.bs)).map(v => Math.max(0, v)).join('  '), '']]) : table('what read returns', [['?', '']])));
+    if (q.kind === 2) return world(user('a program', z.done ? `got ${q.n - q.r}` : 'got ?') + trip(`↑ ${q.n} bytes, please`) + driver('driver') + table('copy_to_user', [['asked to copy', q.n], ['returned', q.r]]));
+    if (q.kind === 3) return world(user('echo', `${q.w} bytes`) + trip(`↓ write, ${q.w} bytes`) + driver('driver') + trip(`↑ returns ${q.r === -28 ? '-ENOSPC' : q.r}`));
+    if (q.kind === 4) return world(prog(['size_t left = stored - pos;']) + table('in the driver', [['stored', q.stored], ['pos', q.pos], ['left', z.done ? q.ans : '?', z.done]]));
+    return world(prog(WAYS[q.w].code));
+  },
+  why(q) {
+    if (q.kind === 0) return q.ans === 0 ? `the position is ${q.pos}, and that’s the end. Nothing left means 0: end of file.` : `from position ${q.pos} there ${q.t.length - q.pos === 1 ? 'is 1 byte' : `are ${q.t.length - q.pos} bytes`} left, and the program asks for ${q.count}. The smaller one counts: ${q.ans}.`;
+    if (q.kind === 1) return `${q.ans - 1} read${q.ans === 2 ? '' : 's'} for the ${q.len} bytes${q.len % q.bs ? ` (the last one gets ${q.len % q.bs})` : ''}, and one more that returns 0. Only then dd knows it’s the end.`;
+    if (q.kind === 2) return q.sub ? q.r ? `it isn’t 0, so ${q.r} byte${q.r > 1 ? 's' : ''} didn’t arrive. The driver reports that itself, as -EFAULT.` : `0 bytes were left over, so all is well. Return how many bytes the program got: ${q.n}.` : `it returns what it could NOT copy. ${q.n} - ${q.r} = ${q.n - q.r}.`;
+    if (q.kind === 3) return q.ans === 'done' ? `the driver took all ${q.w} bytes.` : q.ans === 'rest' ? `the driver took ${q.r} of ${q.w}, so echo calls write again with the other ${q.w - q.r}.` : q.ans === 'same' ? '0 isn’t an error, only “nothing taken”. So echo tries the same bytes again and again.' : 'a negative number is an error. The shell prints “No space left on device”.';
+    if (q.kind === 4) return q.stored > q.pos ? `${q.stored} - ${q.pos} is ${q.d}. pos is before the end, so nothing odd happens.` : `${q.stored} - ${q.pos} would be -${q.d}, but size_t has no minus. It goes round to 4294967296 - ${q.d} = ${q.ans}.`;
+    return WAYS[q.w].why;
+  },
+  ready: '<p>Then go to “Write it”, above. Your driver needs every one of these rules.</p></section><section><h2>Six kinds of questions</h2><p>What read returns, how often it’s called, what copy_to_user tells you, what write returns, numbers below zero, and the lock.</p><p>How echo and dd behave was checked on the emulated board, with the BusyBox versions of both. BusyBox is the set of small programs your board uses.</p>'
+});
+
+/* ---------- your turn: the exercise, with hints ---------- */
+const TASKS = [
+  { name: 'practice_read', sig: 'static ssize_t practice_read(\n    struct file *file,\n    char __user *ubuf,\n    size_t count,\n    loff_t *ppos)',
+    what: 'Copy stored bytes from *ppos on to the program, at most count. Move *ppos. Return how many bytes, or 0 at the end.',
+    pic: world(user('dd bs=4', 'asks for 4') + trip('↓ read') + driver('practice_buf', 'practice_len = 6') + cells({ cells: [...slots('hello\n'), '', ''], marks: [{ name: 'pos', kind: 'read', at: 4 }] }) + table('what must read do?', [['bytes to copy', '?'], ['return', '?'], ['*ppos afterwards', '?']])),
+    nudge: 'Write the order as comments first: lock, end of file?, how many bytes, copy, move the position, unlock. Then ask what happens on each error: is the lock still held? copy_to_user() returns the bytes it could not copy. If cat never stops, what did you forget to move?',
+    steps: ['Take practice_lock with mutex_lock_interruptible(). Return -ERESTARTSYS if it fails. Unlock on EVERY way out.', 'If *ppos is at or past practice_len, return 0 (end of file).', 'Bytes to copy, n: the smaller of count and (practice_len - *ppos). Do the subtraction only after the check in step 2. Why?', 'copy_to_user(ubuf, practice_buf + *ppos, n). It returns the number of bytes NOT copied: not 0 means -EFAULT.', 'Move *ppos on by n, and return n.'] },
+  { name: 'practice_write', sig: 'static ssize_t practice_write(\n    struct file *file,\n    const char __user *ubuf,\n    size_t count,\n    loff_t *ppos)',
+    what: 'Store count bytes at *ppos, and move *ppos. The data now ends where this write ended. If it doesn’t fit, store nothing and return -ENOSPC.',
+    pic: world(user('dd bs=10', 'wants to write 10') + trip('↓ write') + driver('practice_buf', '64 bytes') + table('the 7th write', [['*ppos', 60], ['count', 10], ['room left', '?'], ['return', '?']])),
+    nudge: 'Same shape as read. How much room is left after *ppos, and what does that subtraction give if *ppos is already past the end? The return value tells the shell how much it still has to write.',
+    steps: ['Take the lock, as in read.', 'Free space = PRACTICE_BUF_SIZE - *ppos. Careful if *ppos is already at or past PRACTICE_BUF_SIZE. If count is more than the space: pr_info() a message and return -ENOSPC.', 'copy_from_user(practice_buf + *ppos, ubuf, count). Not 0 means -EFAULT.', 'practice_len = *ppos + count. Move *ppos on, and return count. Not 0: why does “echo hi > /dev/practice” hang if write returns 0?', 'Never call write() or vfs_write() from in here.'] }
+];
+const write = Kit.write({
+  tasks: TASKS,
+  run: [['On the laptop', ['cd ~/microzed-linux/practice/linux', 'cd 04-misc-driver', 'make push']], ['On the board', ['sh /root/ex04/test.sh']]],
+  intro: 'Open this folder and write your code in <code>practice.c</code>. It already builds as it is, with warnings about things nobody uses yet. <code>make push</code> builds it and copies it to the board.',
+  first: '<code>test.sh</code> loads your driver and tries it in 8 steps. Compare what you see with “Expected output” in the exercise’s README. Some steps are meant to fail. Try each function on your own first: the steps are nearly the answer.',
+  after: 'When everything matches, <code>diff -u practice.c solution/practice.c</code> on the laptop compares your code with the model.',
+  low: `<section><h2>What’s different from the example</h2><ul><li>It <b>stores</b> what you write, in 64 bytes, and gives it back.</li><li>A program may ask for <b>any size</b>. You give what fits, from where the reader is now.</li><li>The other direction is new: <code>copy_from_user(to, from, n)</code> copies from the program to you. Like copy_to_user, it returns how many bytes it could <b>not</b> copy.</li><li>The lock must cover the length and the buffer, also while you copy. So there are several ways out while you hold it.</li></ul></section>
+<section><h2>If it goes wrong</h2><ul><li><b>cat never stops, or it hangs:</b> press Ctrl-C, and think of “Break it”.</li><li><b>“Segmentation fault” from echo or cat:</b> your driver crashed. Look at <code>dmesg</code>, then restart the board with <code>reboot</code>.</li><li><b>Your own messages:</b> <code>pr_info("n is %zu\\n", n);</code> writes to dmesg. <code>%zu</code> is for size_t.</li></ul><p>Several ways out, but only one place to unlock? Kernel code often uses <code>goto</code> for that: every error jumps to one label at the end, and there it unlocks and returns.</p></section>`
+});
+
+Kit.lesson({ parts: [
+  { id: 'see-it', name: 'See it', steps: [seeRead, seeWrite] },
+  Kit.code({ lines: SRC, steps: STEPS, means, pic: codePic, big: 'Next call',
+    intro: 'A complete driver: /dev/visits tells you how often it was read. Run it line by line, or tap any line to see what it means.',
+    low: `<section><h2>A driver doesn’t run by itself</h2><p>There’s no main and no loop. You hand Linux a table of functions, and it calls them when a program does something with your device. In between, nothing of yours runs.</p><p>The functions run for the program that called: while visits_read runs, cat waits.</p></section>
+<section><h2>Did it really run like this?</h2><p>Yes. This module ran on an <b>emulated</b> ARM board with Linux 6.12, a debugger stopped it at every line, and the values were compared with this page. It hasn’t been run on a real MicroZed. The 65536 is what cat asked for there. Yours may ask for another number.</p></section>
+<section><h2>Play with it on the board</h2><p>This is <code>example/example.c</code> in <code>linux/04-misc-driver</code>. On the laptop, in that folder:</p><pre class="prog"><span>make push-example</span></pre><p>Then on the board:</p><pre class="prog"><span>insmod /root/ex04/example/example.ko</span><span>cat /dev/visits</span></pre><p>When you’re done, or before you load a new version:</p><pre class="prog"><span>rmmod example</span></pre></section>
+<section><h2>Try this</h2>
+<details><summary>cat /dev/visits /dev/visits. What does it print?</summary><p>Two lines, for example visit 3 and visit 4. cat opens the device twice, and each open file has its own position. The count is shared.</p></details>
+<details><summary>dd if=/dev/visits bs=24 count=1, and then with bs=23?</summary><p>With 24 it works: the check is count &lt; 24. With 23 you get “Invalid argument”.</p></details>
+<details><summary>echo hi &gt; /dev/visits?</summary><p>“write error: Invalid argument”. The table has no .write, so Linux refuses.</p></details></section>` }),
+  { id: 'break-it', name: 'Break it', steps: [noPos, noUnlock, direct, below] },
+  work,
+  { id: 'your-turn', name: 'Your turn', steps: [quiz, write] }
+] });
+}
+</script>
+</body>
+</html>

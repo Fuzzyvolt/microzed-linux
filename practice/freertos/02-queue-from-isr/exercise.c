@@ -13,7 +13,7 @@
  * Fill in the TODOs in order (main first, then the ISR, then the task).
  * Build and run:   make EX=02-queue-from-isr run
  *
- * Stuck? HINTS.md: a nudge for each part, then the steps.
+ * Stuck? Hints for each TODO: practice/visual/queue-from-isr.html, "Your turn".
  */
 
 #include <stdint.h>

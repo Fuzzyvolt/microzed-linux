@@ -2,6 +2,7 @@
 
      node check.js <page.html> <kata folder> <folder for screenshots>
      node check.js ring-buffer.html 01-ring-buffer /tmp/shots
+     node check.js tasks.html freertos/01-tasks /tmp/shots      (an exercise outside c-katas)
 
    - no JavaScript errors, no sideways scrolling and no cut-off text at 360, 390 and 760 px
    - the page shows exactly example.c (everything after its first comment), 36 characters a line at most
@@ -15,7 +16,9 @@ const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
 const [page, kata, shots] = process.argv.slice(2);
 const url = 'file://' + path.resolve(__dirname, '..', page);
-const example = path.resolve(__dirname, '../../c-katas', kata, 'example.c');
+const folder = path.resolve(__dirname, '../..', kata.includes('/') ? kata : 'c-katas/' + kata);
+const example = [path.join(folder, 'example.c'), path.join(folder, 'example/example.c')].find(f => fs.existsSync(f));
+if (!example) { console.log('no example.c in', folder); process.exit(2); }
 fs.mkdirSync(shots, { recursive: true });
 let failures = 0;
 const fail = (...a) => { failures++; console.log('FAIL', ...a); };

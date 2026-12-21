@@ -6,6 +6,8 @@
 #   make push-solution   same with solution/practice.ko
 #   make native          laptop: build your version for the laptop's own kernel
 #   make native-solution laptop: same with the solution
+#   make example         build example/example.ko (the lesson's example)
+#   make push-example    same, then copy the example folder to the board (/root/ex04/example/)
 #   make clean
 #
 # The kernel build system (Kbuild) reads this file twice: once from here
@@ -50,11 +52,19 @@ native:
 native-solution:
 	$(MAKE) -C $(NATIVE_KDIR) M=$(CURDIR)/solution modules
 
+example:
+	@test -n "$(KDIR)" || { echo "Kernel tree not found in $(BR)/build/"; exit 1; }
+	$(KMAKE) M=$(CURDIR)/example modules
+
+push-example: example
+	ssh root@$(BOARD) mkdir -p /root/ex04/example
+	scp -O example/example.ko $(wildcard example/*.sh) root@$(BOARD):/root/ex04/example/
+
 clean:
-	for d in . solution; do \
+	for d in . solution example; do \
 	  rm -f $$d/*.o $$d/*.ko $$d/*.mod $$d/*.mod.c $$d/.*.cmd $$d/modules.order $$d/Module.symvers; \
 	done
 
-.PHONY: all solution push push-solution native native-solution clean
+.PHONY: all example push-example solution push push-solution native native-solution clean
 
 endif

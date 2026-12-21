@@ -1,5 +1,7 @@
 # 01 - Tasks, priorities and `vTaskDelay()`
 
+**Start here:** [`visual/tasks.html`](../../visual/tasks.html). One page with the picture, the example program explained line by line, practice questions, and hints for writing it yourself. Open it in a browser, on the laptop or the phone.
+
 ## Concept
 
 A **task** is a C function with an endless loop. FreeRTOS gives each task its own stack and decides which task uses the CPU.
@@ -45,7 +47,7 @@ Open `exercise.c` and fill in TODO 1 to 6:
 
 Delete the placeholder lines as the TODOs tell you.
 
-Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
+Stuck? The page has a hint for each TODO, then the steps: "Your turn", then "Write it".
 
 ## Build and run
 
@@ -61,7 +63,13 @@ The model answer:
 make EX=01-tasks SOLUTION=1 && ./build/01-tasks-solution
 ```
 
-Stop with Ctrl-C. To stop by itself after 3 seconds and keep a copy of the log:
+The page's example, a music player with two tasks (it stops after 3 seconds):
+
+```
+make EX=01-tasks example
+```
+
+Stop your own program and the model answer with Ctrl-C. To stop by itself after 3 seconds and keep a copy of the log:
 
 ```
 timeout -s INT 3 ./build/01-tasks | tee run.log

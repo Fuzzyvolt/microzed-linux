@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mutex playground</title>
+<meta name="claude:search" content="An interactive lesson on the mutex in FreeRTOS: two tasks share one SPI bus, xSemaphoreTake and xSemaphoreGive, running, ready and blocked tasks, priority inversion and priority inheritance, and why a binary semaphore isn’t a good lock. You move the moment a task wakes up, run a complete C program with three tasks line by line, break it with a forgotten give and a deadlock, answer practice questions and get hints for writing it yourself. Dark grey page with one row per task over time.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Mono:wght@500;700&family=Red+Hat+Text:wght@400;600&display=swap">
+<link rel="stylesheet" href="kit.css">
+<style>
+/* Only layout: every colour is one of the kit's. */
+.say{min-height:5.6em}
+.scene{width:100%;max-width:560px;display:grid;gap:10px}
+.scene .prog{background:var(--cell);margin:0;font-size:13px;line-height:1.6}
+/* who holds the mutex, or which chip listens: outlined, so it doesn't look like a running task */
+.strip i{border:2px solid var(--rule)}
+.key{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--mute)}
+.key span{display:flex;align-items:center;gap:6px}
+.key i{width:20px;height:12px;border-radius:3px}
+.key .r{background:var(--ink)}.key .d{border:2px dashed var(--ink)}.key .b{height:2px;background:var(--rule)}
+.coding .split{min-height:0}.coding .vars{margin:0}
+</style>
+</head>
+<body>
+<header class="in"><h1>Mutex</h1><p>Goes with FreeRTOS exercise 03</p></header>
+<nav class="in" id="nav" aria-label="Parts of the lesson"></nav>
+<main class="in" id="main"></main>
+<script src="kit.js"></script>
+<script>
+{
+const { lanes, prog, chart, term, vars: table, btn, row, slider, rnd, esc } = Kit;
+
+/* ---------- a small scheduler, one tick at a time ---------- */
+/* tasks: [[name, priority, ops]]. ops: ['sleep', ms], ['work', ms, label], ['chip', name], ['block'],
+   ['take', lock, limit, skip] (limit and skip are optional: give up after limit ms, and skip that many ops), ['give', lock].
+   Like busy_wait_ticks(), work counts time: it's over after ms, even if another task ran in between.
+   Returns who did what, as [from, to, text], and events in the order they happened. */
+function sim(tasks, end, lend = true) {
+  const T = tasks.map(([name, base, ops]) => ({ name, base, prio: base, ops, i: 0, held: 0, run: [], ready: [], sleep: [], wait: [], prios: [] }));
+  const locks = {}, chips = [], events = []; let chip = 'nobody';
+  const lock = n => locks[n] ??= { by: null, spans: [] };
+  const add = (list, t, text = '') => { const l = list.at(-1); if (l && l[1] === t && l[2] === text) l[1]++; else list.push([t, t + 1, text]); };
+  const state = (k, t) => {
+    const op = k.ops[k.i]; if (!op) return 'sleep';
+    if (op[0] === 'sleep' && k.until !== undefined) return k.until > t ? 'sleep' : 'ready';
+    return k.waiting && lock(op[1]).by && !(k.limit <= t) ? 'wait' : 'ready';
+  };
+  /* One op of the running task. False: it's busy working. */
+  const step = (k, t) => {
+    const [what, x, limit, skip] = k.ops[k.i], next = ok => { events.push({ t, task: k.name, i: k.i, what, x, ok, chip, prio: k.prio }); k.i += ok ? 1 : 1 + skip; k.until = undefined; k.waiting = false; return true; };
+    if (what === 'sleep' || what === 'work') { if (k.until === undefined) { k.until = t + x; return what === 'sleep' || x === 0; } return k.until <= t && next(true); }
+    if (what === 'chip') { chip = x; return next(true); }
+    if (what === 'block') return next(true);
+    const l = lock(x);
+    if (what === 'give') { l.by = null; k.held--; if (!k.held) k.prio = k.base; return next(true); }
+    if (!l.by) { l.by = k; k.held++; return next(true); }
+    if (k.waiting) { l.by.prio = l.by.base; return next(false); }
+    k.waiting = true; k.limit = limit === undefined ? Infinity : t + limit; events.push({ t, task: k.name, i: k.i, what: 'blocked', x, by: l.by.name });
+    if (lend && l.by.prio < k.prio) l.by.prio = k.prio;
+    return true;
+  };
+  for (let t = 0; t < end; t++) {
+    let k; do k = T.filter(q => state(q, t) === 'ready').sort((a, b) => b.prio - a.prio)[0]; while (k && step(k, t));
+    for (const q of T) { const op = q.ops[q.i]; if (q === k) add(q.run, t, op[2]); else add(q[state(q, t)], t); add(q.prios, t, String(q.prio)); }
+    for (const l of Object.values(locks)) if (l.by) add(l.spans, t, l.by.name);
+    add(chips, t, chip);
+  }
+  return { tasks: T, by: Object.fromEntries(T.map(k => [k.name, k])), locks, chips, events };
+}
+const SAVE = (at, n, lock = true) => [['sleep', at], ...(lock ? [['take', 'bus']] : []), ['chip', 'flash'], ...[...Array(n).keys()].flatMap(i => [['work', 6, String(i + 1)], ['block']]), ['chip', 'nobody'], ...(lock ? [['give', 'bus']] : [])];
+const MOTOR = (at, lock = true) => [['sleep', at], ...(lock ? [['take', 'bus']] : []), ['chip', 'motor'], ['work', 6], ['block'], ['chip', 'nobody'], ...(lock ? [['give', 'bus']] : [])];
+const waited = r => { const w = r.by.motor.wait[0]; return w ? w[1] - w[0] : 0; };
+
+/* ---------- its picture ---------- */
+const PX = 230;                                                    /* a lane on a narrow phone, to see if a text fits */
+const fits = (text, a, b, span, edge = 14) => (b - a) / span * PX > text.length * 6.8 + edge ? text : '';
+function show(r, { from = 0, to, h = 40, strips = [], ticks = [], lost = [], now, names = {}, marks = [] }) {
+  const span = to - from, cut = l => l.map(([a, b, t = '']) => [Math.max(a, from), Math.min(b, to), t]).filter(([a, b]) => b > a), text = (l, t) => cut(l).map(([a, b]) => [a, b, fits(t, a, b, span)]);
+  const html = lanes({ from, to, h, now, ticks, marks,
+    rows: r.tasks.map(k => ({ name: names[k.name] || `${k.name} ${k.base}`, run: cut(k.run).map(([a, b, t]) => [a, b, fits(t, a, b, span, 4)]), ready: k.ready, blocked: [...text(k.sleep, k.name === 'motor' && marks.length ? '' : 'sleeps'), ...text(k.wait, 'waits')], broken: k.name === 'save' ? lost.map(([a, b, t]) => [a, b, fits(t, a, b, span, 4)]) : [] })) });
+  const x = t => (t - from) / span * 100;
+  return html.slice(0, -6) + strips.map(([name, list]) => `<b>${esc(name)}</b><div class="lane-row strip" style="--h:28px">${cut(list).filter(s => s[2] !== 'nobody').map(([a, b, t]) => `<i class="off" style="left:${x(a)}%;width:${x(b) - x(a)}%"><s>${esc(fits(t, a, b, span, 4))}</s></i>`).join('')}</div>`).join('') + '</div>';
+}
+const TAKE = 'xSemaphoreTake(bus,\n    portMAX_DELAY);', KIND = m => `bus =\n    xSemaphoreCreate${m ? 'Mutex' : 'Binary'}();`;
+const KEY = '<div class="key"><span><i class="r"></i>running</span><span><i class="d"></i>ready</span><span><i class="b"></i>blocked</span></div>';
+const scene = (...x) => `<div class="scene">${x.join('')}</div>`;
+const choose = (id, labels, now) => row(...labels.map((t, i) => btn(id, t, '', { v: i, pressed: i === now })));
+const ms = n => `${n} ms`;
+/* Slider positions become times that aren't exactly on the edge of something else. */
+const times = (a, b, edges) => [...Array(b - a + 1).keys()].map(i => i + a).filter(t => !edges.includes(t));
+
+/* ---------- see it ---------- */
+const EDGE = [4, 10, 16, 22, 28], WAKE = times(1, 30, EDGE), WAKE3 = times(5, 50, [10, 12, 16, 22, 28, 32, 38, 44]);
+const shared = (w, lock) => sim([['motor', 3, MOTOR(w, lock)], ['save', 1, SAVE(4, 4, lock)]], 40);
+const third = w => sim([['motor', 3, MOTOR(w)], ['calc', 2, [['sleep', 12], ['work', 20]]], ['save', 1, SAVE(4, 4)]], 64);
+const lostBlocks = r => r.events.filter(e => e.what === 'block' && e.task === 'save' && e.chip !== 'flash').map(e => {
+  const n = String((e.i - 1) / 2); return r.by.save.run.filter(s => s[2] === n);
+}).flat();
+const list = n => n.length < 2 ? n.join('') : n.slice(0, -1).join(', ') + ' and ' + n.at(-1);
+const wakeSlider = (s, all) => ({ at: { value: s.at, label: `motor wakes up at ${all[s.at]} ms` } });
+
+/* ---------- break it ---------- */
+const FAIL = (gives, patient) => sim([
+  ['motor', 3, [0, 1].flatMap(() => [['sleep', 50], ['take', 'bus', ...(patient ? [] : [20, 2])], ['work', 6], ['give', 'bus']]).concat([['sleep', 50]])],
+  ['calc', 2, [['sleep', 55], ['work', 20], ['sleep', 55], ['work', 20]]],
+  ['save', 1, [['sleep', 40], ['take', 'bus'], ...(gives ? [['give', 'bus']] : []), ['sleep', 40], ['take', 'bus'], ['work', 6, '1'], ['work', 6, '2'], ['work', 6, '3'], ['give', 'bus'], ['sleep', 40]]]], 150);
+const HOG = (work, lend) => sim([['motor', 3, [...MOTOR(50), ['sleep', 50]]], ['calc', 2, [['sleep', 55], ['work', work], ['sleep', 55]]], ['save', 1, [...SAVE(40, 3), ['sleep', 40]]]], 104, lend);
+const WAKE2 = times(31, 58, [40, 46, 52]);
+const TWO = (w, same) => sim([
+  ['motor', 3, [['sleep', w], ['take', same ? 'bus' : 'settings'], ['work', 4], ['take', same ? 'settings' : 'bus'], ['work', 4], ['give', 'bus'], ['give', 'settings']]],
+  ['save', 1, [['sleep', 40], ['take', 'bus'], ['work', 6], ['take', 'settings'], ['work', 6], ['give', 'settings'], ['give', 'bus']]]], 72);
+
+/* ---------- at work ---------- */
+const LIMIT = 50, longest = s => s.hold + (s.lock ? 0 : s.work);
+function worst(s) {
+  const w = longest(s), H = s.hold, C = s.work, m = !!s.lock, end = w + 6;
+  return lanes({ to: 130, h: 44, ticks: [[0, '0'], [LIMIT, '50 ms'], [100, '100']], marks: [{ row: 0, at: LIMIT, text: '' }], rows: [
+    { name: 'motor 3', blocked: [[0, Math.min(w, LIMIT), fits('waits', 0, Math.min(w, LIMIT), 130)], [end, 130]], broken: w > LIMIT ? [[LIMIT, w, fits('late', LIMIT, w, 130, 6)]] : [], run: [[w, end]] },
+    { name: 'calc 2', run: [m ? [end, end + C] : [H, H + C]], ready: m ? [[H, end]] : [], blocked: [[0, H, fits('sleeps', 0, H, 130)], [m ? end + C : H + C, 130]] },
+    { name: 'save 1', run: [[0, H]], ready: [[H, m ? end + C : end]], blocked: [[m ? end + C : end, 130]] }] });
+}
+
+/* ---------- the whole example, line by line ---------- */
+/* Exactly example.c in freertos/03-mutex. Change both together. */
+const SRC = String.raw`#include "FreeRTOS.h"
+#include "task.h"
+#include "semphr.h"
+#include "main_helpers.h"
+
+SemaphoreHandle_t bus;
+const char *chip = "nobody";
+
+void spi_send(const char *to, int n)
+{
+    xSemaphoreTake(bus,
+                   portMAX_DELAY);
+    chip = to;
+    for (int i = 0; i < n; i++) {
+        busy_wait_ticks(6);
+        log_line("for %s: to %s",
+                 to, chip);
+    }
+    chip = "nobody";
+    xSemaphoreGive(bus);
+}
+
+void motor_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        vTaskDelay(50);
+        spi_send("motor", 1);
+    }
+}
+
+void calc_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        vTaskDelay(55);
+        busy_wait_ticks(20);
+    }
+}
+
+void save_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        vTaskDelay(40);
+        spi_send("flash", 3);
+    }
+}
+
+int main(void)
+{
+    helpers_init();
+    bus = xSemaphoreCreateMutex();
+    configASSERT(bus != NULL);
+
+    xTaskCreate(motor_task, "motor",
+        1024, NULL, 3, NULL);
+    xTaskCreate(calc_task, "calc",
+        1024, NULL, 2, NULL);
+    xTaskCreate(save_task, "save",
+        1024, NULL, 1, NULL);
+    vTaskStartScheduler();
+    return 0;
+}`.split('\n');
+const at = (text, from = 0) => SRC.findIndex((l, i) => i >= from && l.includes(text));
+const NUMBERS = p => `1024 is the size of its stack, the memory for its own variables. NULL: nothing to pass in arg. ${p} is the priority${p === 3 ? ': the highest here' : p === 1 ? ': the lowest here' : ''}. The last NULL: we don’t need a handle.`;
+const MEANS = {
+  '#include "FreeRTOS.h"': 'The kernel’s basic types and settings. It always comes first.',
+  '#include "task.h"': 'Functions for tasks: xTaskCreate, vTaskDelay and more.',
+  '#include "semphr.h"': 'Functions for semaphores and mutexes. In FreeRTOS, a mutex is a special kind of semaphore.',
+  '#include "main_helpers.h"': 'Two helpers of this practice kit: log_line prints, busy_wait_ticks pretends to work.',
+  'SemaphoreHandle_t bus;': 'A handle: the name you use for something the kernel made. This one will be the mutex. It’s global, so every task can use it.',
+  'const char *chip = "nobody";': 'The pretend bus. It says which chip is listening right now. On a real board, that’s a wire to each chip.',
+  'void spi_send(const char *to, int n)': 'Sends n blocks to one chip. Two tasks call this function, and each has its own to, n and i.',
+  'xSemaphoreTake(bus,': 'Take the mutex. If another task has it, this task is blocked here until it’s given back.',
+  'portMAX_DELAY);': 'How long to wait: as long as it takes. A number of ticks would mean “give up after that time”.',
+  'chip = to;': 'Select the chip: from now on, it listens and the other one doesn’t.',
+  'for (int i = 0; i < n; i++) {': 'A loop: one round for each block.',
+  'busy_wait_ticks(6);': 'Pretends to send one block, which takes 6 ticks. One tick is 1 ms here.',
+  'log_line("for %s: to %s",': 'Prints one line, with the time in front. Each %s is replaced by a text from the next line.',
+  'to, chip);': 'Who the block was for, and which chip was really listening. They should be the same.',
+  'chip = "nobody";': 'Done, so no chip is listening any more.',
+  'xSemaphoreGive(bus);': 'Give the mutex back. A task that waits for it can go on now.',
+  'void motor_task(void *arg)': 'A task is a function that never returns. This one sends orders to the motor chip.',
+  'void calc_task(void *arg)': 'The third task. It only calculates, and never touches the bus.',
+  'void save_task(void *arg)': 'This task saves measurements to a flash memory chip: a lot of data, not urgent.',
+  '(void)arg;': 'We don’t use arg. This line does nothing, except keep the compiler from warning about it.',
+  'for (;;) {': 'A loop without an end. A task must never run off the end of its function.',
+  'vTaskDelay(50);': 'Sleep for 50 ticks. A sleeping task is blocked: it uses no CPU time, so others can run.',
+  'spi_send("motor", 1);': 'One short order for the motor chip.',
+  'vTaskDelay(55);': 'Sleep for 55 ticks. That’s chosen so that calc wakes up at a bad moment for the other two.',
+  'busy_wait_ticks(20);': 'Pretends to calculate for 20 ticks. The task doesn’t sleep: it wants the CPU all that time.',
+  'vTaskDelay(40);': 'Sleep for 40 ticks.',
+  'spi_send("flash", 3);': 'Three blocks for the flash chip.',
+  'int main(void)': 'The program starts here. main only sets things up, then the tasks take over.',
+  'helpers_init();': 'Prepares log_line.',
+  'bus = xSemaphoreCreateMutex();': 'Ask the kernel to make a mutex. It gives you the handle, or NULL if there’s no memory left. A new mutex is free: nobody has it.',
+  'configASSERT(bus != NULL);': 'Stop the program here if it didn’t work. That’s better than a strange crash later.',
+  'xTaskCreate(motor_task, "motor",': 'Make a task that runs motor_task. The text is only a name, for you and the debugger.',
+  'xTaskCreate(calc_task, "calc",': 'Make the second task.',
+  'xTaskCreate(save_task, "save",': 'Make the third task. None of them has run yet.',
+  '1024, NULL, 3, NULL);': NUMBERS(3), '1024, NULL, 2, NULL);': NUMBERS(2), '1024, NULL, 1, NULL);': NUMBERS(1),
+  'vTaskStartScheduler();': 'Start the scheduler, the part of the kernel that decides which task gets the CPU. This call doesn’t come back.',
+  'return 0;': 'The program never gets here.'
+};
+const means = i => MEANS[SRC[i].trim()] || '';
+
+/* Every line in the order it really runs. The times are those of the plan: a real run is a tick or two off. */
+const PLAN = HOG(20, true);
+const STEPS = (() => {
+  const out = [], v = { run: 'main', by: 'nobody', chip: 'nobody', prio: '1' }, naps = { motor: [], calc: [], save: [] }, made = []; let t = 0, waits = false, old = {};
+  const F = Object.fromEntries(['void spi_send', 'void motor_task', 'void calc_task', 'void save_task', 'int main'].map(f => [f.split(/[ _]/)[f.includes('_task') ? 1 : f.includes('spi') ? 1 : 1], at(f)]));
+  const rec = (where, text, say, chg = {}) => {
+    const first = !!chg.run && chg.run !== v.run; Object.assign(v, chg);
+    /* The state of each task right after this line: of those that aren't blocked, the highest priority runs. */
+    const free = ['motor', 'calc', 'save'].filter(k => !naps[k].some(([a, b]) => a <= t && t < b) && !(k === 'motor' && waits));
+    const now = k => !made.includes(k) ? '' : !free.includes(k) ? 'blocked' : v.run !== 'main' && k === (v.prio === '3' && free.includes('save') ? 'save' : free[0]) ? 'running' : 'ready';
+    const tasks = { motor: now('motor'), calc: now('calc'), save: now('save') };
+    out.push({ ln: at(text, F[where]), say, main: first, t, v: { ...v }, tasks, chg: [...Object.keys(chg), ...Object.keys(tasks).filter(k => tasks[k] !== (old[k] || ''))], naps: Object.fromEntries(Object.entries(naps).map(([k, l]) => [k, [...l]])) });
+    old = tasks;
+  };
+  const nap = (k, d) => naps[k].push([t, t + d]);
+  rec('main', 'helpers_init', 'Prepare the printing.');
+  rec('main', 'bus = ', 'The kernel makes the mutex. Nobody has it yet.');
+  rec('main', 'configASSERT', 'Is bus something else than NULL? Yes, so there is a mutex.');
+  made.push('motor'); rec('main', 'xTaskCreate(motor', 'Task motor, with priority 3. A higher number is more important. It’s ready, but nothing runs yet.');
+  made.push('calc'); rec('main', 'xTaskCreate(calc', 'Task calc, with priority 2.');
+  made.push('save'); rec('main', 'xTaskCreate(save', 'Task save, with priority 1. That’s all three.');
+  rec('main', 'vTaskStart', 'Go. The scheduler takes over, and always gives the CPU to the most important task that can run.');
+  nap('motor', 50); rec('motor', 'vTaskDelay', 'motor has the highest priority, so it goes first. It sleeps until 50, and that frees the CPU.', { run: 'motor' });
+  nap('calc', 55); rec('calc', 'vTaskDelay', 'motor sleeps, so calc is next. It sleeps until 55.', { run: 'calc' });
+  nap('save', 40); rec('save', 'vTaskDelay', 'Now save gets its turn, and sleeps until 40. All three sleep, so the kernel’s own idle task runs.', { run: 'save' });
+  t = 40; rec('save', 'spi_send', 'It’s 40. save wakes up, and calls spi_send for three blocks.');
+  rec('spi', 'xSemaphoreTake', 'Nobody has the mutex, so save gets it at once.', { by: 'save' });
+  rec('spi', 'chip = to', 'The flash chip listens now.', { chip: 'flash' });
+  rec('spi', 'for (int i', 'Three rounds to go. i starts at 0.');
+  rec('spi', 'busy_wait', 'save sends block 1. That takes until 46.');
+  t = 46; rec('spi', 'log_line', 'Prints “for flash: to flash”. Block 1 arrived.');
+  rec('spi', 'busy_wait', 'i is 1. save sends block 2, until 52. But motor wakes up at 50 …');
+  t = 50; rec('motor', 'spi_send', 'motor is awake: 3 beats 1, so the kernel stops save in the middle of its block. That’s called preemption.', { run: 'motor' });
+  waits = true; rec('spi', 'xSemaphoreTake', 'save has the mutex, so motor is blocked. The kernel lends save the priority of motor: 3 instead of 1.', { prio: '3' });
+  t = 52; rec('spi', 'log_line', 'motor waits, so save runs again. Block 2 is done: “for flash: to flash”. motor didn’t get in between.', { run: 'save' });
+  rec('spi', 'busy_wait', 'i is 2. save sends block 3, until 58. At 55 calc wakes up, but its 2 doesn’t beat the 3 that save has now.');
+  t = 58; rec('spi', 'log_line', 'Prints “for flash: to flash”. All three blocks arrived, and calc is still waiting for the CPU.');
+  rec('spi', 'chip = "nobody"', 'save is done, so no chip listens.', { chip: 'nobody' });
+  waits = false; rec('spi', 'xSemaphoreGive', 'save gives the mutex back, and its priority is 1 again. The kernel switches to motor at once.', { by: 'nobody', prio: '1' });
+  rec('spi', 'chip = to', 'motor has the mutex. It waited 8 ms. Its xSemaphoreTake is done, so it goes on with the line after it.', { run: 'motor', by: 'motor', chip: 'motor' });
+  rec('spi', 'for (int i', 'One round this time. This i belongs to motor: every task has its own.');
+  rec('spi', 'busy_wait', 'motor sends its order, until 64.');
+  t = 64; rec('spi', 'log_line', 'Prints “for motor: to motor”.');
+  rec('spi', 'chip = "nobody"', 'Done, so no chip listens.', { chip: 'nobody' });
+  rec('spi', 'xSemaphoreGive', 'motor gives the mutex back. No one is waiting for it, so motor simply goes on.', { by: 'nobody' });
+  nap('motor', 50); rec('motor', 'vTaskDelay', 'motor sleeps for 50 ticks, until 114.');
+  rec('calc', 'busy_wait', 'calc wanted the CPU since 55. Now it’s the most important one that’s ready, so it works until 84.', { run: 'calc' });
+  t = 84; nap('calc', 55); rec('calc', 'vTaskDelay', 'calc is done, and sleeps.');
+  nap('save', 40); rec('save', 'vTaskDelay', 'save was ready since 58, right after its xSemaphoreGive. It returns from spi_send and sleeps. Then everything starts again.', { run: 'save' });
+  return out;
+})();
+const codePic = (p, start) => {
+  const clip = l => l.filter(s => s[0] < p.t).map(([a, b, x]) => [a, Math.min(b, p.t), x]), none = start || p.v.run === 'main';
+  const r = { tasks: PLAN.tasks.map(k => ({ name: k.name, base: k.base, run: none ? [] : clip(k.run), ready: none ? [] : clip(k.ready), wait: none ? [] : clip(k.wait), sleep: start ? [] : p.naps[k.name] })) };
+  const c = n => !start && p.chg.includes(n), val = n => start ? '' : p.v[n];
+  return scene(show(r, { from: 36, to: 88, h: 30, now: none ? undefined : p.t, ticks: [[40, '40'], [50, '50'], [58, '58'], [64, '64'], [84, '84']], names: { save: `save ${start ? 1 : p.v.prio}` } }),
+    `<div class="split">${table(start ? 'the bus' : `at ${ms(p.t)}`, [['mutex', val('by') === 'nobody' ? 'free' : val('by'), c('by')], ['chip', val('chip'), c('chip')], ['save prio', val('prio'), c('prio')]])}${table('the tasks', ['motor', 'calc', 'save'].map(k => [k, start ? '' : p.tasks[k], c(k)]))}</div>`);
+};
+
+/* ---------- predict ---------- */
+/* What the scheduler does: save has the lock. asks: motor waits for it. awake: calc wants the CPU. */
+const now = q => {
+  const save = q.mutex && q.asks ? Math.max(q.a, q.b) : q.a, calcRuns = q.awake && q.c > save;
+  return { prio: save, runs: calcRuns ? 'calc' : 'save', motor: 'Blocked', calc: calcRuns ? 'Running' : q.awake ? 'Ready' : 'Blocked', save: calcRuns ? 'Ready' : 'Running' };
+};
+const kindOf = m => m ? 'mutex' : 'binary semaphore';
+const scenePic = (q, z) => table(`save holds the ${kindOf(q.mutex)}`, [[`motor (priority ${q.b})`, q.asks ? 'waits for it' : 'sleeps'], [`calc (priority ${q.c})`, q.awake ? 'wakes up' : 'sleeps'], [`save (priority ${q.a})`, 'holds it']])
+  + (z.done ? table('now', [['save has priority', now(q).prio, true], ['running', now(q).runs, true]]) : '');
+const timing = q => sim([['motor', 3, [['sleep', q.want], ['take', 'bus'], ['work', 5], ['give', 'bus']]], ['calc', 2, [['sleep', q.wake], ['work', q.work]]], ['save', 1, [['sleep', q.from], ['take', 'bus'], ['work', q.hold], ['give', 'bus']]]], 110, q.mutex);
+const BUGS = [
+  { ans: 'ok', code: ['void report(void)', '{', '    xSemaphoreTake(m,', '                   portMAX_DELAY);', '    send_report();', '    xSemaphoreGive(m);', '}'], why: 'one take, one give, and nothing that can leave in between.' },
+  { ans: 'ok', code: ['void report(void)', '{', '    xSemaphoreTake(m,', '                   portMAX_DELAY);', '    bool ok = send_report();', '    xSemaphoreGive(m);', '    if (!ok) {', '        return;', '    }', '    blink();', '}'], why: 'the return comes after the give, so the mutex is always back.' },
+  { ans: 'give', code: ['void report(void)', '{', '    xSemaphoreTake(m,', '                   portMAX_DELAY);', '    if (!chip_ready()) {', '        return;', '    }', '    send_report();', '    xSemaphoreGive(m);', '}'], why: 'if the chip isn’t ready, the function returns with the mutex. The next task that takes it waits forever.' },
+  { ans: 'give', code: ['for (;;) {', '    xSemaphoreTake(m,', '                   portMAX_DELAY);', '    if (nothing_to_send()) {', '        continue;', '    }', '    send_report();', '    xSemaphoreGive(m);', '}'], why: 'continue jumps back to the take without a give. The task then waits for a mutex it has itself.' },
+  { ans: 'isr', code: ['void button_isr(void)', '{', '    xSemaphoreTake(m,', '                   portMAX_DELAY);', '    send_report();', '    xSemaphoreGive(m);', '}'], why: 'an interrupt isn’t a task, so it can’t wait. Let it wake a task that does the work.' },
+  { ans: 'dead', code: ['// task A', 'xSemaphoreTake(bus,', '               portMAX_DELAY);', 'xSemaphoreTake(log,', '               portMAX_DELAY);', '', '// task B', 'xSemaphoreTake(log,', '               portMAX_DELAY);', 'xSemaphoreTake(bus,', '               portMAX_DELAY);'], why: 'A takes bus first, B takes log first. If B runs between the two takes of A, each has what the other one needs.' }
+];
+
+/* ---------- your turn: the exercise, with hints ---------- */
+const GARBLED = ['status #2: temp=23.5C pressure=101.3kPa humALARM! door open (waited 0 ms for the UART)', 'idity=45%', 'status #3: temp=23ALARM! door open (waited 0 ms for the UART)', '.5C pressure=101.3kPa humidity=45%'];
+const TASKS = [
+  { name: 'TODO 1', sig: '/* TODO 1: the handle */', what: 'Both tasks have to use the same mutex. Make a variable for its handle.',
+    pic: chart({ name: 'Two tasks, one mutex, one UART', view: '0 0 320 230', h: 230, w: 92, bh: 44, bad: 2, nodes: [['STATUS', 60, 40], ['ALARM', 260, 40], ['?', 160, 120], ['UART', 160, 200]], edges: [{ d: 'M60 64L112 102', x: 0, y: 0, t: '' }, { d: 'M260 64L208 102', x: 0, y: 0, t: '' }, { d: 'M160 144L160 174', x: 0, y: 0, t: '' }] }),
+    nudge: 'Mutexes and semaphores share one handle type, in semphr.h. Both tasks need it, so where does it live?', steps: ['Make a global variable, above the functions that use it.', 'Its type is SemaphoreHandle_t. Call it g_uart_mutex, and start it at NULL.'] },
+  { name: 'TODO 4', sig: '/* TODO 4: the mutex */', what: 'Make the mutex in main, and stop the program if that fails. Why must it come before the tasks?',
+    pic: scene(prog(['helpers_init();', '/* TODO 4 */', 'xTaskCreate( status_task, …', 'xTaskCreate( alarm_task, …', 'vTaskStartScheduler();'], 1)),
+    nudge: 'A mutex, not a binary semaphore: “Break it” shows why. What does the create function return when it fails?', steps: ['Call xSemaphoreCreateMutex, and keep what it returns in g_uart_mutex.', 'Use configASSERT to check that it isn’t NULL.'] },
+  { name: 'TODO 2', sig: 'static void uart_lock( void )', what: 'Take the mutex. The task must wait as long as it takes. This is what the starter prints without it:',
+    pic: scene(term(GARBLED, { top: true, mark: [], h: 210 })),
+    nudge: 'The function name starts with xSemaphoreTake. The second argument is how long to wait.', steps: ['Call xSemaphoreTake with g_uart_mutex.', 'Waiting as long as needed is portMAX_DELAY.'] },
+  { name: 'TODO 3', sig: 'static void uart_unlock( void )', what: 'Give the mutex back. The picture shows what happens as long as this function is empty.',
+    pic: scene(lanes({ to: 100, h: 48, rows: [{ name: 'ALARM', blocked: [[0, 75, 'sleeps'], [75, 100, 'waits …']] }, { name: 'STATUS', run: [[0, 53]], blocked: [[53, 100, 'sleeps']] }] }), KEY),
+    nudge: 'The counterpart of TODO 2, with one argument.', steps: ['Call xSemaphoreGive with g_uart_mutex.'] },
+  { name: 'TODO 5', sig: '/* TODO 5: the note */', what: 'Do this once the mutex works. STATUS still holds it: if its priority was raised, send a short note too.',
+    pic: scene(show(sim([['ALARM', 3, [['sleep', 20], ['take', 'bus'], ['work', 40], ['give', 'bus']]], ['STATUS', 1, [['take', 'bus'], ['work', 53], ['give', 'bus']]]], 100), { to: 100, h: 48, names: { ALARM: 'ALARM', STATUS: 'STATUS' }, strips: [['priority STATUS', [[0, 20, '1'], [20, 53, '3'], [53, 100, '1']]]] })),
+    nudge: 'A task can ask for its own priority: look for uxTaskPriorityGet and what NULL means as its argument. What would you compare it with?', steps: ['Call uxTaskPriorityGet with NULL, while you still hold the lock.', 'If it isn’t STATUS_TASK_PRIORITY, send a note such as "  ^ sent at priority 3 (inherited)\\n" with uart_send_string.'] }
+];
+
+Kit.lesson({ parts: [
+  { id: 'see-it', name: 'See it', steps: [
+    { id: 'none', name: 'No lock',
+      init: () => ({ at: WAKE.indexOf(11) }),
+      view(s) {
+        const w = WAKE[s.at], r = shared(w, false), lost = lostBlocks(r), n = [...new Set(lost.map(l => l[2]))];
+        return { pic: scene(show(r, { to: 36, h: 48, lost, ticks: [[4, '4'], [16, '16'], [28, '28 ms']], strips: [['chip', r.chips]] }), KEY),
+          say: n.length ? `At ${w} motor cuts in, selects its own chip, and leaves it at nobody. save doesn’t know, so block${n.length > 1 ? 's' : ''} ${list(n)} go${n.length > 1 ? '' : 'es'} nowhere.`
+            : w < 4 ? `motor was busy before save could start. It’s done by ${w + 6}, so nothing goes wrong this time.` : `save was done at 28, before motor woke up at ${w}. All 4 blocks arrive. Lucky timing.`,
+          line: 'chip = to;  /* then send */',
+          ctl: slider('at', 0, WAKE.length - 1), sliders: wakeSlider(s, WAKE),
+          low: '<section><h2>Two tasks, one bus</h2><p>A <b>task</b> is a function with its own endless loop. FreeRTOS switches between the tasks. The number is the <b>priority</b>: 3 is more important than 1.</p><p><b>save</b> sends 4 blocks to a flash memory chip. <b>motor</b> sends one short order to a motor chip. Both chips hang on the same wires, called SPI. So first you select the chip that must listen, then you send, then you select nobody.</p></section><section><h2>Three words</h2><ul><li><b>Running:</b> it has the CPU. Solid in the picture. Only one task at a time.</li><li><b>Ready:</b> it wants the CPU, but a more important task has it. Dashed.</li><li><b>Blocked:</b> it sleeps, or waits for something. A thin line. It uses no CPU time.</li></ul><p>When a more important task becomes ready, it gets the CPU at once, even in the middle of a line of C. Stripes mark the blocks that were lost.</p></section>' };
+      },
+      on: { at(s, v) { s.at = v; } } },
+    { id: 'lock', name: 'Take and give',
+      init: () => ({ at: WAKE.indexOf(11) }),
+      view(s) {
+        const w = WAKE[s.at], r = shared(w, true), n = waited(r);
+        return { pic: scene(show(r, { to: 36, h: 48, ticks: [[4, '4'], [16, '16'], [28, '28 ms']], strips: [['held by', r.locks.bus.spans]] }), KEY),
+          say: n ? `At ${w} motor wants the mutex, but save has it. So motor is blocked, and save can finish. It gives at 28, and motor goes on after ${ms(n)}.`
+            : w < 4 ? `motor takes the mutex at ${w} and gives it back at ${w + 6}. Only then does save get the CPU and start.` : `save gave the mutex back at 28. At ${w} it’s free, so motor doesn’t have to wait.`,
+          line: TAKE,
+          ctl: slider('at', 0, WAKE.length - 1), sliders: wakeSlider(s, WAKE),
+          low: '<section><h2>A mutex is one key</h2><p>There’s one key for the bus. You <b>take</b> it, use the bus, and <b>give</b> it back. If someone else has it, you wait. The name comes from “mutual exclusion”: only one at a time.</p><p>Wherever you put motor, no block is lost now. The price is that motor sometimes waits.</p></section><section><h2>The bus doesn’t know</h2><p>Nothing in the chip stops a task that uses the bus without the key. It only works if <b>every</b> task that uses the bus takes the mutex first.</p></section><section><h2>Not in an interrupt</h2><p>An interrupt isn’t a task. It can’t be blocked, so it can’t wait for a key. And it has no task priority, so lending one makes no sense. The header <code>semphr.h</code> says it plainly: mutexes can’t be used from interrupts.</p><p>Let the interrupt wake up a task, and let that task use the bus.</p></section>' };
+      },
+      on: { at(s, v) { s.at = v; } } },
+    { id: 'three', name: 'A third task',
+      init: () => ({ at: WAKE3.indexOf(20) }),
+      view(s) {
+        const w = WAKE3[s.at], r = third(w), n = waited(r);
+        return { pic: scene(show(r, { to: 64, h: 38, ticks: [[4, '4'], [12, '12'], [32, '32'], [60, '60 ms']], strips: [['held by', r.locks.bus.spans], ['priority save', r.by.save.prios]] }), KEY),
+          say: !n ? 'calc cut in at 12, because 2 beats 1. Nobody waited for the mutex, so save kept its 1 and finished late, at 44.'
+            : w < 12 ? `At ${w} motor has to wait, so the kernel lends save its 3. When calc wakes up at 12, its 2 isn’t enough. motor waits ${ms(n)}.`
+            : w < 32 ? `calc cut in at 12: 2 beats 1. But at ${w} motor needs the mutex. The kernel lends save its 3, so save goes on at once. motor waits ${ms(n)}.`
+            : `calc cut in at 12, while nobody waited for the mutex. At ${w} save is already running again, now with 3. motor waits ${ms(n)}.`,
+          line: TAKE,
+          ctl: slider('at', 0, WAKE3.length - 1), sliders: wakeSlider(s, WAKE3),
+          low: '<section><h2>Lending a priority</h2><p><b>calc</b> has priority 2 and never touches the bus. But it can push save aside, and then save can’t give the mutex back.</p><p>That would be bad for motor, the most important task: it would wait for calc, which is less important. So as soon as motor waits, the kernel lends save the priority of motor. That’s called <b>priority inheritance</b>. When save gives the mutex back, it has its own priority again.</p></section><section><h2>How the time counts</h2><p>calc works from 12 to 32. In this lesson, sending and calculating are pretended with <code>busy_wait_ticks</code>. It waits until the time is over, and that time also passes while another task runs.</p></section>' };
+      },
+      on: { at(s, v) { s.at = v; } } }
+  ] },
+
+  Kit.code({ lines: SRC, steps: STEPS, means, pic: codePic, big: 'Next switch',
+    intro: 'Three tasks and a mutex, on the real FreeRTOS kernel. “Next switch” stops when another task gets the CPU. Tap a line to see what it means.',
+    low: `<section><h2>Why does the line jump?</h2><p>There’s one CPU, and it can leave a task between any two instructions. Each task remembers where it was. The picture shows who has the CPU: solid is running, dashed is ready, a thin line is blocked.</p><p>Two tasks can be inside <code>spi_send</code> at the same time. Each has its own <code>to</code>, <code>n</code> and <code>i</code>. Only <code>bus</code> and <code>chip</code> are shared.</p></section>
+<section><h2>What’s pretended?</h2><p>The kernel is the real one. It runs on your laptop, where a Linux signal plays the tick. The bus is pretended: <code>chip</code> is just a text, and <code>busy_wait_ticks</code> takes the time.</p><p>The times here are the plan. Your laptop isn’t exact, so a real run is a tick or two off, and it drifts a little further with every round. The order of the lines is the same.</p></section>
+<section><h2>Play with it on the laptop</h2><p>This is <code>example.c</code> in <code>freertos/03-mutex</code>. Run it for 3 seconds:</p><pre class="prog"><span>cd ~/microzed-linux/practice/freertos</span><span>make EX=03-mutex example</span></pre>
+<p>FreeRTOS has to be on your laptop: see “Setup” in <code>freertos/README.md</code>.</p>
+<details><summary>The first lines it prints</summary>${term(['[    46] for flash: to flash', '[    52] for flash: to flash', '[    58] for flash: to flash', '[    65] for motor: to motor', '[   121] for motor: to motor'], { top: true, h: 120 })}</details>
+<details><summary>Delete the take and the give in spi_send. What does it print?</summary><p>After the first order for the motor you get “for flash: to nobody”, twice. motor cut in, and left the bus without a chip.</p></details>
+<details><summary>Keep the take, and delete only the give. What now?</summary><p>Three lines for the flash, and then nothing more, ever. save keeps the mutex, motor waits for it, and later save waits for itself.</p></details>
+<details><summary>In a later round, one block for the flash takes much longer. Why?</summary><p>calc woke up while save was sending and motor was asleep. Nobody waited for the mutex, so save still had priority 1, and calc went first. That’s fine: nobody important was in a hurry.</p></details></section>` }),
+
+  { id: 'break-it', name: 'Break it', steps: [
+    { id: 'return', name: 'Forget to give',
+      init: () => ({ gives: 0, limit: 0 }),
+      view(s) {
+        const r = FAIL(!!s.gives, !s.limit);
+        return { pic: scene(show(r, { from: 36, to: 146, h: 38, marks: s.limit && !s.gives ? [{ row: 0, at: 50, text: 'waits' }, { row: 0, at: 70, text: 'gives up' }] : [], ticks: [[40, '40'], [80, '80'], [120, '120 ms']], strips: [['held by', r.locks.bus.spans]] }), KEY),
+          say: s.gives ? 'save gives the mutex back before it returns, so at 50 it’s free. An error costs one write, and the rest goes on.'
+            : s.limit ? 'motor gives up after 20 ms: xSemaphoreTake returns pdFALSE. It still can’t use the bus, but now your code knows, and can report it.'
+            : 'At 40 save took the mutex, got an error and returned with it. From 50 on, motor waits forever. At 80 save even waits for itself.',
+          line: s.gives ? 'xSemaphoreGive(bus);\nreturn;' : 'if (flash_error())\n    return;',
+          ctl: '<span class="lab">When the flash chip gives an error</span>' + choose('gives', ['Just return', 'Give, then return'], s.gives) + '<span class="lab">motor waits</span>' + choose('limit', ['Forever', 'At most 20 ms'], s.limit),
+          low: `<section><h2>The code</h2>${prog(['xSemaphoreTake(bus,', '               portMAX_DELAY);', 'if (flash_error()) {', ...(s.gives ? ['    xSemaphoreGive(bus);'] : []), '    return;', '}', 'send_blocks();', 'xSemaphoreGive(bus);'], s.gives ? 4 : 3)}<p>The normal path is fine. The bug is on the path you never see while testing: a full chip, a bad answer, a cable that came loose.</p></section><section><h2>What you’d notice</h2><p>The motor stops listening and data is no longer saved. But calc still runs, the LED still blinks, and there’s no error message. It looks like two broken chips.</p></section><section><h2>How to avoid it</h2><ul><li>One take and one give in each function, and no return in between.</li><li>Or a small function that takes, calls the real work and gives, as <code>spi_send</code> does.</li><li>Wait with a limit, and check the result: <code>if (xSemaphoreTake(bus, 20) == pdTRUE)</code>. Never use the bus if you didn’t get the mutex.</li></ul></section>` };
+      },
+      on: { gives(s, v) { s.gives = v; }, limit(s, v) { s.limit = v; } } },
+
+    { id: 'sem', name: 'Wrong kind',
+      init: () => ({ mutex: 0, work: 20 }),
+      view(s) {
+        const r = HOG(s.work, !!s.mutex), n = waited(r);
+        return { pic: scene(show(r, { from: 38, to: 104, h: 38, ticks: [[40, '40'], [58, '58'], [80, '80'], [100, '100 ms']], strips: [['held by', r.locks.bus.spans], ['priority save', r.by.save.prios]] }), KEY),
+          say: s.mutex ? `motor waits, so save is lent priority 3 and calc can’t push it aside. motor waits ${ms(n)}, however long calc works.`
+            : `calc wakes up at 55 and pushes save aside: 2 beats 1. save can’t finish, so motor waits until calc is done: ${ms(n)} instead of 8.`,
+          line: KIND(s.mutex),
+          ctl: slider('work', 5, 40) + '<span class="lab">What is bus?</span>' + choose('mutex', ['Binary semaphore', 'Mutex'], s.mutex),
+          sliders: { work: { value: s.work, label: `calc works for ${ms(s.work)}` } },
+          low: `<section><h2>It looks like a lock</h2><p>A <b>binary semaphore</b> also has take and give, and at first it works: no block is lost. But it’s made for something else: telling a task that something happened. One side gives, the other side takes.</p><ul><li>A mutex remembers <b>who</b> took it. That’s how the kernel knows whose priority to raise. A semaphore doesn’t.</li><li>Only the task that took a mutex may give it back. The kernel checks that, if configASSERT is on. A semaphore can be given by anyone.</li><li>A new mutex is free. A new binary semaphore is taken: you have to give it once first.</li></ul></section><section><h2>Priority inversion</h2><p>motor (3) waits for calc (2), a task it has nothing to do with. The priorities are upside down, and that’s called <b>priority inversion</b>.</p><p>calc has no idea that it does any harm. If there are more tasks like it, motor waits for all of them.</p></section><section><h2>What you’d notice</h2><p>The most urgent task is late, but only now and then, when three things happen in the wrong order. In 1997 this kept resetting the Pathfinder lander on Mars.</p></section>` };
+      },
+      on: { work(s, v) { s.work = v; }, mutex(s, v) { s.mutex = v; } } },
+
+    { id: 'dead', name: 'Two locks',
+      init: () => ({ at: WAKE2.indexOf(43), same: 0 }),
+      view(s) {
+        const w = WAKE2[s.at], r = TWO(w, !!s.same), n = waited(r), stuck = r.by.motor.wait.at(-1)?.[1] === 72, first = s.same ? 'bus' : 'settings';
+        return { pic: scene(show(r, { from: 28, to: 72, h: 44, ticks: [[40, '40'], [46, '46'], [52, '52'], [70, '70 ms']], strips: [['bus', r.locks.bus.spans], ['settings', r.locks.settings.spans]] }), KEY),
+          say: stuck ? `motor took settings at ${w}, and now needs bus. save has bus, and needs settings. Each waits for the other, forever.`
+            : n ? `At ${w} save has ${w > 46 ? 'both' : 'bus'}, so motor waits ${ms(n)} for ${first}. Then it gets ${w > 46 || s.same ? 'both' : 'them'}. No problem.`
+            : w < 40 ? `motor took both at ${w} and ${w + 4}, and was done at ${w + 8}. Then save took both. No problem.` : `save was done at 52, before motor started at ${w}. No problem.`,
+          line: s.same ? '// save: bus, settings\n// motor: bus, settings' : '// save: bus, settings\n// motor: settings, bus',
+          ctl: slider('at', 0, WAKE2.length - 1) + '<span class="lab">motor takes</span>' + choose('same', ['settings, then bus', 'bus, then settings'], s.same), sliders: wakeSlider(s, WAKE2),
+          low: `<section><h2>Two mutexes</h2><p>The settings, such as the top speed, are shared too, so they have a mutex of their own. save writes them to the flash chip: it takes bus at 40, and settings at 46. motor reads them, and then sends an order.</p><p>Move the slider. When does it go wrong, and when does it only look fine?</p><details><summary>Check your answer</summary><p>Only when motor starts between 40 and 46: save has the first mutex, but not yet the second. With the same order in both tasks it never happens.</p></details></section><section><h2>Deadlock</h2><p>That’s the name for tasks that wait for each other forever. Lending a priority doesn’t help, because save doesn’t need more CPU time. It needs a mutex that never comes back.</p></section><section><h2>What you’d notice</h2><p>It works for weeks, and then two tasks freeze at the same moment while the rest goes on. A debugger shows both of them inside <code>xSemaphoreTake</code>.</p></section><section><h2>The fix</h2><ul><li>Decide on one order, write it down, and use it in every task.</li><li>Better: don’t hold two at once. Take settings, copy them, give it back, and then take bus.</li></ul></section>` };
+      },
+      on: { at(s, v) { s.at = v; }, same(s, v) { s.same = v; } } }
+  ] },
+
+  { id: 'at-work', name: 'At work',
+    init: () => ({ hold: 30, work: 30, lock: 0 }),
+    view(s) {
+      const w = longest(s), late = w > LIMIT;
+      return { pic: scene(worst(s), KEY),
+        say: s.lock ? `At worst, motor waits for one whole turn of save: ${ms(w)}. ` + (late ? 'That’s too long. A mutex can’t make save faster.' : 'calc has no influence, so you can promise this.')
+          : `At worst, motor waits for save and for calc: ${s.hold} + ${s.work} = ${ms(w)}. ` + (late ? `That’s ${ms(w - LIMIT)} too late, and the motor stops.` : 'That’s in time, until calc gets more to do.'),
+        line: KIND(s.lock),
+        ctl: slider('hold', 5, 60) + '<span class="lab">calc works for</span>' + row(...[10, 30, 60].map(v => btn('work', ms(v), '', { v, pressed: s.work === v }))) + '<span class="lab">What is bus?</span>' + choose('lock', ['Binary semaphore', 'Mutex'], s.lock),
+        sliders: { hold: { value: s.hold, label: `save keeps the bus for ${ms(s.hold)}` } },
+        low: `<section><h2>A robot arm</h2><p>The motor chip switches itself off if it hears nothing for 50 ms. That’s a safety feature. On the same bus, save writes the measurements to flash.</p><p>What counts is the longest wait, not the usual one. The picture shows the worst moment: motor wakes up just after save took the bus, and calc wakes up just before save is done.</p></section><section><h2>Keep your turn short</h2><p>With a mutex, the longest wait is the longest time that anyone else keeps it. That number is in your hands:</p><ul><li><b>Prepare first, then take.</b> Calculate and build the text before you take the mutex.</li><li><b>Give it back between pieces.</b> If motor waits, it gets its turn right there.</li><li><b>Don’t sleep</b> or wait for something slow while you hold it.</li></ul><details><summary>motor must be served within 20 ms, and save needs 60 ms for all its data. What do you do?</summary><p>Send the data in at least 3 pieces of at most 20 ms, and give the mutex back after each one. Smaller pieces leave some room.</p></details></section><section><h2>Which one do I need?</h2><ul><li><b>Protect something</b> that several tasks use: a mutex.</li><li><b>Tell a task</b> that something happened: a binary semaphore, or a task notification. That’s exercise 04.</li></ul><p>To keep it simple, the picture has three tasks and one mutex. A task that’s more important than motor would add its own time.</p></section>` };
+    },
+    on: { hold(s, v) { s.hold = v; }, work(s, v) { s.work = v; }, lock(s, v) { s.lock = v; } } },
+
+  { id: 'your-turn', name: 'Your turn', steps: [
+    Kit.quiz({
+      ask() {
+        const kind = rnd(5);
+        if (kind === 1) {
+          const from = 10, hold = 15 + rnd(16), want = from + 2 + rnd(6), wake = want + 2 + rnd(5), work = from + hold - wake + 5 + rnd(25), mutex = rnd(2) === 1;
+          const q = { kind, from, hold, want, wake, work, mutex }, a = from + hold - want, b = wake + work - want;
+          return { ...q, ans: mutex ? a : b, choices: [...new Set([a, b, hold, hold + work, 0])].slice(0, 4).sort((x, y) => x - y).map(v => [v, ms(v)]), line: TAKE, text: `bus is a ${kindOf(mutex)}. How long does motor wait for it?` };
+        }
+        if (kind === 4) {
+          const n = rnd(BUGS.length);
+          return { kind, n, ans: BUGS[n].ans, choices: [['ok', 'Nothing'], ['give', 'It can keep the mutex'], ['isr', 'Not allowed here'], ['dead', 'Two tasks can block each other']], text: 'm, bus and log are mutexes. What’s wrong with this code?' };
+        }
+        const p = [1, 2, 3, 4].sort(() => Math.random() - .5), asks = rnd(3) > 0, a = asks ? Math.min(p[0], p[1]) : p[0], b = asks ? Math.max(p[0], p[1]) : p[1];
+        const q = { kind, a, b, c: p[2], asks, awake: kind !== 2, mutex: rnd(3) > 0 }, r = now(q);
+        if (kind === 0) return { ...q, ans: r.runs, choices: ['motor', 'calc', 'save'].map(v => [v, v]), text: 'calc has just woken up. Which task has the CPU now?' };
+        if (kind === 2) return { ...q, ans: r.prio, choices: [1, 2, 3, 4].map(v => [v, v]), text: 'Which priority does save have at this moment?' };
+        const who = ['motor', 'calc', 'save'][rnd(3)];
+        return { ...q, who, ans: r[who], choices: ['Running', 'Ready', 'Blocked'].map(v => [v, v]), text: `calc has just woken up. In which state is ${who}?` };
+      },
+      pic(q, z) {
+        if (q.kind === 4) return scene(prog(BUGS[q.n].code));
+        if (q.kind !== 1) return scene(scenePic(q, z));
+        if (!z.done) return scene(table('the plan', [['save (1) takes it at', ms(q.from)], ['and needs it for', ms(q.hold)], ['motor (3) wants it at', ms(q.want)], ['calc (2) wakes up at', ms(q.wake)], ['and works for', ms(q.work)]]));
+        const r = timing(q);
+        return scene(show(r, { from: 5, to: 85, h: 44, ticks: [[q.want, String(q.want)], [q.want + q.ans, String(q.want + q.ans)]], strips: [['held by', r.locks.bus.spans]] }), KEY);
+      },
+      why(q) {
+        if (q.kind === 4) return BUGS[q.n].why;
+        const lent = q.mutex && q.asks, p = q.kind === 1 ? 0 : now(q).prio, how = lent ? `motor waits for the mutex, so save is lent priority ${p}` : !q.asks ? `nobody waits, so save has its own priority, ${p}` : `a binary semaphore doesn’t lend anything, so save keeps its ${p}`;
+        if (q.kind === 1) return q.mutex ? `save is lent priority 3, so calc can’t cut in. save is done at ${q.from + q.hold}, and ${q.from + q.hold} − ${q.want} = ${q.ans}.`
+          : `calc cuts in at ${q.wake}, and save can only go on when calc is done, at ${q.wake + q.work}. ${q.wake + q.work} − ${q.want} = ${q.ans}.`;
+        if (q.kind === 2) return how + '.';
+        if (q.kind === 3 && q.who === 'motor') return q.asks ? 'motor waits for save, so it’s blocked, however important it is.' : 'motor sleeps, and a sleeping task is blocked.';
+        return `${how}. calc has ${q.c}, so ${q.c > p ? 'calc runs, and save is ready' : 'save runs, and calc is ready'}.`;
+      },
+      ready: '<p>Then go to “Write it”, above. You know everything it needs.</p></section><section><h2>Two questions to ask</h2><ul><li>Which tasks can run at all? A task that sleeps or waits is out.</li><li>Which of those has the highest priority <b>right now</b>? Is someone waiting for a mutex it holds?</li></ul>'
+    }),
+    Kit.write({ tasks: TASKS, run: [['On the laptop', ['cd ~/microzed-linux/practice/freertos', 'make EX=03-mutex run']]],
+      intro: 'First run the starter as it is: ALARM text lands in the middle of STATUS lines. Then write your code in <code>03-mutex/exercise.c</code>, and run it again after TODO 3 and after TODO 5. Stop it with Ctrl-C.',
+      first: 'Try each part on your own first. The steps are nearly the answer.</p><p>There are no automatic checks. Look for three things: every line is whole, some ALARM lines say that they waited, and after TODO 5 your note is there exactly when ALARM had to wait. Compare with “Expected output” in the exercise’s README.',
+      after: 'Once it works, compare your code with the model answer:</p><pre class="prog"><span>diff -u 03-mutex/exercise.c 03-mutex/solution.c</span></pre><p>If yours looks different but the output is right, that’s fine.',
+      low: `<section><h2>What’s different from the example</h2><ul><li>The shared thing is a <b>UART</b>, a serial port that sends one character at a time. One character takes 1 ms.</li><li>Take and give are in two functions, <code>uart_lock</code> and <code>uart_unlock</code>. The tasks already call them.</li><li>ALARM measures how long it waited, and prints it.</li><li>There’s no third task. You see the lent priority because STATUS prints it.</li></ul><h2>Why this order?</h2><p>The TODOs are numbered from top to bottom in the file. But a mutex must exist before anyone takes it, so TODO 4 comes second.</p><h2>If something goes wrong</h2><ul><li><b>“ASSERT FAILED in …/queue.c”</b> right after the start: a task took a mutex that was never made.</li><li><b>One STATUS line, then nothing:</b> somebody keeps the mutex.</li></ul></section>` })
+  ] }
+] });
+}
+</script>
+</body>
+</html>

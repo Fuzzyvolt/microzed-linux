@@ -10,11 +10,23 @@ Interactive pages that show an idea before you write it. Open one in a browser, 
 | `state-machine.html` | C kata 07 |
 | `isr-shared-data.html` | C kata 12 |
 | `bug-hunt.html` | C kata 13 |
+| `gpio-tick.html` | STM32 01 |
+| `uart-rx.html` | STM32 03 |
+| `hardfault.html` | STM32 05 |
+| `adc-dma.html` | STM32 07 |
+| `i2c.html` | STM32 08 |
+| `tasks.html` | FreeRTOS 01 |
+| `queue-from-isr.html` | FreeRTOS 02 |
+| `mutex.html` | FreeRTOS 03 |
+| `task-notify.html` | FreeRTOS 04 |
+| `char-driver.html` | Linux 04 |
+| `device-tree.html` | Linux 05 |
+| `driver-irq.html` | Linux 06 |
 | `design.html` | the design sheet: four small pictures in the shared style |
 
 ## One page per topic
 
-The page is the whole lesson. The only other thing to open is the kata's `exercise.c`, on the laptop. Nothing has to be typed on the phone. Five parts, in this order:
+The page is the whole lesson. The only other thing to open is the exercise's starter file, on the laptop. Nothing has to be typed on the phone. Five parts, in this order:
 
 1. **See it:** the smallest version of the idea, one line of C at a time.
 2. **Code:** the complete `example.c` beside its picture. "Next line" runs it, and tapping a line explains what it means.
@@ -22,7 +34,7 @@ The page is the whole lesson. The only other thing to open is the kata's `exerci
 4. **At work:** the same idea in a real device, with something to adjust.
 5. **Your turn:** *Predict* (quick questions, five in a row), then *Write it* (what each function must do, a hint, then the steps). Kata 13 has bugs to find instead of functions to write, so there the second step is called *Find them*.
 
-`ring-buffer.html` and `register-field.html` are the models. A finished page replaces the kata's `LESSON.md` and `HINTS.md`: move everything useful onto the page, then delete them and fix the links.
+`ring-buffer.html` and `register-field.html` are the models for a C kata, `tasks.html` for FreeRTOS, `gpio-tick.html` for STM32 and `char-driver.html` for Linux. The hints live only on the page: there's no separate hints file.
 
 A part can have two steps, shown as tabs (`steps`).
 
@@ -38,7 +50,7 @@ A part can have two steps, shown as tabs (`steps`).
 **Content**
 - Assume basic C only. Explain a word the first time it's used.
 - The example is the kata's `example.c`, a *different* problem from the kata. The page shows the file exactly, so keep its lines to 36 characters and change both together.
-- Don't show the kata's answer. Read its `exercise.c`, header and `HINTS.md` first, and never copy from `solution.c`. A question that points at the next step is fine.
+- Don't show the kata's answer. Read its `exercise.c`, header and README first, and never copy from `solution.c`. A question that points at the next step is fine.
 - The sentence says what changed and why, with the actual numbers.
 - Every "Break it" shows a bug that really happens in firmware, and what you'd notice.
 
@@ -48,9 +60,25 @@ A part can have two steps, shown as tabs (`steps`).
   ```bash
   node practice/visual/test/check.js ring-buffer.html 01-ring-buffer /tmp/shots
   ```
-- Compute every result a second time in a test, not with the page's own code. For the Code part, step the compiled `example.c` in gdb with `test/trace.py` and compare the lines and values with the page.
+  For an exercise outside `c-katas/`, give its folder: `stm32/01-blinky`, `freertos/01-tasks`.
+- Compute every result a second time in a test, not with the page's own code. For the Code part, step the compiled `example.c` in gdb with `test/trace.py` and compare the lines and values with the page. For several tasks, use `test/trace_lines.py`.
 - Answer at least 50 Predict questions with a script. Give some wrong answers too.
 - Look at every part and step at 390 px and 760 px wide.
+
+## Pages for the other parts
+
+The page has the same five parts. What differs is how `example.c` runs:
+
+| Part | `example.c` | Run it | Checked with |
+|---|---|---|---|
+| C katas | plain C | `make example` on the laptop | gdb |
+| FreeRTOS | real tasks on the real kernel | `make EX=01-tasks example` on the laptop | gdb, and the program's log |
+| STM32 | ST's real register names. `example.h` is a pretend chip: plain variables, and a function that plays the hardware | `make example` on the laptop | gdb. Also compile it against ST's headers, so the names and bits are right |
+| Linux | a real module, `example/example.c`, with its own one-line `Makefile` | `make push-example`, then load it on the board | an emulated ARM board (QEMU) with Linux 6.12 |
+
+- The page says where the example runs, and what is pretended.
+- Shorten long lines by breaking them, not by shortening the kernel's or ST's names.
+- The Linux example is indented with 4 spaces, not the kernel's tabs, so it fits on a phone.
 
 ## How a page is built
 
@@ -77,8 +105,11 @@ Kit.lesson({ parts: [
 - `reset` works without a function: it calls `init` again.
 - `tap(s, n)` is called when someone taps a slot or a bit in the picture.
 - `tick(s)` runs again and again while `s.run` is true, and returns the delay in ms.
+- Don't call a field of your state `run`, unless it's the play flag that goes with `tick`: the kit sets it to false when you change tabs.
 - In `Kit.quiz`, don't use `start` as the name of a field in a question. It means "tap the bits, then Check".
-- `Kit.write` has `name`, `label`, `intro` and `first` to change its texts, for a kata without functions to write.
+- `Kit.write` has `name`, `label`, `intro`, `first` and `after` to change its texts. Outside `c-katas/`, use `run` instead of `folder`: `[['On the laptop', ['cd ~/microzed-linux/practice/stm32/01-blinky', 'make flash']]]`.
+- `Kit.code` has `big` for the text of its second button ("Whole call"), for programs where another stop makes more sense, such as the next task switch.
+- `say` has room for three lines. If a page needs four, add `.say{min-height:5.6em}` to it.
 - `say` and `line` are plain text. `pic`, `ctl` and `low` are HTML.
 
 | Picture | Shows |
@@ -87,6 +118,10 @@ Kit.lesson({ parts: [
 | `Kit.cells` | the same slots as they are in memory |
 | `Kit.bits` | rows of bits, with field names |
 | `Kit.time` | the main loop's steps, and where the interrupt hits |
+| `Kit.lanes` | who has the CPU over time: one row per task or interrupt |
+| `Kit.chart` | boxes with arrows: a state diagram, or the path of data |
+| `Kit.wave` | signals on wires: 0 and 1 over time |
+| `Kit.term` | a terminal with commands and output |
 | `Kit.vars` | variables and their values |
 | `Kit.prog` | a short code listing with the current line |
 

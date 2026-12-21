@@ -4,6 +4,8 @@
 #   make solution        build solution/dtpractice.ko (the model solution)
 #   make push            build, then copy dtpractice.ko to the board (/root/ex05/)
 #   make push-solution   same with solution/dtpractice.ko
+#   make example         build example/example.ko (the lesson's example)
+#   make push-example    same, then copy the example folder to the board (/root/ex05/example/)
 #   make clean
 #
 # The device tree node is added separately with add-practice-node.sh
@@ -39,11 +41,19 @@ push-solution: solution
 	ssh root@$(BOARD) mkdir -p /root/ex05
 	scp -O solution/dtpractice.ko root@$(BOARD):/root/ex05/
 
+example:
+	@test -n "$(KDIR)" || { echo "Kernel tree not found in $(BR)/build/"; exit 1; }
+	$(KMAKE) M=$(CURDIR)/example modules
+
+push-example: example
+	ssh root@$(BOARD) mkdir -p /root/ex05/example
+	scp -O example/example.ko $(wildcard example/*.sh) root@$(BOARD):/root/ex05/example/
+
 clean:
-	for d in . solution; do \
+	for d in . solution example; do \
 	  rm -f $$d/*.o $$d/*.ko $$d/*.mod $$d/*.mod.c $$d/.*.cmd $$d/modules.order $$d/Module.symvers; \
 	done
 
-.PHONY: all solution push push-solution clean
+.PHONY: all example push-example solution push push-solution clean
 
 endif

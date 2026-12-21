@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tasks and priorities playground</title>
+<meta name="claude:search" content="An interactive lesson on FreeRTOS tasks in embedded C: running, ready and blocked, priorities, preemption, and vTaskDelay compared with busy waiting. You wake tasks and see which one gets the CPU, run a complete music player with two tasks line by line on a timeline, swap the priorities so the sound drops out, starve a task, load a motor controller, answer practice questions and get hints for writing it yourself. Dark grey page with one row per task over time.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Mono:wght@500;700&family=Red+Hat+Text:wght@400;600&display=swap">
+<link rel="stylesheet" href="kit.css">
+<style>
+/* layout only */
+.stage:not(.coding) .say{min-height:5.6em}
+.split .lanes{grid-column:1/-1;margin-bottom:6px}
+.split .vars{margin:0}
+.fit{width:100%;display:grid;gap:14px}
+.fit .vars{margin:0}
+.split .out{grid-column:1/-1;font-size:13px;line-height:24px;height:24px;color:var(--mute);white-space:pre}
+</style>
+</head>
+<body>
+<header class="in"><h1>Tasks and priorities</h1><p>Goes with FreeRTOS exercise 01</p></header>
+<nav class="in" id="nav" aria-label="Parts of the lesson"></nav>
+<main class="in" id="main"></main>
+<script src="kit.js"></script>
+<script>
+{
+const { lanes, term, prog, vars: table, btn, row, slider, rnd, esc } = Kit;
+const fit = html => `<div class="fit">${html}</div>`;
+
+/* ---------- the scheduler: every ms, the highest-priority ready task runs ----------
+   tasks, from the highest to the lowest priority: { name, work, and one of
+     rest    ms of vTaskDelay after the work
+     every   the period: the next start is due this long after the last one was due
+   from: the first time it is ready. clock: the work counts time on the clock, like busy_wait_ticks. }
+   Returns what every task (and idle, the last row) does in each ms: 'run', 'ready' or 'blocked'. */
+function schedule(tasks, to) {
+  const s = tasks.map(t => ({ wake: t.from || 0, due: t.from || 0, on: false, left: 0, began: -1, starts: [], ends: [] }));
+  const did = [...tasks, 0].map(() => []);
+  for (let t = 0; t < to; t++) {
+    s.forEach((x, i) => { if (!x.on && x.wake <= t) { x.on = true; x.left = tasks[i].work; x.began = -1; } });
+    const r = s.findIndex(x => x.on);
+    s.forEach((x, i) => did[i].push(i === r ? 'run' : x.on ? 'ready' : 'blocked'));
+    did[s.length].push(r < 0 ? 'run' : 'ready');
+    if (r < 0) continue;
+    const x = s[r], k = tasks[r];
+    if (x.began < 0) { x.began = t; x.starts.push(t); }
+    x.left--;
+    if (k.clock ? t + 1 - x.began >= k.work : x.left === 0) { x.on = false; x.ends.push(t + 1); x.due += k.every || 0; x.wake = k.every ? x.due : t + 1 + k.rest; }
+  }
+  return { did, starts: s.map(x => x.starts), ends: s.map(x => x.ends) };
+}
+/* One row of the picture: joins the ms that are alike, up to the time now. */
+function bars(name, did, now = did.length) {
+  const out = { name, run: [], ready: [], blocked: [] };
+  for (let a = 0; a < now;) { let b = a; while (b < now && did[b] === did[a]) b++; out[did[a]].push([a, b]); a = b; }
+  return out;
+}
+const quiet = r => ({ ...r, ready: [] });   /* the idle task is always ready: don't draw that */
+
+/* ---------- see it: who runs? ---------- */
+const N = 12, runner = s => s.a ? 'audio' : s.s ? 'screen' : 'idle';
+const moment = (s, say, line) => { s.hist.push([s.a, s.s]); s.say = say; s.line = line; };
+const whoPic = s => {
+  const h = s.hist.slice(-N), from = Math.max(0, s.hist.length - N), did = i => h.map(([a, b]) => [a ? 'run' : 'blocked', b ? a ? 'ready' : 'run' : 'blocked', a || b ? 'ready' : 'run'][i]);
+  const names = ['audio', 'screen', 'idle'], now = names.map((_, i) => did(i).at(-1));
+  const word = i => now[i] === 'run' ? 'running' : now[i];
+  const tag = (r, i) => ({ ...r, [now[i]]: r[now[i]].map((x, k, all) => k === all.length - 1 ? [x[0], x[1], x[1] - x[0] > 3 ? word(i) : ''] : x) });
+  return fit(lanes({ rows: names.map((n, i) => i === 2 ? quiet(tag(bars(n, did(i)), i)) : tag(bars(n, did(i)), i)), from: 0, to: N, now: h.length, h: 46 })
+    + table('now', names.map((n, i) => [`${n} (priority ${2 - i})`, word(i)])));
+};
+
+/* ---------- see it: cut in ---------- */
+const cut = s => { const a = { name: 'audio', work: 10, rest: 999, from: s.wake }, d = { name: 'screen', work: 40, rest: 999 }; return schedule(s.top ? [a, d] : [d, a], 80); };
+
+/* ---------- the whole example, line by line ---------- */
+/* Exactly example.c in freertos/01-tasks. Change both together. */
+const SRC = String.raw`#include "FreeRTOS.h"
+#include "task.h"
+#include "main_helpers.h"
+
+#define LOW     1
+#define HIGH    2
+#define STACK   1024
+
+#define REFILL  pdMS_TO_TICKS(5)
+#define PAUSE   pdMS_TO_TICKS(15)
+#define DRAW    pdMS_TO_TICKS(50)
+#define REST    pdMS_TO_TICKS(35)
+
+void audio(void *arg)
+{
+    (void)arg;
+    unsigned long now, last = 0;
+
+    for (;;) {
+        now = xTaskGetTickCount();
+        log_line("audio: gap %lu",
+                 now - last);
+        last = now;
+        busy_wait_ticks(REFILL);
+        vTaskDelay(PAUSE);
+    }
+}
+
+void screen(void *arg)
+{
+    (void)arg;
+    int picture = 0;
+
+    for (;;) {
+        picture = picture + 1;
+        log_line("screen: draw %d",
+                 picture);
+        busy_wait_ticks(DRAW);
+        log_line("screen: done");
+        vTaskDelay(REST);
+    }
+}
+
+int main(void)
+{
+    helpers_init();
+
+    BaseType_t s = xTaskCreate(
+        screen, "screen", STACK,
+        NULL, LOW, NULL);
+    BaseType_t a = xTaskCreate(
+        audio, "audio", STACK,
+        NULL, HIGH, NULL);
+    if (s != pdPASS ||
+        a != pdPASS) {
+        return 1;
+    }
+
+    vTaskStartScheduler();
+    return 1;
+}`.split('\n');
+const at = text => SRC.findIndex(l => l.includes(text));
+const FOR = 'A loop without an end: no start, no test, no step. A task runs like this for as long as the device is on.';
+const ARG = 'We don’t use arg. This line tells the compiler that’s on purpose, so it gives no warning.';
+const MEANS = {
+  '#include "FreeRTOS.h"': 'The kernel’s main header. It must come before the other FreeRTOS headers.',
+  '#include "task.h"': 'Gives you xTaskCreate, vTaskDelay and everything else about tasks.',
+  '#include "main_helpers.h"': 'This kit’s own helpers: log_line and busy_wait_ticks. They aren’t part of FreeRTOS.',
+  '#define LOW     1': 'A name for priority 1. In FreeRTOS a higher number is more urgent. 0 is the lowest: the idle task has it.',
+  '#define HIGH    2': 'Priority 2 beats 1. Only the order matters: 4 instead of 2 would give the same result here.',
+  '#define STACK   1024': 'Every task gets its own memory for local variables: its stack. FreeRTOS counts it in words, not bytes.',
+  '#define REFILL  pdMS_TO_TICKS(5)': 'FreeRTOS counts time in ticks. This macro turns ms into ticks. Here 1 tick is 1 ms, so it’s 5. At 100 ticks a second it would round down to 0.',
+  '#define PAUSE   pdMS_TO_TICKS(15)': 'How long audio sleeps: 15 ms. 5 ms of work and 15 ms of sleep make 20 ms.',
+  '#define DRAW    pdMS_TO_TICKS(50)': 'How long it takes to draw one picture.',
+  '#define REST    pdMS_TO_TICKS(35)': 'How long screen sleeps between two pictures.',
+  'void audio(void *arg)': 'A task is a normal C function. It returns nothing, and gets one pointer that you may use to pass it something.',
+  '(void)arg;': ARG,
+  'unsigned long now, last = 0;': 'Two numbers that are never negative. They live on this task’s own stack, so they’re still there after a pause.',
+  'for (;;) {': FOR,
+  'now = xTaskGetTickCount();': 'Asks the kernel how many ticks have passed since the start. That’s our clock.',
+  'log_line("audio: gap %lu",': 'Prints a line with the tick in front. It works like printf. %lu is replaced by the number on the next line.',
+  'now - last);': 'The number to print: how long ago the last refill started.',
+  'last = now;': 'Remember this moment for the next round.',
+  'busy_wait_ticks(REFILL);': 'Pretends to work for 5 ms: it watches the clock until the time has passed. The task keeps the CPU.',
+  'vTaskDelay(PAUSE);': '“Wake me in 15 ticks.” The task is blocked until then: it uses no CPU, and others can run.',
+  'void screen(void *arg)': 'The second task: another function with the same shape.',
+  'int picture = 0;': 'Counts the pictures. This line runs once, because it’s above the loop.',
+  'picture = picture + 1;': 'The next picture.',
+  'log_line("screen: draw %d",': 'Prints a line. %d is replaced by the number on the next line.',
+  'picture);': 'The number to print.',
+  'busy_wait_ticks(DRAW);': 'Pretends to draw for 50 ms. The task keeps the CPU, unless a task with a higher priority wants it.',
+  'log_line("screen: done");': 'Prints that the picture is finished.',
+  'vTaskDelay(REST);': 'Sleep for 35 ticks. Without this line, everything with a lower priority would never run.',
+  'int main(void)': 'The program starts here, as always. main only sets things up.',
+  'helpers_init();': 'Prepares log_line. It’s part of this kit, not of FreeRTOS.',
+  'BaseType_t s = xTaskCreate(': 'Asks the kernel to make a task. BaseType_t is FreeRTOS’s name for a plain whole number. s says whether it worked.',
+  'screen, "screen", STACK,': 'Three things: which function to run, a name that helps when you debug, and the size of its stack.',
+  'NULL, LOW, NULL);': 'The value for arg (nothing), the priority, and a place to store a handle: something to refer to the task by later. We need none.',
+  'BaseType_t a = xTaskCreate(': 'The same for the second task.',
+  'audio, "audio", STACK,': 'The function audio, its name, and the size of its stack.',
+  'NULL, HIGH, NULL);': 'The same as above, but with the higher priority.',
+  'if (s != pdPASS ||': 'pdPASS means it worked. It fails when there’s no memory left for the stack. || means “or”.',
+  'a != pdPASS) {': 'The second half of the test. Always check: a task that was never made is hard to notice.',
+  'return 1;': 'Stops the program, and says that something went wrong.',
+  'vTaskStartScheduler();': 'Starts the kernel. It picks a task and runs it. This call never comes back as long as all goes well.'
+};
+const means = i => MEANS[SRC[i].trim()] || '';
+
+/* The order the lines really run in, with the tick at which each one starts. */
+const PLAYER = [{ name: 'audio', work: 5, rest: 15, clock: true }, { name: 'screen', work: 50, rest: 35, clock: true }];
+const DAY = schedule(PLAYER, 151);
+const stamp = (t, text) => `[${String(t).padStart(6)}] ${text}`;
+const STEPS = (() => {
+  const out = [], m = { s: '?', a: '?' }, au = { now: '?', last: '?' }, sc = { picture: '?' }; let made = 0, log = '';
+  const rec = (text, t, say, o = {}) => out.push({ ln: at(text), t, say, main: !!o.sw, who: o.who || 'main', made, log, chg: o.chg || [], m: { ...m }, au: { ...au }, sc: { ...sc } });
+  rec('helpers_init();', 0, 'Gets log_line ready. Only main is running: there are no tasks yet.');
+  m.s = 'pdPASS'; made = 1; rec('BaseType_t s', 0, 'Makes the task screen, with priority 1. It’s ready, but it doesn’t run yet. First the kernel has to start.', { chg: ['s'] });
+  m.a = 'pdPASS'; made = 2; rec('BaseType_t a', 0, 'Makes the task audio, with priority 2. It was made last, but only its priority will matter.', { chg: ['a'] });
+  rec('if (s != pdPASS', 0, 'Did both calls work? Yes, so the program goes on.');
+  rec('vTaskStartScheduler();', 0, 'From here on, the kernel decides. Its rule: of all tasks that are ready, the one with the highest priority runs.');
+  const A = (o, text, t, say, chg = []) => rec(text, t, say, { ...o, who: 'audio', chg });
+  const refill = (t, first, end) => {
+    const old = au.last; au.now = t;
+    A({ sw: !!first }, 'now = xTask', t, first || 'now is 0: the kernel has only just started.', ['now']);
+    log = stamp(t, `audio: gap ${t - old}`);
+    A({}, 'log_line("audio', t, t ? `${t} - ${old} is ${t - old}: the last refill started ${t - old} ms ago. Right on time.` : 'It prints a gap of 0. There was no earlier refill, so this first one says nothing.');
+    au.last = t; A({}, 'last = now;', t, `last is ${t}, for the next round.`, ['last']);
+    A({}, 'busy_wait_ticks(REFILL)', t, `Work: audio fills the buffer, and keeps the CPU until tick ${t + 5}.`);
+    A({}, 'vTaskDelay(PAUSE)', t + 5, `audio sleeps for 15 ticks: it’s blocked until tick ${t + 20}. ${end}`);
+  };
+  au.last = 0; rec('unsigned long now', 0, 'Both tasks are ready. audio has priority 2 and screen has 1, so audio runs first. last starts at 0.', { who: 'audio', sw: true, chg: ['last'] });
+  refill(0, '', 'screen is ready, so now it’s its turn.');
+  const S = (o, text, t, say, chg = []) => rec(text, t, say, { ...o, who: 'screen', chg });
+  const draw = t => { log = stamp(t, `screen: draw ${sc.picture}`); S({}, 'log_line("screen: draw', t, `Prints that picture ${sc.picture} has started.`); };
+  sc.picture = 0; S({ sw: true }, 'int picture = 0', 5, 'The CPU jumps to screen, because audio is asleep. screen has been ready since tick 0, and starts at tick 5.', ['picture']);
+  sc.picture = 1; S({}, 'picture = picture + 1', 5, 'picture is 1.', ['picture']); draw(5);
+  S({}, 'busy_wait_ticks(DRAW)', 5, 'Drawing takes 50 ms, so until tick 55. But audio’s sleep ends at tick 20. What happens then?');
+  refill(20, 'Tick 20: audio wakes. Its priority is higher, so the kernel pauses screen in the middle of its drawing. now is 20.', 'The CPU goes back to screen.');
+  S({ sw: true }, 'busy_wait_ticks(DRAW)', 25, 'screen goes on exactly where it was stopped, inside this line. Being pushed aside like that is called preemption.');
+  refill(40, 'Tick 40: audio wakes and pushes screen aside again. now is 40.', 'Back to screen.');
+  S({ sw: true }, 'busy_wait_ticks(DRAW)', 45, 'screen goes on with its drawing, until tick 55. This time nobody disturbs it.');
+  log = stamp(55, 'screen: done'); S({}, 'log_line("screen: done")', 55, 'Tick 55: picture 1 is finished.');
+  S({}, 'vTaskDelay(REST)', 55, 'screen sleeps until tick 90. audio sleeps too. When nobody is ready, the kernel runs a task of its own: idle.');
+  refill(60, 'Tick 60: audio wakes. Only idle was running, and it has the lowest priority there is. now is 60.', 'screen sleeps too, so idle runs.');
+  refill(80, 'Tick 80: audio wakes, and takes the CPU from idle. now is 80.', 'screen sleeps until 90, so idle runs.');
+  sc.picture = 2; S({ sw: true }, 'picture = picture + 1', 90, 'Tick 90: screen wakes. audio is blocked until 100, so screen can start right away. picture is 2.', ['picture']); draw(90);
+  S({}, 'busy_wait_ticks(DRAW)', 90, 'Another 50 ms of drawing. It gets 10 ms before audio wakes.');
+  refill(100, 'Tick 100: audio wakes, and screen has to wait. now is 100.', 'Back to screen.');
+  S({ sw: true }, 'busy_wait_ticks(DRAW)', 105, 'And so on, for as long as the device is on. Every gap is 20 ms: the sound never waits for a picture.');
+  return out;
+})();
+const codePic = (p, start) => {
+  const who = start ? 'main' : p.who, c = n => !start && p.chg.includes(n), going = who !== 'main', t = start ? 0 : p.t;
+  const state = (n, i) => who === n ? 'running' : going ? DAY.did[i][t] === 'blocked' ? 'blocked' : 'ready' : !start && p.made > 1 - i ? 'ready' : '–';
+  const rows = ['audio', 'screen', 'idle'].map((n, i) => bars(n, DAY.did[i], t)); rows[2] = quiet(rows[2]);
+  return `<div class="split">${lanes({ rows, to: 110, now: going ? t : undefined, ticks: [0, 20, 40, 60, 80, 100].map(x => [x, x]), h: 25 })}`
+    + (going ? table('audio', [['now', p.au.now, c('now')], ['last', p.au.last, c('last')], ['state', state('audio', 0)]]) + table('screen', [['picture', p.sc.picture, c('picture')], ['\u00a0', ''], ['state', state('screen', 1)]])
+      : table('main', [['s', start ? '' : p.m.s, c('s')], ['a', start ? '' : p.m.a, c('a')], ['\u00a0', '']]) + table('tasks', [['audio', state('audio', 0)], ['screen', state('screen', 1)], ['\u00a0', '']]))
+    + `<div class="out mono">${esc(!start && p.log ? 'output: ' + p.log : '')}</div></div>`;
+};
+
+/* ---------- break it ---------- */
+const FULL = 30;                                      /* ms of sound in the buffer */
+const SWAPPED = schedule([PLAYER[1], PLAYER[0]], 151);
+const BAD = [
+  [0, 'Both are ready, but now screen has the higher priority. It draws first, and audio has to wait.'],
+  [50, 'screen sleeps, and only now audio gets the CPU. The buffer had run out at tick 30: 20 ms of silence.'],
+  [55, 'audio has filled the buffer and sleeps until tick 70. Nobody is ready, so idle runs.'],
+  [70, 'audio wakes and the CPU is free, so it can refill at once. This gap is 20 ms, and that’s fine.'],
+  [75, 'Both sleep again. So far you might think all is well.'],
+  [85, 'screen wakes and starts the next picture. That takes 50 ms.'],
+  [90, 'audio wakes. But screen has the higher priority now, so audio is only ready. It can’t push screen aside.'],
+  [100, 'The last refill started at tick 70, so the buffer is empty now. The music stops, and audio still can’t run.'],
+  [135, 'screen is done, and audio can refill. The gap was 65 ms, so there were 35 ms of silence. You hear a click.'],
+  [140, 'audio sleeps, and idle runs. The same thing happens with every picture.']
+];
+const GOOD = (() => {
+  const d = DAY.did, run = t => d.findIndex(r => r[t] === 'run'), out = [];
+  for (let t = 0; t < 140; t++) {
+    const r = run(t), b = t ? run(t - 1) : -1; if (r === b) continue;
+    out.push([t, r === 0 ? t === 0 ? 'Both are ready. audio has the higher priority, so it runs first.' : `audio wakes, 20 ms after its last refill, and runs at once.` + (b === 1 ? ' screen is paused.' : ' Only idle was running.')
+      : r === 1 ? DAY.starts[1].includes(t) ? 'audio is asleep, so screen can start a picture.' : 'audio sleeps, and screen goes on where it was.' : 'Both sleep, so idle runs.']);
+  }
+  return out;
+})();
+const late = (starts, now) => {
+  const out = []; let last = 0;
+  for (const t of [...starts, Infinity]) { const a = last + FULL, b = Math.min(t, now); if (b > a) out.push([a, b, b - a > 25 ? 'silence' : '']); last = t; if (t > now) break; }
+  return out;
+};
+const swapPic = s => {
+  const list = s.bad ? BAD : GOOD, now = list[s.k][0], d = s.bad ? SWAPPED : DAY, i = s.bad ? [1, 0] : [0, 1], end = list[s.k + 1]?.[0] ?? (s.bad ? 150 : 140);   /* up to the next moment */
+  const au = { ...bars('audio', d.did[i[0]], end), broken: late(d.starts[i[0]], end) }, sc = bars('screen', d.did[i[1]], end), id = quiet(bars('idle', d.did[2], end));
+  const gaps = d.starts[i[0]].filter(t => t <= now), g = gaps.map((t, k) => t - (k ? gaps[k - 1] : 0));
+  return fit(lanes({ rows: s.bad ? [sc, au, id] : [au, sc, id], to: 150, now, ticks: [0, 50, 100, 150].map(t => [t, t]) }) + table(`tick ${now}`, [['last gaps', g.slice(-3).join(', ') || '–'], ['buffer empty after', FULL + ' ms']]));
+};
+
+const spinPic = s => {
+  const now = s.t, id = quiet(bars('idle', DAY.did[2], now)), au = s.bad ? { name: 'audio', run: now ? [[0, now, now > 40 ? 'always running' : '']] : [] } : bars('audio', DAY.did[0], now);
+  const sc = s.bad ? { name: 'screen', ready: now ? [[0, now, now > 40 ? 'ready, never runs' : '']] : [] } : bars('screen', DAY.did[1], now);
+  return fit(lanes({ rows: [au, sc, s.bad ? { name: 'idle' } : id], to: 120, now, ticks: [0, 40, 80, 120].map(t => [t, t]) }) + table(`tick ${now}`, [['refills', s.bad ? Math.ceil(now / 20) : DAY.starts[0].filter(t => t < now).length], ['pictures finished', s.bad ? 0 : DAY.ends[1].filter(t => t <= now).length]]));
+};
+
+/* What the three programs really printed (tick counts can differ by 1 or 2). */
+const OUT = {
+  ret: ['[     0] audio: gap 0', '', 'ASSERT FAILED in …/Posix/port.c at line 568', '$ '],
+  del: ['[     0] audio: gap 0', '[     5] screen: draw 1', '[    55] screen: done', '[    90] screen: draw 2', '[   140] screen: done', '[   175] screen: draw 3'],
+  loop: ['[     0] audio: gap 0', '[     5] screen: draw 1', '[    20] audio: gap 20', '[    40] audio: gap 20', '[    55] screen: done', '[    60] audio: gap 20']
+};
+const ONCE = ['void audio(void *arg)', '{', '    …', '    now = xTaskGetTickCount();', '    log_line("audio: gap %lu",', '             now - last);', '    busy_wait_ticks(REFILL);'];
+const ENDS = { ret: [...ONCE, '}'], del: [...ONCE, '    vTaskDelete(NULL);', '}'] };
+
+/* ---------- at work ---------- */
+/* motor every 10 ms, display every 100 ms. The start times are fixed; a late start doesn't move the next one. */
+function drive(s) {
+  const m = { name: 'motor', work: s.work, every: 10 }, d = { name: 'display', work: s.draw, every: 100 };
+  const r = schedule(s.top ? [m, d] : [d, m], 1000), im = s.top ? 0 : 1, id = 1 - im;
+  const worst = Math.max(...r.starts[im].map((t, k) => t - k * 10));
+  return { r, im, id, worst, done: r.ends[id][0], load: s.work * 10 + s.draw, first: { name: 'motor', ...bars('motor', r.did[im], 100) }, second: bars('display', r.did[id], 100), idle: quiet(bars('idle', r.did[2], 100)) };
+}
+
+/* ---------- your turn ---------- */
+const HL = (marks, more = {}) => lanes({ rows: [
+  { name: 'HIGH', run: [[0, 5], [255, 260], [510, 515]], blocked: [[5, 255], [260, 510], [515, 530]] },
+  { name: 'LOW', ready: [[0, 5], [255, 260], [510, 515]], run: [[5, 255, more.run || ''], [260, 305], [505, 510], [515, 530]], blocked: [[305, 505, more.sleep || '']] }], to: 530, marks, ticks: [[5, 5], [255, 255], [305, 305], [505, 505]], h: 60 });
+const LOWSIG = 'void low_priority_task(\n    void * parameters )';
+const TASKS = [
+  { name: 'TODO 1', sig: LOWSIG, what: 'LOW starts a new round: log it, with the number of the round. The picture shows what both tasks must do in the end.', pic: HL([{ row: 1, at: 5, text: '' }], { run: '1: start' }),
+    nudge: 'log_line() takes a format string, like printf.', steps: ['log_line() that a round starts its work, with the value of cycle in the text.'] },
+  { name: 'TODO 2', sig: LOWSIG, what: 'Work for LOW_WORK_MS, without giving up the CPU.', pic: HL([], { run: '300 ms of work' }),
+    nudge: 'You’ve seen two ways to let time pass. Which one keeps the CPU?', steps: ['Pretend to work for LOW_WORK_MS with busy_wait_ticks().', 'Remember: it takes ticks. Convert with pdMS_TO_TICKS().'] },
+  { name: 'TODO 3', sig: LOWSIG, what: 'Log that the work is done. In the picture that’s at tick 305.', pic: HL([{ row: 1, at: 305, text: 'done' }]),
+    nudge: 'Print the cycle number again: it makes the log easier to read.', steps: ['log_line() that the work is done.'] },
+  { name: 'TODO 4', sig: LOWSIG, what: 'Sleep for LOW_SLEEP_MS, so that other tasks can run. Then delete the two placeholder lines.', pic: HL([], { sleep: 'blocked' }),
+    nudge: 'The other way to let time pass. Ticks again.', steps: ['Block for LOW_SLEEP_MS with vTaskDelay().'] },
+  { name: 'TODO 5', sig: 'void high_priority_task(\n    void * parameters )', what: 'HIGH does the same as LOW: log, work, log, sleep. The texts are in the README. Delete the placeholder too.', pic: HL([{ row: 0, at: 5, text: 'sleeps 250' }]),
+    nudge: 'Copy the shape of the LOW task. Which two constants change?', steps: ['Log “woke up”.', 'Do busy work for HIGH_WORK_MS.', 'Log “done”.', 'vTaskDelay() for HIGH_SLEEP_MS.'] },
+  { name: 'TODO 6', sig: 'int main( void )', what: 'Create both tasks, and stop the program if one of them can’t be created.', pic: fit(table('the two tasks', [['LOW', 'priority 1'], ['HIGH', 'priority 2']]) + table('names to use', [['priority', 'LOW_TASK_PRIORITY'], ['', 'HIGH_TASK_PRIORITY'], ['stack size', 'TASK_STACK_WORDS']])),
+    nudge: 'Six arguments: the function, a name, a stack size in words, a parameter, a priority, a handle. Two of them can be NULL here. What does it return on success, and which macro stops the program?',
+    steps: ['Create both tasks with xTaskCreate(function, "NAME", TASK_STACK_WORDS, NULL, priority, NULL).', 'Store the return value in a BaseType_t.', 'Check it with configASSERT( result == pdPASS ).'] }
+];
+
+const POOL = ['motor', 'audio', 'radio', 'screen', 'sensor', 'logger'];
+const three = () => { const p = [...POOL], out = []; while (out.length < 3) out.push(p.splice(rnd(p.length), 1)[0]); return out; };
+const some = list => [...new Set(list)].sort((a, b) => a - b).map(v => [v, 'Tick ' + v]);
+
+Kit.lesson({ parts: [
+  { id: 'see-it', name: 'See it', steps: [
+    { id: 'who', name: 'Who runs?',
+      init: () => ({ a: 0, s: 0, hist: [[0, 0]], say: 'A music player. Two tasks share one CPU: audio and screen. Both sleep now, so the kernel runs a task of its own: idle.', line: '' }),
+      view: s => ({ pic: whoPic(s), say: s.say, line: s.line || '/* tap a button */',
+        ctl: row(btn('audio', s.a ? 'audio sleeps' : 'Wake audio', s.a ? '' : 'go'), btn('screen', s.s ? 'screen sleeps' : 'Wake screen', s.s ? '' : 'go', { off: !!(s.s && s.a) })) + row(btn('wait', 'Wait'), btn('reset', 'Start again')),
+        low: `<section><h2>Three states</h2><ul><li><b>Running:</b> it has the CPU. One CPU, so one task at a time. Solid in the picture.</li><li><b>Ready:</b> it could run, but a more urgent task has the CPU. Dashed.</li><li><b>Blocked:</b> it waits for something, here for time to pass. It doesn’t need the CPU. A thin line.</li></ul><p>idle never blocks: it’s always ready. The picture only shows when it runs.</p><p>The rule is short: <b>of all ready tasks, the one with the highest priority runs.</b> A higher number is more urgent.</p><p>The part of the kernel that applies this rule is called the <b>scheduler</b>. The kernel is FreeRTOS itself.</p></section><section><h2>What’s a task?</h2>${prog(['void audio(void *arg)', '{', '    for (;;) {', '        refill();', '        vTaskDelay(15);', '    }', '}'])}<p>A C function with a loop that never ends. You write each one as if it had the CPU to itself. FreeRTOS switches between them.</p><p><code>vTaskDelay(15)</code> means: put me to sleep, and wake me in 15 ticks. Only the task that’s running can say that, so screen can’t go to sleep while audio runs.</p></section>` }),
+      on: {
+        audio(s) {
+          const was = runner(s); s.a ^= 1;
+          if (s.a) moment(s, was === 'screen' ? 'audio wakes. Its priority is higher, so it gets the CPU at once. screen is stopped in the middle, and is ready now.' : 'audio wakes. It’s ready, and nobody more urgent is, so it runs.', '/* audio’s delay is over */');
+          else moment(s, s.s ? 'audio goes to sleep. screen was ready, so now it gets the CPU.' : 'audio goes to sleep. Nobody else is ready, so idle runs.', 'vTaskDelay(15);  // in audio');
+        },
+        screen(s) {
+          s.s ^= 1;
+          if (s.s) moment(s, s.a ? 'screen wakes, but audio is more urgent. screen is ready: it wants the CPU, and has to wait.' : 'screen wakes. audio is asleep, so screen gets the CPU.', '/* screen’s delay is over */');
+          else moment(s, 'screen goes to sleep. audio sleeps too, so idle runs.', 'vTaskDelay(35);  // in screen');
+        },
+        wait(s) { const r = runner(s); moment(s, r === 'idle' ? 'Time passes. Both tasks sleep, so idle keeps running.' : `Time passes. ${r} keeps the CPU${r === 'audio' && s.s ? ', and screen is still waiting' : ''}.`, r === 'idle' ? '/* the idle task */' : `/* ${r} works */`); }
+      } },
+
+    { id: 'cut', name: 'Cutting in',
+      init: () => ({ wake: 15, top: 1 }),
+      view(s) {
+        const r = cut(s), ia = s.top ? 0 : 1, as = r.starts[ia][0], end = r.ends[1 - ia][0], au = bars('audio', r.did[ia], 70), sc = bars('screen', r.did[1 - ia], 70), hit = s.top && s.wake < 40;
+        sc.run = sc.run.map(([a, b]) => [a, b, b - a > 12 ? `${b - a} ms` : '']);
+        return { pic: fit(lanes({ rows: s.top ? [au, sc] : [sc, au], to: 70, h: 56, ticks: [0, 10, 20, 30, 40, 50, 60, 70].map(t => [t, t]) }) + table('ticks', [['audio wakes', s.wake], ['audio starts', as, as > s.wake], ['the picture is done', end, end > 40]])),
+          say: hit ? `audio wakes when screen has drawn ${s.wake} of its 40 ms. screen is paused, and goes on at ${s.wake + 10}. The picture is done at ${end}, not 40.`
+            : s.wake >= 40 ? `The picture was done at tick 40. The CPU is free, so audio starts at once.`
+            : `audio is ready at tick ${s.wake}, but screen is more urgent now. audio waits ${as - s.wake} ms, until the picture is done.`,
+          line: 'busy_wait_ticks(40);',
+          ctl: slider('wake', 5, 55) + '<span class="lab">Which one is more urgent?</span>' + row(btn('top', 'audio', '', { v: 1, pressed: !!s.top }), btn('top', 'screen', '', { v: 0, pressed: !s.top })),
+          sliders: { wake: { value: s.wake, label: `audio wakes at tick ${s.wake}` } },
+          low: '<section><h2>Preemption</h2><p>When a more urgent task becomes ready, FreeRTOS takes the CPU away from the task that’s running. It doesn’t ask, and it doesn’t wait for a good moment. That’s called <b>preemption</b>.</p><p>The paused task loses nothing. The kernel saves where it was and what it was working with, and later it goes on from there.</p></section><section><h2>What’s a tick?</h2><p>A timer interrupts the CPU at a steady pace. Each time is one <b>tick</b>, and that’s how FreeRTOS counts time. At every tick it checks whose sleep is over.</p><p>In this kit it’s 1000 ticks a second, so 1 tick is 1 ms.</p></section>' };
+      },
+      on: { wake(s, v) { s.wake = v; }, top(s, v) { s.top = v; } } }
+  ] },
+
+  Kit.code({ lines: SRC, steps: STEPS, means, pic: codePic, big: 'Next switch',
+    intro: 'A music player: audio refills the sound buffer every 20 ms, screen draws a picture for 50 ms. Run it, or tap a line.',
+    low: `<section><h2>Follow the CPU</h2><p>There’s only one CPU, so only one line runs at a time. The marked line jumps from one function to another whenever the kernel switches tasks. “Next switch” takes you straight there.</p><p>In the picture, solid is running, dashed is ready, and a thin line is blocked.</p></section>
+<section><h2>What’s real, and what’s pretended?</h2><p>This runs on the real FreeRTOS kernel, in a simulator on the laptop. Linux isn’t exact, so your ticks can differ by 1 or 2. Up to tick 105 the order should be the same. At tick 140, audio wakes just as screen finishes, so there either one can come first.</p><p>The work is pretended. <code>busy_wait_ticks(50)</code> just looks at the clock until 50 ms have passed, so the 10 ms that audio took are counted too. Real drawing would be done later, around tick 70 instead of 55.</p><p>The kernel also starts a task for software timers. It runs for a moment at tick 0, then sleeps. We leave it out.</p></section>
+<section><h2>Play with it on the laptop</h2><p>This is <code>example.c</code> in <code>freertos/01-tasks</code>. It runs for 3 seconds:</p><pre class="prog"><span>cd ~/microzed-linux/practice/freertos</span><span>make EX=01-tasks example</span></pre><p>Then change it:</p>
+<details><summary>Sleep longer: make PAUSE 45. What do the gaps become?</summary><p>50: 5 ms of work and 45 ms of sleep. If the buffer holds 30 ms of sound, the music drops out every time. A high priority doesn’t help a task that sleeps too long.</p></details>
+<details><summary>Give both tasks priority 1. What happens to the gaps?</summary><p>They become 20 or 21. Tasks with the same priority take turns, one tick each, so audio still starts about a tick after it wakes. But 5 ms of real work would now take about 10, because screen gets every other tick.</p></details></section>` }),
+
+  { id: 'break-it', name: 'Break it', steps: [
+    { id: 'swap', name: 'Swap priorities',
+      init: () => ({ k: 0, bad: 1 }),
+      view(s) {
+        const list = s.bad ? BAD : GOOD, end = s.k === list.length - 1;
+        return { pic: swapPic(s), say: `Tick ${list[s.k][0]}: ${list[s.k][1]}`, line: s.bad ? "// audio: LOW, screen: HIGH" : "// audio: HIGH, screen: LOW",
+          ctl: row(end ? btn('again', 'Start again', 'go') : btn('next', 'Next moment', 'go'), btn('back', 'Back', '', { off: s.k === 0 })) + '<span class="lab">Who has the higher priority?</span>' + row(btn('bad', 'screen', '', { v: 1, pressed: !!s.bad }), btn('bad', 'audio', '', { v: 0, pressed: !s.bad })),
+          low: '<section><h2>What you’d notice</h2><p>The music clicks or stutters, but only while something is being drawn. With a simple screen it works, so nobody notices until the screens get richer.</p><p>Say the buffer holds 30 ms of sound and was full at tick 0. Stripes mean it’s empty: silence.</p></section><section><h2>Urgent is not the same as important</h2><p>Give the high priority to the task that <b>can’t wait</b>, and keep its work short. audio needs 5 ms and has a hard limit. screen needs 50 ms, and nobody sees it when a picture comes a little later.</p><p>This is what the real kernel did too: gaps of 65 ms with the priorities swapped, 20 ms with the right order.</p></section>' };
+      },
+      on: { next(s) { s.k++; }, back(s) { s.k--; }, again(s) { s.k = 0; }, bad(s, v) { s.bad = v; s.k = 0; } } },
+
+    { id: 'spin', name: 'Never sleep',
+      init: () => ({ t: 0, bad: 1 }),
+      view(s) {
+        return { pic: spinPic(s),
+          say: s.t === 0 ? s.bad ? 'audio still waits 15 ms between two refills, but by watching the clock, not by sleeping. Let time pass.' : 'With vTaskDelay, audio is blocked while it waits. Let time pass.'
+            : s.bad ? `Tick ${s.t}: audio never lets go of the CPU. screen has been ready since tick 0, and hasn’t run once.`
+            : `Tick ${s.t}: audio works 5 ms out of every 20. The other 15 are free, and screen uses them.`,
+          line: s.bad ? 'busy_wait_ticks(PAUSE);' : 'vTaskDelay(PAUSE);',
+          ctl: row(btn('more', '20 ms later', 'go', { off: s.t >= 120 }), btn('again', 'Start again')) + '<span class="lab">How does audio wait?</span>' + row(btn('bad', 'Busy waiting', '', { v: 1, pressed: !!s.bad }), btn('bad', 'vTaskDelay', '', { v: 0, pressed: !s.bad })),
+          low: '<section><h2>Starved</h2><p>A task that’s ready but never gets the CPU is <b>starved</b>. The rule does exactly what it says: audio is ready all the time and has the highest priority, so nobody below it ever runs. Not even idle.</p><p>Taking the delay out altogether does the same.</p></section><section><h2>What you’d notice</h2><p>The sound is perfect, and the screen stays black. So you look for the bug in screen, and there isn’t one.</p><p>The cause is often a loop that waits for a flag: <code>while (!done) { }</code>. In a task, wait with something that blocks: a delay, or a queue, which is exercise 02.</p></section>' };
+      },
+      on: { more(s) { s.t += 20; }, again(s) { s.t = 0; }, bad(s, v) { s.bad = v; } } },
+
+    { id: 'ret', name: 'Return',
+      init: () => ({ v: 'ret' }),
+      view: s => ({ pic: term(OUT[s.v], { mark: ['ASSERT'], top: true, h: 200 }),
+        say: { ret: 'The loop is gone, so audio ends after one refill. A task has nowhere to return to: the kernel stops the program.',
+          del: 'This task is finished, and says so. The kernel removes it, and screen goes on alone. A second refill never comes.',
+          loop: 'With the endless loop, audio comes back every 20 ms. That’s how nearly every task looks.' }[s.v],
+        line: { ret: '}  // the end of audio', del: 'vTaskDelete(NULL);', loop: 'for (;;) {' }[s.v],
+        ctl: '<span class="lab">How does audio end?</span>' + row(btn('v', 'It returns', '', { v: 'ret', pressed: s.v === 'ret' }), btn('v', 'It deletes itself', '', { v: 'del', pressed: s.v === 'del' }), btn('v', 'Never', '', { v: 'loop', pressed: s.v === 'loop' })),
+        low: `<section><h2>The code</h2>${s.v === 'loop' ? '<p>The program as it was, in “Code”.</p>' : prog(ENDS[s.v], ENDS[s.v].length - (s.v === 'ret' ? 1 : 2))}<p>The output is from a real run, with a shorter path. ${s.v === 'ret' ? 'An <b>assert</b> is a check in the code that stops the program when something must never happen.' : 'NULL means: the task that calls it.'}</p></section><section><h2>What you’d notice</h2><p>In this simulator you get a message. On a Cortex-M chip, FreeRTOS switches off the interrupts it uses and loops forever. If you never turned on <code>configASSERT</code>, there’s no message at all: every task stops, and the device just hangs.</p><p>A <code>return</code> can hide in the middle of a task, as in <code>if (error) return;</code>. Then the device hangs only after an error.</p></section>` }),
+      on: { v(s, v) { s.v = v; } } }
+  ] },
+
+  { id: 'at-work', name: 'At work',
+    init: () => ({ work: 3, draw: 40, top: 1 }),
+    view(s) {
+      const d = drive(s), over = d.load > 100, free = Math.max(0, 100 - d.load);
+      const rows = s.top ? [d.first, d.second, d.idle] : [d.second, d.first, d.idle];
+      return { pic: fit(lanes({ rows, to: 100, ticks: [0, 20, 40, 60, 80, 100].map(t => [t, t]) }) + table('the result', [['CPU load', `${d.load}%`, over], ['motor late by', `${d.worst} ms${d.worst && over && !s.top ? ' and more' : ''}`, d.worst > 0], ['a picture takes', d.done ? `${d.done} ms` : 'forever', !d.done || d.done > 100]])),
+        say: !s.top ? (over ? `The display goes first, and together they need ${d.load}%. So the motor falls further and further behind.` : `The display goes first, so the motor has to wait up to ${d.worst} ms. In that time nobody controls it.`)
+          : s.work === 10 ? 'The motor needs all the time there is. The display is always ready, and never runs.'
+          : over ? `Together they need ${d.load}% of the CPU. The motor is still on time, but a picture takes ${d.done} ms, and there should be one every 100 ms.`
+          : `The motor starts on time, every 10 ms. The display fills the gaps, and needs ${d.done} ms for ${s.draw} ms of drawing. ${free ? free + '% is left over.' : 'Nothing is left over.'}`,
+        ctl: slider('work', 1, 10) + '<span class="lab">Drawing a picture needs</span>' + row(...[20, 40, 60].map(v => btn('draw', v + ' ms', '', { v, pressed: s.draw === v }))) + '<span class="lab">Who has the higher priority?</span>' + row(btn('top', 'motor', '', { v: 1, pressed: !!s.top }), btn('top', 'display', '', { v: 0, pressed: !s.top })),
+        sliders: { work: { value: s.work, label: `The motor needs ${s.work} ms of every 10 ms` } },
+        low: '<section><h2>An electric scooter</h2><p>One task controls the motor: every 10 ms it reads the speed and corrects the power. Another task draws the display, every 100 ms.</p><p>If the motor task comes late, the motor runs on with old settings. If the display comes late, hardly anyone sees it.</p></section><section><h2>CPU load</h2><p>Divide the time a task needs by its <b>period</b>, the time from one start to the next. 3 ms of every 10 ms is 30%. 40 ms of every 100 ms is 40%. Together that’s 70%.</p><p>Above 100% it can’t work, whatever the priorities are. They only decide <b>who</b> comes too late.</p><p>Find the highest motor time that still gives a picture every 100 ms, for each kind of picture.</p></section><section><h2>Simplified</h2><p>Switching tasks takes no time here. On a real chip it costs a little. Both tasks start at fixed times, whatever their own work takes. FreeRTOS has <code>xTaskDelayUntil</code> for that, and exercise 05 is about it.</p></section>' };
+    },
+    on: { work(s, v) { s.work = v; }, draw(s, v) { s.draw = v; }, top(s, v) { s.top = v; } } },
+
+  { id: 'your-turn', name: 'Your turn', steps: [
+    Kit.quiz({
+      ask() {
+        const kind = rnd(6), [a, b, c] = three();
+        if (kind === 0) {
+          const pr = [1, 2, 3].sort(() => Math.random() - .5), st = [0, 1, 2].map(() => rnd(5) < 2 ? 'blocked' : 'ready'), list = [a, b, c].map((n, i) => [n, pr[i], st[i]]);
+          const best = list.filter(x => x[2] === 'ready').sort((x, y) => y[1] - x[1])[0];
+          return { kind, list, ans: best ? best[0] : 'idle', choices: [...list.map(x => [x[0], x[0]]), ['idle', 'the idle task']], line: '', text: 'The kernel has to pick a task. Which one runs?' };
+        }
+        if (kind === 1) {
+          const from = 5 * rnd(4), work = 20 + 5 * rnd(5), wake = from + 5 * (1 + rnd(work / 5 - 1)), w = 5 + 5 * rnd(3), up = rnd(4) > 0;
+          const ans = from + work + (up ? w : 0);
+          return { kind, a, b, from, work, wake, w, up, ans, choices: some([from + work, from + work + w, wake + w + work, wake + w]), line: `// in ${b}: ${work} ms of work`, text: `${b} started at ${from} and needs ${work} ms of CPU time. At ${wake}, ${a} wakes and works for ${w} ms. Its priority is ${up ? 'higher' : 'lower'}. When is ${b} done?` };
+        }
+        if (kind === 2) {
+          const spin = rnd(2) === 1, other = rnd(3) > 0, n = 10 + 10 * rnd(4);
+          return { kind, a, b, spin, other, n, ans: spin ? a : other ? b : 'idle', choices: [[a, a], [b, b], ['idle', 'the idle task']], line: `// in ${a}:\n${spin ? 'busy_wait_ticks' : 'vTaskDelay'}(${n});`, text: `${a} (priority 2) runs this line. ${b} (priority 1) is ${other ? 'ready' : 'blocked for a long time'}. Who has the CPU after that?` };
+        }
+        if (kind === 3) {
+          const wake = 10 + 5 * rnd(6), end = wake + 5 * (1 + rnd(6)), up = rnd(2) === 1;
+          return { kind, a, b, wake, end, up, ans: up ? wake : end, choices: [[wake, 'Tick ' + wake], [end, 'Tick ' + end], [-1, 'Never']], line: `// ${a}: priority ${up ? 3 : 1}\n// ${b}: priority 2`, text: `${b} works from tick 0 to ${end}, if nobody disturbs it. ${a} wakes at tick ${wake}. When does ${a} start to run?` };
+        }
+        if (kind === 4) {
+          const n = 20 + 10 * rnd(4), k = rnd(4), ago = [5 + rnd(n - 9), n + 5, 0, 0][k];
+          return { kind, a, b, k, n, ago, ans: ['blocked', 'ready', 'ready', 'running'][k], choices: [['running', 'Running'], ['ready', 'Ready'], ['blocked', 'Blocked']], line: `// in ${b}:\n${k < 2 ? 'vTaskDelay' : 'busy_wait_ticks'}(${n});`,
+            text: [`${b} ran this line ${ago} ticks ago. ${a}, with a higher priority, is working now. Which state is ${b} in?`, `${b} ran this line ${ago} ticks ago. ${a}, with a higher priority, has been working since then. Which state is ${b} in?`,
+              `${b} was in the middle of this line when ${a} woke up. ${a} has a higher priority, and is working now. Which state is ${b} in?`, `${b} is in the middle of this line. Every other task sleeps. Which state is ${b} in?`][k] };
+        }
+        const rate = [100, 200, 1000][rnd(3)], macro = rnd(2) === 1, n = [20, 50, 100, 250][rnd(4)], ans = macro ? n : n * 1000 / rate;
+        return { kind, rate, macro, n, ans, choices: [...new Set([n, n * 1000 / rate, n * 10, n / 10])].sort((x, y) => x - y).slice(0, 4).map(v => [v, v + ' ms']), line: macro ? `vTaskDelay(\n    pdMS_TO_TICKS(${n}));` : `vTaskDelay(${n});`, text: `This kernel makes ${rate} ticks a second. How long does the task sleep, roughly?` };
+      },
+      pic(q, z) {
+        if (q.kind === 0) return fit(table('priority and state', q.list.map(([n, p, s]) => [`${n} (${p})`, s, z.done && n === q.ans])));
+        if (q.kind === 1) {
+          const r = schedule(q.up ? [{ work: q.w, rest: 999, from: q.wake }, { work: q.work, rest: 999, from: q.from }] : [{ work: q.work, rest: 999, from: q.from }, { work: q.w, rest: 999, from: q.wake }], 80), i = q.up ? 0 : 1, t = z.done ? 80 : q.wake;
+          const x = bars(q.a, r.did[i], t), y = bars(q.b, r.did[1 - i], t);
+          return lanes({ rows: q.up ? [x, y] : [y, x], to: 80, h: 60, now: z.done ? q.ans : q.wake, ticks: [0, 20, 40, 60, 80].map(t => [t, t]) });
+        }
+        if (q.kind === 2) return fit(table('before the line runs', [[`${q.a} (2)`, 'running'], [`${q.b} (1)`, q.other ? 'ready' : 'blocked'], ['idle (0)', 'ready']]) + (z.done ? table('while it waits', [[`${q.a} (2)`, q.spin ? 'running' : 'blocked'], [`${q.b} (1)`, !q.other ? 'blocked' : q.spin ? 'ready' : 'running'], ['idle (0)', q.ans === 'idle' ? 'running' : 'ready']]) : ''));
+        if (q.kind === 3) {
+          const w = { name: q.a, blocked: [[0, q.wake]], ready: z.done && !q.up ? [[q.wake, q.end]] : [], run: z.done ? [[q.ans, q.ans + 5]] : [] };
+          const x = { name: q.b, run: !z.done ? [[0, q.wake]] : q.up ? [[0, q.wake], [q.wake + 5, q.end + 5]] : [[0, q.end]], ready: z.done && q.up ? [[q.wake, q.wake + 5]] : [] };
+          return lanes({ rows: q.up ? [w, x] : [x, w], to: 80, h: 60, now: z.done ? q.ans : q.wake, ticks: [0, 20, 40, 60, 80].map(t => [t, t]) });
+        }
+        if (q.kind === 4) return fit(table('state', [[q.a, q.k === 3 ? 'blocked' : 'running'], [q.b, z.done ? q.ans : '?', z.done]]));
+        return fit(table('time', [['ticks a second', q.rate], ['one tick', 1000 / q.rate + ' ms'], ['ticks to sleep', z.done ? q.macro ? q.n * q.rate / 1000 : q.n : '?', z.done]]));
+      },
+      why(q) {
+        return [
+          () => q.ans === 'idle' ? 'all three are blocked, and then the idle task runs.' : `${q.ans} has the highest priority of the tasks that are ready.` + (q.list.some(x => x[2] === 'blocked' && x[1] > q.list.find(y => y[0] === q.ans)[1]) ? ' A blocked task doesn’t count, however urgent it is.' : ''),
+          () => q.up ? `${q.b} is paused for ${q.w} ms and then goes on where it was: ${q.from} + ${q.work} + ${q.w} is ${q.ans}.` : `${q.a} has a lower priority, so it has to wait. ${q.b} isn’t disturbed: ${q.from} + ${q.work} is ${q.ans}.`,
+          () => q.spin ? `busy waiting is work for the CPU. ${q.a} stays ready to run, and it has the higher priority.` : q.other ? `${q.a} is blocked, so the next one that’s ready gets the CPU.` : 'both are blocked, so only the idle task is left.',
+          () => q.up ? `${q.a} has the higher priority, so it pushes ${q.b} aside at once.` : `${q.b} has the higher priority, so ${q.a} has to wait until it’s done.`,
+          () => [`the ${q.n} ticks aren’t over yet, so it still sleeps.`, `its ${q.n} ticks are over, so it wants the CPU, but ${q.a} has it.`, `it was pushed aside. It could go on right away, but ${q.a} has the CPU.`, 'busy waiting keeps the CPU. It only looks like doing nothing.'][q.k],
+          () => q.macro ? `pdMS_TO_TICKS turns ${q.n} ms into ${q.n * q.rate / 1000} ticks of ${1000 / q.rate} ms.` : `vTaskDelay counts ticks. One tick is ${1000 / q.rate} ms here, so ${q.n} of them are ${q.ans} ms.` + (q.rate === 1000 ? '' : ' That’s why you write pdMS_TO_TICKS.')
+        ][q.kind]();
+      },
+      ready: '<p>Then go to “Write it”, above. The exercise uses the same few calls as the example.</p></section><section><h2>How to think about it</h2><ul><li>First cross out every task that’s blocked.</li><li>Of what’s left, take the one with the highest priority.</li><li>Ask again whenever a task wakes or goes to sleep.</li></ul>'
+    }),
+    Kit.write({ tasks: TASKS, run: [['On the laptop', ['cd ~/microzed-linux/practice/freertos', 'make EX=01-tasks run']]],
+      intro: 'Write your code in <code>01-tasks/exercise.c</code>, then build and run it. It runs until you press Ctrl-C.',
+      first: 'There are no automatic checks. Compare what it prints with “Expected output” in <code>01-tasks/README.md</code>. Look for a “HIGH” line <b>between</b> LOW’s “start” and “done”. Ticks may differ by 1 or 2. LOW and HIGH only print something after TODO 6, so you can also write that one first.',
+      after: 'Try each TODO on your own first, for 15 minutes or so. The steps are nearly the answer. Once it works, compare your code with the model answer: <code>diff -u 01-tasks/exercise.c 01-tasks/solution.c</code>',
+      low: '<section><h2>What’s different from the example</h2><ul><li>The times are longer. LOW works for 300 ms and sleeps for 200. HIGH works for 5 and sleeps for 250.</li><li>LOW prints a line before and after its work, so you can see HIGH cut in.</li><li>The numbers are in ms, with names that end in <code>_MS</code>. You turn them into ticks yourself.</li><li>A failed <code>xTaskCreate</code> must stop the program. This kit has a macro for that.</li></ul></section><section><h2>New in the file</h2><ul><li><code>tskIDLE_PRIORITY + 1</code> is one step above the idle task, so 1.</li><li><code>uint32_t</code> is an unsigned number of 32 bits. To print one with <code>%lu</code>, put <code>( unsigned long )</code> in front of it.</li><li><code>TASK_STACK_WORDS</code> is the size of the stack. In this simulator it hardly matters. On a chip it does.</li></ul></section>' })
+  ] }
+] });
+}
+</script>
+</body>
+</html>

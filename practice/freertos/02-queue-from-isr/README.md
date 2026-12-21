@@ -1,5 +1,7 @@
 # 02 - Queue from an ISR (`xQueueSendFromISR` + `portYIELD_FROM_ISR`)
 
+**Start here:** [`visual/queue-from-isr.html`](../../visual/queue-from-isr.html). One page with the picture, the example program explained line by line, practice questions, and hints for writing it yourself. Open it in a browser, on the laptop or the phone.
+
 ## Concept
 
 This is the most common pattern in interrupt-driven firmware. The ISR does the minimum (grab the data, hand it over) and a task does the real work.
@@ -67,7 +69,7 @@ In `exercise.c`:
 2. The ISR: send the sample, count the ones that don't fit, ask for a task switch if one is needed.
 3. The task: sleep until a sample arrives, detect gaps in `sequence_number`, print each sample, and run the slow job every 20 samples.
 
-Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
+Stuck? The page has a hint for each TODO, then the steps: "Your turn", then "Write it".
 
 ## Build and run
 

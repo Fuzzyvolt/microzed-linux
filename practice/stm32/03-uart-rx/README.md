@@ -1,5 +1,7 @@
 # Project 03: receiving on the UART with an interrupt
 
+**Start here:** [`visual/uart-rx.html`](../../visual/uart-rx.html). One page with the picture, the example program explained line by line, practice questions, and hints for writing it yourself. Open it in a browser, on the laptop or the phone.
+
 Sending is easy: wait until there's room, write a byte. Receiving is the hard direction, because bytes arrive when *they* want: one every 87 µs at 115200 baud. The USART holds just one received byte. This project catches each byte in an interrupt, keeps it in kata 01's ring buffer, and builds a small command shell on top.
 
 ```
@@ -13,7 +15,7 @@ Sending is easy: wait until there's room, write a byte. Receiving is the hard di
  main loop: c = uart_getc() ──> line_add(&line, c) ──> "led red on" ──> run_command
 ```
 
-The `busy` command shows why this matters: it blocks the main loop for 3 seconds. Keep typing during it. With the interrupt and the ring, nothing is lost (up to 63 characters). Without them, everything but the last byte would be gone.
+The `busy` command shows why this matters: it blocks the main loop for 3 seconds. Keep typing during it. With the interrupt and the ring, nothing is lost (up to 63 characters). Without them, only one byte would be left, because that's all the USART has room for.
 
 ## What to write
 In `exercise.c`:
@@ -23,7 +25,9 @@ In `exercise.c`:
 
 The rules are in `uart_rx.h`. `uart_init()` and sending (`uart_putc`, `uart_puts`) are given in `common/uart.c`. Read it: it's the sending half you'd write yourself.
 
-Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
+Stuck? The page has a hint for each function, then the steps: "Your turn", then "Write it".
+
+`make example` runs the page's program, `example.c`, on the laptop with a pretend chip (`example.h`). It was run that way, and its syntax was checked against ST's headers. The exercise itself compiles without errors, but has not run on a board.
 
 ## Run
 

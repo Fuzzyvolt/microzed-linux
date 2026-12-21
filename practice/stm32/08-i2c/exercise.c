@@ -2,7 +2,7 @@
  * Project 08 - an I2C master driver for I2C4, registers only.
  * Your code goes here. Read i2c.h and README.md first.
  *
- * Stuck? HINTS.md: a nudge for each part, then the steps.
+ * Stuck? Hints for each function: practice/visual/i2c.html, "Your turn".
  */
 #include <stddef.h>
 

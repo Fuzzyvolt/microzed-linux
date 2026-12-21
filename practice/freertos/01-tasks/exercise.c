@@ -13,7 +13,7 @@
  * Fill in the TODOs, then compare with solution.c.
  * Build and run:   make EX=01-tasks run
  *
- * Stuck? HINTS.md: a nudge for each part, then the steps.
+ * Stuck? Hints for each TODO: practice/visual/tasks.html, "Your turn".
  */
 
 #include <stdint.h>

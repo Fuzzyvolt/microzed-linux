@@ -1,8 +1,10 @@
 # 05: Platform driver matched by the device tree
 
+**Start here:** [`visual/device-tree.html`](../../visual/device-tree.html). One page with the picture, the example program explained line by line, practice questions, and hints for writing it yourself. Open it in a browser, on the laptop or the phone.
+
 A platform driver `dtpractice` that binds to a device tree node with `compatible = "fabio,practice"`, reads two properties in `probe()`, logs them, and shows them in sysfs. Then you break the match on purpose, from the device tree side and from the driver side, to see what happens when it fails.
 
-Not compiled (no kernel tree or ARM cross compiler in the session that wrote it). The APIs were checked against the 6.12 sources: `struct platform_driver` (`.remove` returns void since 6.11), `device_property_read_string`/`_u32`, `platform_match()`, the device creation code in `drivers/of/platform.c`. `add-practice-node.sh` was run on the laptop side (WSL, dtc 1.5) against a small test `.dtb`: it adds the node, `COMPAT`/`STATUS` work, and it refuses to overwrite its input. It was not run on your real `system.dtb`.
+The model solution, the starter and the example were built without warnings for 32-bit ARM against Linux 6.12.70 and run in QEMU (an emulated ARM board). Not on the MicroZed, not with the Buildroot tree (so `make push` itself is untested), and not with the real `system.dtb`. In QEMU, all of (a) to (c) below gave the expected output, and so did the starter; (d) was only tried with the starter's wrong string. The APIs were checked against the 6.12 sources: `struct platform_driver` (`.remove` returns void since 6.11), `device_property_read_string`/`_u32`, `platform_match()`, the device creation code in `drivers/of/platform.c`. `add-practice-node.sh` was run on the laptop side (WSL, dtc 1.5) against a small test `.dtb`: it adds the node, `COMPAT`/`STATUS` work, and it refuses to overwrite its input. The `.dtb` files it makes from QEMU's own tree boot there.
 
 ## Concept
 
@@ -56,7 +58,7 @@ In `dtpractice.c`:
 
 The sysfs part and `.remove` are given. Model solution: `solution/dtpractice.c` (with its own `solution/Makefile`).
 
-Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
+Stuck? The page has a hint for each TODO, then the steps: "Your turn", then "Write it".
 
 ## Put the node on the board
 
@@ -110,6 +112,34 @@ sync && umount /mnt && reboot
 
 ```bash
 ls /proc/device-tree/practice/ && ls -l /sys/bus/platform/devices/practice
+```
+
+### The page's example (optional)
+
+`example/example.c` is the driver for a pretend fan from the lesson page. Reading along on the page is enough. To run it, it needs its own node, `/fan`. `add-practice-node.sh` can't add that one, so add it by hand to `practice.dtb`, after running the script and before copying the file to the board. One reboot then gives you both nodes.
+
+**laptop**:
+
+```bash
+fdtput -c practice.dtb /fan && fdtput -t s practice.dtb /fan compatible kit,fan && fdtput -t u practice.dtb /fan max-rpm 3000
+```
+
+**laptop**:
+
+```bash
+make push-example
+```
+
+**board** (after the reboot with that `.dtb`):
+
+```bash
+insmod /root/ex05/example/example.ko && dmesg | tail -n 1
+```
+
+It prints `kitfan fan: 3000 rpm, 2 pulses`. **board**:
+
+```bash
+rmmod example
 ```
 
 ### Put the original back
@@ -267,6 +297,8 @@ When you are done, restore the original `.dtb` (above).
 [   95.112440] dtpractice practice: 2: Hello from the device tree
 [   95.112465] dtpractice practice: 3: Hello from the device tree
 ```
+
+The first `insmod` after a boot also prints `loading out-of-tree module taints kernel`. That's harmless: it's there for every module that isn't part of the kernel.
 
 `dev_info()` prefixes each line with the driver name and the device name.
 

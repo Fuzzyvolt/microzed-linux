@@ -2,7 +2,7 @@
  * Project 03 - UART receive interrupt, ring buffer, line editor.
  * Your code goes here. Read uart_rx.h and README.md first.
  *
- * Stuck? HINTS.md: a nudge for each part, then the steps.
+ * Stuck? Hints for each function: practice/visual/uart-rx.html, "Your turn".
  */
 #include "uart_rx.h"
 

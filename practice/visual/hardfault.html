@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HardFault playground</title>
+<meta name="claude:search" content="An interactive lesson on the HardFault of an ARM Cortex-M7 (STM32H735) in embedded C: the stack, the stack pointer, program counter and link register, the 8 registers the CPU pushes when it crashes, the fault registers CFSR, HFSR and BFAR, and addr2line. You step through a real crash with a picture of memory, run a tiny profiler line by line, see four ways a fault handler can mislead you, tap the bits of crash reports from pumps in the field, and get hints for writing the handler yourself. Dark grey page with coral for the hardware and blue for the reading side.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Mono:wght@500;700&family=Red+Hat+Text:wght@400;600&display=swap">
+<link rel="stylesheet" href="kit.css">
+<style>
+/* Only layout: every colour is one of the kit's. */
+.say{min-height:5.6em}
+.fit{width:100%;max-width:460px;display:grid;gap:8px;align-content:start;align-self:start}
+.fit .vars,.fit .prog{margin:0}.fit .prog{background:var(--cell);font-size:13px;line-height:1.4}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px}
+/* a piece of memory, one word per row, the lowest address on top */
+.stk{display:grid;gap:3px}
+.stk>*{display:grid;grid-template-columns:82px 96px minmax(0,1fr);gap:8px;align-items:center;min-height:0;height:25px;padding:0;border:0;border-radius:5px;background:none;color:var(--ink);text-align:left;font:500 13px/1 "Red Hat Mono",monospace;width:100%}
+.stk>*>span:first-child{color:var(--mute)}
+.stk b{border:2px solid;border-radius:5px;height:25px;display:grid;place-items:center;font-weight:700}
+.stk b.hw{background:var(--write);border-color:var(--write);color:var(--onmark)}
+.stk em{font-style:normal;font-weight:700;border:2px solid var(--ink);border-radius:4px;padding:1px 5px;margin-left:6px}
+.stk.tall>*,.stk.tall b{height:33px}
+.fit .hit-read{box-shadow:0 0 0 3px var(--read)}
+/* the 32 bits of CFSR as four rows of 8 */
+.regs{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:3px 4px}
+.regs>span:not(.b){grid-column:1/-1;font-size:14px;line-height:1.3;color:var(--mute);margin-top:3px}
+.regs .b{min-height:0;height:35px;padding:0;display:grid;place-items:center;border:2px solid var(--rule);border-radius:6px;font:700 15px "Red Hat Mono",monospace}
+.regs .none{color:var(--mute);border-style:dashed;background:none}
+</style>
+</head>
+<body>
+<header class="in"><h1>HardFault</h1><p>Goes with STM32 exercise 05</p></header>
+<nav class="in" id="nav" aria-label="Parts of the lesson"></nav>
+<main class="in" id="main"></main>
+<script src="kit.js"></script>
+<script>
+{
+const { bits, prog, term, lanes, vars: table, btn, row, hex, rnd } = Kit;
+const h8 = v => hex(v >>> 0, 8), fit = (html, min) => `<div class="fit" style="min-height:${min}px">${html}</div>`;
+const pick = (id, labels, now) => row(...labels.map((t, i) => btn(id, t, '', { v: i, pressed: i === now })));
+const FRAME = ['r0', 'r1', 'r2', 'r3', 'r12', 'lr', 'pc', 'xpsr'];
+
+/* ---------- a piece of memory ---------- */
+/* rows: [{a: address, v: value, n: name, cls: 'on'|'off'|'broken'|'hw', hit, sp}] */
+const stack = (rows, tap, tall) => `<div class="stk ${tall ? 'tall' : ''}">${rows.map((r, i) => {
+  const html = `<span>${h8(r.a)}</span><b class="${r.cls || 'on'} ${r.hit ? 'hit-' + r.hit : ''}">${r.v === '' ? '' : typeof r.v === 'number' ? h8(r.v) : r.v}</b><span>${r.n || ''}${r.sp ? '<em>sp</em>' : ''}</span>`;
+  return tap ? `<button data-tap="${i}" aria-label="Word ${i}">${html}</button>` : `<div>${html}</div>`;
+}).join('')}</div>`;
+const frame = (at, words, more = () => ({})) => words.map((v, i) => ({ a: at + 4 * i, v, n: `[${i}] ${FRAME[i]}`, cls: 'hw', ...more(i) }));
+const cpu = (c, was) => {
+  const ch = n => !!was && was[n] !== c[n];
+  return `<div class="two">${table('CPU', [['pc', h8(c.pc), ch('pc')], ['lr', h8(c.lr), ch('lr')]])}${table('running: ' + c.fn, [['sp', h8(c.sp), ch('sp')], ['r0', h8(c.r0), ch('r0')]])}</div>`;
+};
+
+/* ---------- recorded: crash.c on an emulated Cortex-M7 ---------- */
+const CRASH_C = [' 6 void average(int sum, int n)', ' 7 {', ' 8     answer = sum / n;', ' 9 }', '12 void report(int n)', '13 {', '14     average(90, n);', '15     reports = reports + 1;', '16 }'];
+const TOP = 0x2001FFF0, HOME = [[TOP, 0x20000010, 'main’s r3'], [TOP + 4, 0x39B, 'main’s lr']];
+const CALL = [
+  { fn: 'main', pc: 0x302, lr: 0x39B, sp: 0x2001FFF0, r0: 3, line: 'report(3);', say: 'main is about to call report(3). pc holds the address of the next instruction: 0x302. sp points at the stack, where functions keep things for later.' },
+  { fn: 'report', pc: 0x2DC, lr: 0x307, sp: 0x2001FFF0, r0: 3, line: 'void report(int n)', say: 'The CPU jumped to report, and put the way back in lr. main goes on at 0x306. lr says 0x307: the extra 1 is only a marker.' },
+  { fn: 'report', pc: 0x2DE, lr: 0x307, sp: 0x2001FFE8, r0: 3, line: '// the start of report', say: 'report will call another function, and that overwrites lr. So it first puts r3 and lr on the stack. sp moves up two words, to a lower address.' },
+  { fn: 'average', pc: 0x2CC, lr: 0x2E7, sp: 0x2001FFE8, r0: 90, line: 'average(90, n);', say: 'report called average(90, 3). r0 carries the first argument: 0x5A is 90. lr is now the way back to report. The older lr is safe on the stack.' },
+  { fn: 'report', pc: 0x2E6, lr: 0x2E7, sp: 0x2001FFE8, r0: 30, line: 'reports = reports + 1;', say: 'average is done. The CPU went back to where lr pointed, 0x2E6. r0 still holds what average worked out: 0x1E is 30.' },
+  { fn: 'main', pc: 0x306, lr: 0x2E7, sp: 0x2001FFF0, r0: 30, line: 'report(0);', say: 'report took its lr back from the stack and returned to main. sp is where it was, and the two words above it are free again. Next comes report(0).' }
+];
+const callPic = (s, k) => {
+  const c = CALL[k], used = c.sp < TOP, saved = k >= 2;
+  const rows = [[TOP - 16], [TOP - 12], [TOP - 8, saved ? 0x210 : '', saved ? 'report’s r3' : ''], [TOP - 4, saved ? 0x307 : '', saved ? 'report’s lr' : ''], ...HOME];
+  return fit(cpu(c, CALL[k - 1]) + stack(rows.map(([a, v = '', n]) => ({ a, v, n: a < c.sp ? v === '' ? '' : 'free again' : n, cls: a < c.sp ? 'off' : 'on', sp: a === c.sp, hit: k === 2 && used && a < TOP && a >= c.sp ? 'read' : '' }))), 270);
+};
+
+const BEFORE = [[0x2001FFE8, 0x210, 'report’s r3'], [0x2001FFEC, 0x30D, 'report’s lr']];
+const WORDS = [0x5A, 0, 0x20000000, 0x210, 0, 0x2E7, 0x2CC, 0x01000000], FRAME_AT = 0x2001FFC8;
+const CRASH = [
+  { fn: 'average', pc: 0x2CC, lr: 0x2E7, sp: 0x2001FFE8, r0: 90, line: 'answer = sum / n;', say: 'This time main called report(0), so average must divide 90 by 0. r0 is 90 and r1 is 0. The instruction at 0x2CC can’t be done.' },
+  { fn: 'average', pc: 0x2CC, lr: 0x2E7, sp: FRAME_AT, r0: 90, line: '// no code did this', say: 'The CPU itself puts 8 registers on the stack, always the same 8 in the same order. sp is 32 bytes lower now: 8 words of 4 bytes.' },
+  { fn: 'handler', pc: 0x320, lr: 0xFFFFFFF9, sp: FRAME_AT, r0: 90, line: 'void HardFault_Handler(void)', say: 'Then it jumps to HardFault_Handler, like an interrupt. lr doesn’t get an address now, but a code: 0xFFFFFFF9. What it means comes in “Break it”.' },
+  { fn: 'handler', pc: 0x320, lr: 0xFFFFFFF9, sp: FRAME_AT, r0: 90, line: 'uint32_t pc = frame[6];', say: 'sp is the address of the first of the 8 words. Word 6 is the pc at the moment of the crash: 0x2CC. The old lr is there too, and even n: r1 is 0.' },
+  { line: '// a command on the laptop', say: 'On the laptop, addr2line turns an address into a line of C. The pc gives the division on line 8. The lr gives line 15, the line after the call.' }
+];
+const crashPic = (s, k) => {
+  if (k === 4) return fit(term(['$ addr2line -fe crash.elf 0x2CC', 'average', '…/crash.c:8', '$ addr2line -fe crash.elf 0x2E6', 'report', '…/crash.c:15'], { top: true, h: 138 }) + prog(CRASH_C, 2), 352);
+  const c = CRASH[k], f = frame(FRAME_AT, WORDS, i => k === 0 ? { v: '', n: '', cls: 'off' } : { sp: i === 0, hit: k === 3 && i === 6 ? 'read' : '' });
+  return fit(cpu(c, CRASH[k - 1]) + stack([...f, ...BEFORE.map(([a, v, n]) => ({ a, v, n, sp: k === 0 && a === c.sp }))]), 352);
+};
+/* Next and Back through a list of moments. */
+const walk = (list, pic, low) => ({
+  init: () => ({ k: 0 }),
+  view: s => ({ pic: pic(s, s.k), say: list[s.k].say, line: list[s.k].line,
+    ctl: row(s.k === list.length - 1 ? btn('reset', 'Start again', 'go') : btn('next', 'Next', 'go'), btn('back', 'Back', '', { off: s.k === 0 })), low }),
+  on: { next(s) { s.k++; }, back(s) { s.k--; } }
+});
+
+/* ---------- the bits of CFSR ---------- */
+/* Names and places from ARM's header core_cm7.h. */
+const CFSR = {
+  25: ['DIVBYZERO', 'a divide by zero. The chip only reports it when DIV_0_TRP is on.'],
+  24: ['UNALIGNED', 'an address that isn’t a multiple of the size of the data. The pc is the read or write itself.'],
+  19: ['NOCP', 'an instruction for the FPU, the part that calculates with floats, while the FPU was off.'],
+  18: ['INVPC', 'going back from an interrupt went wrong. The lr or the stack was overwritten.'],
+  17: ['INVSTATE', 'a jump to an even address. The pc is where it landed, so look at lr to see who jumped.'],
+  16: ['UNDEFINSTR', 'the bytes at pc aren’t an instruction. Often the CPU ran into something that isn’t code.'],
+  15: ['BFARVALID', 'not a cause. It says that BFAR really holds the bad address.'],
+  13: ['LSPERR', 'a bus error while the CPU was saving the FPU’s registers on the stack.'],
+  12: ['STKERR', 'a bus error while pushing the 8 words. sp pointed at a bad place: think of a stack that was too small.'],
+  11: ['UNSTKERR', 'a bus error while taking the 8 words back from the stack. sp or the stack was damaged.'],
+  10: ['IMPRECISERR', 'a bus error that was noticed late. The pc is already past the instruction that did it.'],
+  9: ['PRECISERR', 'a read or write that nobody answered. The pc is the instruction that did it.'],
+  8: ['IBUSERR', 'the CPU tried to fetch an instruction from a place with no memory. Look at lr to see who jumped.'],
+  7: ['MMARVALID', 'not a cause. It says that MMFAR really holds the bad address.'],
+  5: ['MLSPERR', 'the memory rules forbade saving the FPU’s registers.'],
+  4: ['MSTKERR', 'the memory rules forbade pushing the 8 words: a stack that ran into protected memory.'],
+  3: ['MUNSTKERR', 'the memory rules forbade taking the 8 words back.'],
+  1: ['DACCVIOL', 'the memory rules forbade this read or write.'],
+  0: ['IACCVIOL', 'the memory rules forbade running code from there.']
+};
+const has = (v, b) => (v >>> b & 1) === 1, setBits = v => Object.keys(CFSR).map(Number).sort((a, b) => b - a).filter(b => has(v, b));
+const HALF = v => ({ 3: 'UsageFault', 2: 'UsageFault', 1: 'BusFault', 0: 'MemManage' })[v];
+/* One byte of the register, with the real bit numbers. n: 3 is bits 31 to 24. */
+const byte = (v, n, name = 'CFSR') => bits({ rows: [{ name: `${name}, bits ${n * 8 + 7} to ${n * 8}`, v: v >>> n * 8 & 255 }] })
+  .replace(/<span class="n">(\d)<\/span>/g, (_, b) => `<span class="n">${+b + n * 8}</span>`);
+const named = (v, rows = 2) => table('Bits that are 1', [...setBits(v).map(b => ['bit ' + b, CFSR[b][0]]), [' ', ''], [' ', '']].slice(0, rows));
+
+const WHY = [
+  { name: 'Divide by 0', line: 'sink = sum / n;', cfsr: 0x02000000, pc: 0x358, lr: 0x413, n: 3, say: 'n is 0. The pc is the division itself. The chip only stops here because a switch, DIV_0_TRP, was set. Without it 90 / 0 quietly gives 0.' },
+  { name: 'Odd address', line: 'sink = *(uint32_t *)(p + 1);', cfsr: 0x01000000, pc: 0x368, lr: 0x41B, n: 3, say: 'It reads 4 bytes from 0x20000001, and that’s not a multiple of 4. This read normally works. It fails here because the switch UNALIGN_TRP was set.' },
+  { name: 'Not an instruction', line: '__asm volatile("udf #0");', cfsr: 0x00010000, pc: 0x378, lr: 0x421, n: 2, say: 'udf is a pattern of bits that will never be an instruction. In real life you get this when the CPU runs into something that isn’t code, such as a table of numbers.' },
+  { name: 'Nobody there', line: 'sink = *p;', cfsr: 0x00008200, pc: 0x37C, lr: 0x407, bfar: 0x44444444, n: 1, say: 'p is 0x44444444, and there’s no memory at that address. The bus is the road to all memory. BFAR has the bad address, and bit 15 says you can trust it.' },
+  { name: 'Even jump', line: 'jump();', cfsr: 0x00020000, pc: 0x2CC, lr: 0x369, n: 2, say: 'Function addresses must be odd: bit 0 = 1 marks Thumb code, the only kind this CPU runs. Here it was 0. The pc is where it landed. lr says who jumped.' }
+];
+
+/* ---------- break it ---------- */
+const OLD = [
+  { say: 'A driver tests whether a sensor is fitted, by reading its address. Nobody answers. The handler writes a report, and the program goes on.', cfsr: 0x8200, bfar: 0x44444444, pc: 0x368, line: 'sink = *p;' },
+  { say: '', cfsr: 0x02000000, bfar: 0x44444444, pc: 0x358, line: 'sink = sum / n;' }
+];
+const TASK = { msp: [3, 4, 5, 6, 7, 8, 9, 0xA], psp: [0x5A, 0, 0xB, 2, 0, 0x2E7, 0x2CC, 0x21000000], mspAt: 0x2001FFC8, pspAt: 0x200000A0 };
+const PLAIN = [
+  { name: 'Assembly first', at: 0x2001FFC8, own: [], pc: 0x2CC, words: [0x5A, 0, 0x20000004, 0x210, 0, 0x2E7, 0x2CC, 0x01000000], line: '"mrseq r0, msp \\n"' },
+  { name: 'Plain C, -O1', pc: 0x2CC, at: 0x2001FFC0, own: ['handler’s r4', 'handler’s lr'], words: [0, 0xFFFFFFF9, 0x5A, 0, 0x20000004, 0x210, 0, 0x2E7], line: '__get_MSP()  // sp, right now' },
+  { name: 'Plain C, -O0', pc: 0x2DA, at: 0x2001FF98, own: ['handler’s', 'not used', 'handler’s r7', 'handler’s lr'], words: [0x2001FF98, 0x2001FF98, 0x2001FFC8, 0xFFFFFFF9, 0x5A, 0, 0x5A, 0], line: '__get_MSP()  // sp, right now' }
+];
+const GDB = {
+  bt: { cmd: 'bt', out: ['#0  Default_Handler () at …/startup.c:137', '#1  <signal handler called>', '#2  average (sum=90, n=0) at crash.c:8', '#3  0x000002e6 in report (n=0) at crash.c:14', '#4  0x0000030c in main () at crash.c:22'], say: 'bt lists who called whom. gdb knows the 8 words too, so it can look past the handler. The crash is in average, line 8, and n was 0.' },
+  num: { cmd: 'print g_unhandled_vector', out: ['$1 = 3'], say: 'Every interrupt and fault has a number, and startup.c saves it. 3 is HardFault. 16 and up are the chip’s own interrupts: then you forgot to write a handler.' },
+  mem: { cmd: 'x/8wx $sp', out: ['0x2001ffc8:\t0x0000005a\t0x00000000', '\t0x20000000\t0x00000210', '0x2001ffd8:\t0x00000000\t0x000002e7', '\t0x000002cc\t0x01000000'], say: 'x shows memory: 8 words from sp on. It’s the same picture as in “See it”. Count to word 6, starting at 0: 0x2cc, the pc of the crash.' }
+};
+
+/* ---------- at work ---------- */
+/* Recorded: pump.c on the emulated Cortex-M7, with addr2line's real answers. */
+const PUMPS = [
+  { name: 'Pump 12', cfsr: 0x02000000, pc: 0x2CC, lr: 0x3E3, say: 'Bit 25: a divide by zero. The pc is the division itself, so that’s the address for addr2line.', at: 0x2CC, found: 'flow_update, line 16', code: 'average = litres / hours;', why: 'hours was 0, because this pump had run for less than an hour.' },
+  { name: 'Pump 31', cfsr: 0x00008200, pc: 0x2DE, lr: 0x401, bfar: 0x504D5550, say: 'Bits 9 and 15: a bad address, and BFAR has it: 0x504D5550. Read as letters, the lowest byte first, that’s P, U, M, P.', at: 0x2DE, found: 'count_start, line 21', code: '*pump->starts += 1;', why: 'The pointer behind the name was overwritten by text: the name was too long for its 8 letters.' },
+  { name: 'Pump 40', cfsr: 0x00020000, pc: 0, lr: 0x2EF, say: 'Bit 17: a jump to an even address, and pc is 0. So somebody called a function pointer that was NULL. Who? lr knows: 0x2EF, without the marker 0x2EE.', at: 0x2EE, found: 'alarm_run, line 27', code: '(*on_alarm)();', why: 'lr is the line after the call. The call is on line 26, and nobody had set on_alarm.' },
+  { name: 'Pump 52', cfsr: 0x01000000, pc: 0x2FE, lr: 0x411, say: 'Bit 24: an address that isn’t a multiple of 4. The switch for it was off, but reading a float from such an address always fails.', at: 0x2FE, found: 'read_packet, line 33', code: '*(const float *)(packet + 1)', why: 'The compiler mixes neighbouring lines, so it can be one off: the read is on line 32.' }
+];
+const regs = (v, last) => `<div class="regs">${[3, 2, 1, 0].map(n => `<span>${n * 8 + 7} to ${n * 8}: ${HALF(n)}</span>` + [7, 6, 5, 4, 3, 2, 1, 0].map(k => {
+  const b = n * 8 + k, one = has(v, b);
+  return CFSR[b] ? `<button class="b ${one ? 'on' : 'off'} ${b === last ? 'hit-read' : ''}" data-tap="${b}" aria-label="Bit ${b}, ${CFSR[b][0]}, now ${one ? 1 : 0}">${b}</button>` : `<span class="b none">–</span>`;
+}).join('')).join('')}</div>`;
+const reportOf = s => { const p = PUMPS[s.p]; return [`pc   ${h8(p.pc)}  lr   ${h8(p.lr)}`, `cfsr ${h8(s.v)}  hfsr 0x40000000`, has(s.v, 15) && p.bfar ? `bfar ${h8(p.bfar)}` : s.v !== p.cfsr ? '(cfsr changed by you)' : ' ']; };
+
+/* ---------- the whole example, line by line ---------- */
+/* Exactly example.c in stm32/05-hardfault. Change both together. */
+const SRC = String.raw`#include <stdio.h>
+#include "example.h"
+
+#define TICKS 4
+
+typedef struct {
+    const char *name;
+    uint32_t start;
+    int hits;
+} func_t;
+
+static func_t table[3] = {
+    { "main", 0, 0 },
+    { "filter", 0, 0 },
+    { "display", 0, 0 }
+};
+static volatile int ticks;
+
+void on_tick(const uint32_t *frame)
+{
+    uint32_t pc = frame[6];
+    func_t *best = &table[0];
+
+    for (int i = 1; i < 3; i++) {
+        func_t *f = &table[i];
+        if (pc - f->start <
+            pc - best->start) {
+            best = f;
+        }
+    }
+    best->hits++;
+    ticks = ticks + 1;
+}
+
+__attribute__((noinline))
+void filter(void)
+{
+    WORK();
+    WORK();
+    WORK();
+}
+
+__attribute__((noinline))
+void display(void)
+{
+    WORK();
+}
+
+int main(void)
+{
+    table[0].start = START(main);
+    table[1].start = START(filter);
+    table[2].start = START(display);
+
+    SysTick_Config(64000u);
+    while (ticks < TICKS) {
+        filter();
+        display();
+    }
+    SysTick->CTRL = 0;
+
+    for (int i = 0; i < 3; i++) {
+        func_t *f = &table[i];
+        printf("%s %d %%\n",
+            f->name,
+            f->hits * 100 / TICKS);
+    }
+    return 0;
+}`.split('\n');
+const at = (text, from = 0) => SRC.findIndex((l, i) => i >= from && l.includes(text));
+const MEANS = {
+  '#include <stdio.h>': 'Gives you printf, to print text.',
+  '#include "example.h"': 'The chip. On the laptop it’s a pretend chip. Built for the real one, the same file includes ST’s header instead.',
+  '#define TICKS 4': 'How many samples to take. 4 is enough to follow by hand. A real profiler takes thousands.',
+  'typedef struct {': 'One row of the table: what the profiler knows about a function.',
+  'const char *name;': 'The name to print. A char * points to the first letter of a text.',
+  'uint32_t start;': 'The address of the function’s first instruction. uint32_t is an unsigned number of 32 bits.',
+  'int hits;': 'How often the timer found the program in this function.',
+  '} func_t;': 'The name of the new type.',
+  'static func_t table[3] = {': 'An array of 3 rows. Data in a table, and one loop that walks through it: that saves an if for every function.',
+  '{ "main", 0, 0 },': 'Row 0. The start address is filled in later, because the compiler doesn’t know it yet.',
+  '{ "filter", 0, 0 },': 'Row 1.',
+  '{ "display", 0, 0 }': 'Row 2.',
+  'static volatile int ticks;': 'Counts the samples. volatile: an interrupt changes it, so main must really read it every time.',
+  'void on_tick(const uint32_t *frame)': 'Runs at every tick of the timer. frame points to the 8 words the CPU has pushed. const: it only reads them.',
+  'uint32_t pc = frame[6];': 'Word 6 is where the program was when the timer interrupted it. No crash this time, but the same 8 words.',
+  'func_t *best = &table[0];': 'best points to the row that fits best so far. It starts with row 0. The & means “the address of”.',
+  'for (int i = 1; i < 3; i++) {': 'Look at the other rows, 1 and 2.',
+  'func_t *f = &table[i];': 'f points to the row we’re looking at. It saves typing table[i] twice.',
+  'if (pc - f->start <': 'How far is pc behind the start of this function? The function with the smallest distance is the one pc is in.',
+  'pc - best->start) {': 'The same distance for the best so far. If a function starts after pc, the unsigned result wraps to a huge number, so it can never win.',
+  'best = f;': 'This one fits better: remember it.',
+  'best->hits++;': 'One more sample for this function. ++ adds 1.',
+  'ticks = ticks + 1;': 'One sample done.',
+  '__attribute__((noinline))': 'An order to the compiler: keep this as a function of its own. Otherwise it may copy a small function into main, and then there’s nothing to find.',
+  'void filter(void)': 'Stands for real work, such as smoothing measurements.',
+  'WORK();': 'One piece of work. On the pretend chip each piece takes 22 000 clock cycles, and the timer may hit during it.',
+  'void display(void)': 'Stands for a smaller job: one piece of work, against three in filter.',
+  'int main(void)': 'The program starts here.',
+  'table[0].start = START(main);': 'Where does main start in flash? START is in example.h. It leaves out the marker in bit 0.',
+  'table[1].start = START(filter);': 'The same for filter.',
+  'table[2].start = START(display);': 'And for display.',
+  'SysTick_Config(64000u);': 'ARM’s own function: starts SysTick, the timer inside every Cortex-M. 64 000 cycles is 1 ms on this board. SysTick_Handler, in example.h, calls on_tick.',
+  'while (ticks < TICKS) {': 'Go round until there are enough samples.',
+  'filter();': 'Three pieces of work.',
+  'display();': 'One piece of work.',
+  'SysTick->CTRL = 0;': 'CTRL is the timer’s control register. 0 switches it off.',
+  'for (int i = 0; i < 3; i++) {': 'Print one line per row.',
+  'printf("%s %d %%\\n",': '%s is replaced by a text, %d by a number. %% prints one % sign.',
+  'f->name,': 'This goes where the %s is.',
+  'f->hits * 100 / TICKS);': 'Hits as a percentage. Multiply first: whole numbers drop everything after the point.',
+  'return 0;': 'Tells the computer that all went well. On a microcontroller, main never returns.'
+};
+const means = i => MEANS[SRC[i].trim()] || '';
+
+/* Runs the program once and writes down every line. */
+const STARTS = { main: 0x08000320, filter: 0x08000300, display: 0x08000310 }, NAMES = ['main', 'filter', 'display'];
+const CYCLES = 22000, LOAD = 64000;
+const STEPS = (() => {
+  const out = [], v = { start: { main: 0, filter: 0, display: 0 }, hits: { main: 0, filter: 0, display: 0 }, ticks: 0, pc: null, best: '', work: 0, hit: [] };
+  const TICK = at('void on_tick'), MAIN = at('int main'), FN = { filter: at('void filter'), display: at('void display') };
+  let fn = 'main', cycles = 0, on = false;
+  const rec = (ln, say, chg = []) => out.push({ ln, say, main: fn === 'main', fn, chg, ...structuredClone(v) });
+  const far = n => v.pc - v.start[n] >>> 0, dist = n => far(n) > 0xFFFF ? 'huge' : String(far(n));
+  const tick = from => {
+    fn = 'on_tick'; v.hit.push({ t: LOAD * (v.ticks + 1) / CYCLES, fn: from }); const first = v.ticks === 0;
+    v.pc = v.start[from] + 4; rec(at('uint32_t pc', TICK), `Tick ${v.ticks + 1}! The timer interrupted ${from}. The 8 words are on the stack, and word 6 says where the program was: ${h8(v.pc)}.`, ['pc']);
+    v.best = 'main'; rec(at('*best = &table[0]', TICK), 'Start with row 0, main, as the best so far.', ['best']);
+    for (let i = 1; i <= 3; i++) {
+      rec(at('for (int i = 1', TICK), i === 3 ? 'i is 3, so all rows are done.' : `i is ${i}. Look at row ${i}, ${NAMES[i]}.`); if (i === 3) break;
+      const f = NAMES[i], win = far(f) < far(v.best); rec(at('func_t *f =', TICK), `f points to ${f}, which starts at ${h8(v.start[f])}.`);
+      const why = far(f) > 0xFFFF ? `${f} starts after pc, so the subtraction wraps to a huge number.` : `pc is ${far(f)} bytes behind the start of ${f}.`;
+      rec(at('if (pc - f->start', TICK), `${why} For ${v.best} it’s ${dist(v.best)}${dist(v.best) === 'huge' && first && i === 1 ? ': main starts after pc' : ''}. ${win ? `So ${f} fits better.` : `So ${v.best} stays the best.`}`);
+      if (win) { v.best = f; rec(at('best = f;', TICK), `best is now ${f}.`, ['best']); }
+    }
+    v.hits[v.best]++; rec(at('best->hits++', TICK), `One hit for ${v.best}. It has ${v.hits[v.best]} now.`, [v.best]);
+    v.ticks++; rec(at('ticks = ticks + 1', TICK), `${v.ticks} of 4 samples. The interrupt is over, and ${from} goes on as if nothing happened.`, ['ticks']);
+    v.pc = null; v.best = ''; fn = from;
+  };
+  const work = (f, k) => {
+    fn = f; cycles += CYCLES; const hit = on && cycles >= LOAD; if (hit) cycles -= LOAD; v.work++;
+    rec(FN[f] + 2 + k, f === 'filter' ? `Piece ${k + 1} of 3 in filter.` + (hit ? ' During this piece, the timer runs out.' : '') : 'The only piece of work in display.' + (hit ? ' And now the timer runs out here.' : ''));
+    if (hit) tick(f);
+  };
+  NAMES.forEach((n, i) => { v.start[n] = STARTS[n]; rec(at(`table[${i}].start`, MAIN), `${n} starts at ${h8(STARTS[n])}. ${i === 0 ? 'On the pretend chip these addresses are made up.' : i === 1 ? 'That’s before main. The order in flash isn’t up to you.' : 'Now the table is complete.'}`, [n]); });
+  on = true; rec(at('SysTick_Config', MAIN), 'The timer runs now. It interrupts the program once every 64 000 clock cycles, whatever the program is doing.');
+  do {
+    rec(at('while (ticks', MAIN), `ticks is ${v.ticks}, below 4. Another round.`);
+    rec(at('filter();', MAIN), 'Call filter.'); for (let k = 0; k < 3; k++) work('filter', k);
+    fn = 'main'; rec(at('display();', MAIN), 'Call display.'); work('display', 0); fn = 'main';
+  } while (v.ticks < 4);
+  rec(at('while (ticks', MAIN), 'ticks is 4. That’s enough.');
+  on = false; rec(at('SysTick->CTRL = 0', MAIN), 'Switch the timer off. No more interrupts.');
+  for (let i = 0; i <= 3; i++) {
+    rec(at('for (int i = 0', MAIN), i === 3 ? 'i is 3: all rows are printed.' : `Row ${i}: ${NAMES[i]}.`);
+    if (i < 3) rec(at('func_t *f =', MAIN), `f points to the row of ${NAMES[i]}.`);
+    if (i < 3) rec(at('printf(', MAIN), `Prints “${NAMES[i]} ${Math.trunc(v.hits[NAMES[i]] * 100 / 4)} %”: ${v.hits[NAMES[i]]} of the 4 samples.`);
+  }
+  rec(at('return 0;', MAIN), 'The end. filter has three of the four pieces of work, and four samples were enough to see it.');
+  return out;
+})();
+const codePic = (p, start) => {
+  const w = start ? 0 : p.work, runs = f => [...Array(w).keys()].filter(k => (k % 4 === 3) === (f === 'display')).map(k => [k, k + 1]);
+  const hits = start ? [] : p.hit, on = f => !start && p.chg.includes(f), addr = !start && p.ticks === 0 && p.hit.length === 0;
+  const inTick = !start && p.fn === 'on_tick';
+  return `<div class="fit" style="min-height:232px">${lanes({ h: 25, to: 12, ticks: [[0, '0'], ...[1, 2, 3, 4].map(k => [k * LOAD / CYCLES, k + ' ms'])], now: start ? undefined : inTick ? hits.at(-1).t : w,
+    rows: [{ name: 'on_tick', kind: 'write', run: hits.map(x => [x.t, x.t + .35]) }, { name: 'filter', kind: 'read', run: runs('filter') }, { name: 'display', kind: 'read', run: runs('display') }] })}`
+    + `<div class="two">${table(start ? 'on_tick' : inTick ? 'on_tick' : 'running: ' + p.fn, [['pc', start || p.pc === null ? '–' : h8(p.pc), on('pc')], ['best', start || !p.best ? '–' : p.best, on('best')], ['ticks', start ? 0 : p.ticks, on('ticks')]])}`
+    + table(addr ? 'table: start' : 'table: hits', NAMES.map(n => [n, start ? 0 : addr ? (p.start[n] ? '…' + h8(p.start[n]).slice(-4) : 0) : p.hits[n], on(n)])) + '</div></div>';
+};
+
+/* ---------- your turn: predict ---------- */
+const hexes = (...v) => v.map(x => [x, h8(x)]);
+const mix = a => { for (let i = a.length - 1; i > 0; i--) { const j = rnd(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const code = () => 0x08000400 + 2 * rnd(0x800);
+const CAUSES = { 25: 'a divide by zero', 24: 'an unaligned address', 17: 'a jump to an even address', 16: 'not an instruction', 9: 'a read or write nobody answered' };
+const WANT = [
+  [6, 'Where was the program when it crashed? Tap the word that says so.', 'word 6 is the pc: the instruction that crashed.'],
+  [5, 'Who called the function that crashed? Tap the word that says so.', 'word 5 is the lr: the way back to the caller.'],
+  [0, 'What was the first argument of the function? Tap the word that holds it.', 'the first argument is passed in r0, and that’s word 0. It’s only still there if the function hasn’t reused r0.'],
+  [7, 'Tap the word whose bit 24 is the Thumb marker.', 'word 7 is xpsr. In a normal crash its bit 24 is 1. After a jump to an even address it’s 0.']
+];
+const QUIZ = {
+  ask() {
+    const kind = rnd(7);
+    if (kind === 0) {
+      const w = rnd(WANT.length), words = [rnd(200), rnd(200), 0x20000000 + 4 * rnd(200), rnd(5000), 0, code() | 1, code(), 0x01000000], base = 0x2001FF00 + 8 * rnd(20);
+      return { kind, w, words, base, tap: true, ans: WANT[w][0], text: WANT[w][1] };
+    }
+    if (kind === 1) {
+      const sp = 0x2001FE00 + 8 * rnd(32), after = rnd(2) === 1;
+      const good = after ? sp + 24 : sp - 32, wrong = after ? [sp + 6, sp + 20, sp + 28] : [sp - 8, sp + 32, sp - 16];
+      return { kind, sp, after, choices: mix(hexes(good, ...wrong)), ans: good, text: after ? 'You’re in the handler, and this is sp. At which address is the pc of the crash?' : 'This was sp just before the crash. What is it when the handler starts?' };
+    }
+    if (kind === 2) {
+      const b = [25, 24, 17, 16, 9][rnd(5)], bfar = b === 9, cfsr = ((1 << b) | (bfar ? 1 << 15 : 0)) >>> 0;
+      const wrong = mix(Object.keys(CAUSES).map(Number).filter(x => x !== b)).slice(0, 2);
+      return { kind, cfsr, n: b >> 3, b, choices: mix([b, ...wrong]).map(x => [x, CAUSES[x]]), ans: b, text: 'What went wrong?' };
+    }
+    if (kind === 3) {
+      const valid = rnd(2) === 1, b = valid ? 9 : [25, 24, 16, 9][rnd(4)], cfsr = ((1 << b) | (valid ? 1 << 15 : 0)) >>> 0, bfar = 0x40000000 + 0x10000 * rnd(256) + 4 * rnd(64);
+      return { kind, cfsr, bfar, b, valid, choices: [['yes', 'Yes, report it'], ['no', 'No, leave it out']], ans: valid ? 'yes' : 'no', text: `BFAR reads ${h8(bfar)}. Is that the address that caused this crash?` };
+    }
+    if (kind === 4) {
+      let a = 0x08000400 + 4 * rnd(200); const map = ['uart_send', 'read_sensor', 'set_speed', 'main'].map(n => { const m = [n, a]; a += 24 + 4 * rnd(40); return m; });
+      const i = rnd(4), end = i < 3 ? map[i + 1][1] : a, pc = map[i][1] + 2 * rnd((end - map[i][1]) / 2);
+      return { kind, map, pc, choices: map.map(m => [m[0], m[0]]), ans: map[i][0], text: `The pc is ${h8(pc)}. In which function is that?` };
+    }
+    if (kind === 5) {
+      const exc = [0xFFFFFFF9, 0xFFFFFFFD, 0xFFFFFFE9, 0xFFFFFFED][rnd(4)];
+      return { kind, exc, choices: [['main', 'The main stack'], ['task', 'The task’s stack']], ans: has(exc, 2) ? 'task' : 'main', text: 'This is lr when the handler starts. On which stack are the 8 words?' };
+    }
+    const k = rnd(3), pc = k === 1 ? 0 : code(), lr = code() | 1, cfsr = [[0x02000000, 0x01000000, 0x00010000, 0x00008200][rnd(4)], 0x00020000, 0x00000400][k];
+    return { kind, k, pc, lr, cfsr, choices: [['pc', 'The line at pc'], ['lr', 'The line lr points to'], ['near', 'The lines just before pc']], ans: ['pc', 'lr', 'near'][k], text: 'You have this report. Which code do you look at first?' };
+  },
+  pic(q, z) {
+    const min = 298;
+    if (q.kind === 0) return fit(stack(frame(q.base, q.words, i => ({ n: z.done ? `[${i}] ${FRAME[i]}` : `[${i}]`, sp: i === 0, hit: z.done && i === q.ans ? 'read' : '' })), !z.done, true), min);
+    if (q.kind === 1) return fit(table(q.after ? 'in the handler' : 'just before the crash', [['sp', h8(q.sp)]]) + (z.done ? stack(frame(q.after ? q.sp : q.sp - 32, FRAME.map(() => ''), i => ({ sp: i === 0, hit: q.after && i === 6 ? 'read' : '' }))) : stack([...Array(8).keys()].map(i => ({ a: q.sp, v: '', n: '', cls: 'off' })).map((r, i) => ({ ...r, a: q.after ? q.sp + 4 * i : q.sp - 16 + 4 * i, sp: q.after ? i === 0 : i === 4 })))), min);
+    if (q.kind === 2) return fit(byte(q.cfsr, q.n) + (z.done ? named(q.cfsr) : table('the register', [['cfsr', h8(q.cfsr)]])), min);
+    if (q.kind === 3) return fit(byte(q.cfsr, 1) + table('the registers', [['cfsr', h8(q.cfsr)], ['bfar', h8(q.bfar)]]) + (z.done ? named(q.cfsr) : ''), min);
+    if (q.kind === 4) return fit(table('Where each function starts', q.map.map(([n, a]) => [n, h8(a), z.done && n === q.ans])) + table('the report', [['pc', h8(q.pc)]]), min);
+    if (q.kind === 5) return fit(byte(q.exc, 0, 'lr') + table('the register', [['lr', h8(q.exc)]]), min);
+    return fit(table('the report', [['pc', h8(q.pc)], ['lr', h8(q.lr)], ['cfsr', h8(q.cfsr)]]) + byte(q.cfsr, q.cfsr >= 0x01000000 ? 3 : q.cfsr >= 0x10000 ? 2 : 1) + (z.done ? named(q.cfsr) : ''), min);
+  },
+  why(q) {
+    if (q.kind === 0) return WANT[q.w][2];
+    if (q.kind === 1) return q.after ? `the pc is word 6, and a word is 4 bytes. ${h8(q.sp)} + 24 is ${h8(q.ans)}. 24 is 0x18.` : `the CPU pushed 8 words of 4 bytes, and the stack grows towards lower addresses. 32 is 0x20, so it’s ${h8(q.ans)}.`;
+    if (q.kind === 2) return `bit ${q.b} is ${CFSR[q.b][0]}: ${CAUSES[q.b]}.` + (q.b === 9 ? ' Bit 15 only says that BFAR is valid.' : '');
+    if (q.kind === 3) return q.valid ? 'bit 15, BFARVALID, is 1. So BFAR belongs to this crash.' : `bit 15, BFARVALID, is 0. BFAR may still hold the address of an older crash.` + (q.b === 9 ? '' : ` The cause is bit ${q.b}, ${CFSR[q.b][0]}.`);
+    if (q.kind === 4) { const a = q.map.find(m => m[0] === q.ans)[1]; return q.pc === a ? `it’s exactly the start of ${q.ans}.` : `${q.ans} starts at ${h8(a)}, before the pc, and the next one starts after it.`; }
+    if (q.kind === 5) return has(q.exc, 2) ? 'bit 2 is 1, so it’s the task’s stack, PSP.' : 'bit 2 is 0, so it’s the main stack, MSP.';
+    return ['the pc is the instruction that crashed.', 'pc is 0, the place it jumped to, and there’s no code there. lr is the way back, so it points right behind the call.', 'bit 10, IMPRECISERR: the error was noticed late, so the CPU was already a bit further.'][q.k];
+  },
+  ready: '<p>Then go to “Write it”, above. You already know what every field of the report means.</p></section><section><h2>Three numbers to remember</h2><ul><li>The CPU pushes <b>8 words</b>, so 32 bytes.</li><li>Word <b>5</b> is lr, the caller. Word <b>6</b> is pc, the crash. You start counting at 0.</li><li>An address in BFAR counts only if bit <b>15</b> of CFSR is 1.</li></ul>'
+};
+
+/* ---------- your turn: write it ---------- */
+const TASKS = [
+  { name: 'fault_name', sig: 'const char *fault_name(\n    const fault_info_t *info)', what: 'Return the text that names the cause. Start here: the first checks use made-up values, so you see results before anything crashes.',
+    pic: fit(byte(0x03000000, 3) + named(0x03000000), 170),
+    nudge: 'The list in hardfault.h is data: pairs of a bit and a name. How do you store pairs in C, and walk through them in order? In the picture two bits are 1. Which one must win?',
+    steps: ['Return the name of the first CFSR bit that is set, in the order of the list in hardfault.h.', 'If there is none: look at VECTTBL in HFSR. After that, FAULT_UNKNOWN.', 'Tip: a table of { mask, name } pairs and a loop is shorter than 17 ifs.'] },
+  { name: 'fault_capture', sig: 'void fault_capture(\n    const uint32_t *frame,\n    fault_info_t *info)', what: 'Copy the 8 words and the fault registers into *info. It runs inside the handler, so nothing slow and no printing.',
+    pic: fit(stack(frame(FRAME_AT, WORDS, i => ({ v: '', cls: 'off', sp: i === 0 }))), 170),
+    nudge: 'The frame is an array of 8 words, in the order drawn in hardfault.h. For the two address registers, look for the VALID bits in CFSR. What should the field be when the bit is not set?',
+    steps: ['Fill r0 to xpsr from frame[0] to frame[7]. The order is in hardfault.h.', 'cfsr comes from SCB->CFSR, and hfsr from SCB->HFSR.', 'bfar comes from SCB->BFAR, but only if cfsr has SCB_CFSR_BFARVALID_Msk. Otherwise it’s 0.', 'mmfar comes from SCB->MMFAR, but only if cfsr has SCB_CFSR_MMARVALID_Msk. Otherwise it’s 0.'] },
+  { name: 'fault_print', sig: 'void fault_print(\n    const fault_info_t *info)', what: 'Send the report over the serial port. The layout is up to you. hardfault.h has an example.',
+    pic: fit(term(['*** HARD FAULT: …', '  pc   0x…', '  …'], { top: true, h: 90 }), 170),
+    nudge: 'Which two lines will you use most when something crashes? Start with those. Look in board.h for the functions that print a string and a hex number, and don’t use printf here.',
+    steps: ['Print the report described in hardfault.h, with uart_puts and uart_put_hex32.', 'Use build/exercise.elf in the addr2line line.'] }
+];
+
+const WHERE = `<section><h2>Where these numbers come from</h2><p>Every value here was recorded from a real crash on an <b>emulated</b> Cortex-M7: a program on a PC (QEMU) that behaves like the CPU. Nothing on this page has run on your board yet.</p><p>What will differ on the board:</p><ul><li><b>Code addresses.</b> Flash starts at 0x08000000 there, so a pc looks like 0x080002CC. In the emulator it starts at 0.</li><li><b>Late bus errors.</b> On the real chip a failed write is often noticed a few instructions later, so the pc is too far. The emulator always gives the exact one.</li></ul></section>`;
+
+Kit.lesson({ parts: [
+  { id: 'see-it', name: 'See it', steps: [
+    { id: 'call', name: 'A call', ...walk(CALL, callPic, `<section><h2>Four words you need</h2><ul><li>A <b>register</b> is a small box inside the CPU that holds one 32-bit number. There are 16 for general use, r0 to r15.</li><li><b>pc</b>, the program counter (r15): the address of the instruction that runs next.</li><li><b>lr</b>, the link register (r14): the way back from a function.</li><li><b>sp</b>, the stack pointer (r13): the address of the newest word on the stack.</li></ul></section>
+<section><h2>The stack</h2><p>It’s a piece of RAM, used like a pile of notes. A function puts notes on it, and takes them off before it returns. That’s why functions can call functions.</p><p>It grows towards <b>lower</b> addresses. In the picture the lowest address is on top, so the pile grows upwards. Each row is one <b>word</b>: 4 bytes.</p></section>
+<section><h2>What’s new here</h2><p>You’ve used addr2line in kata 13. New are the stack, what the CPU does by itself when code crashes, and the registers that say why. Kata 14 has more about the stack, but you don’t need it for this page.</p><p>This page has more words than the C katas. Take the three steps above one at a time.</p></section>`) },
+
+    { id: 'crash', name: 'The crash', ...walk(CRASH, crashPic, `<section><h2>Why does it save them?</h2><p>A handler is a function too, and it needs registers. The CPU saves these 8 first, so the handler may use them. After an ordinary interrupt it puts them back, and your code never notices.</p><p>For a crash this is a gift: the values from the moment of the crash are in memory, where you can read them.</p><p>Pushing and jumping is one action of the CPU. Here you see it in two steps.</p></section>
+<section><h2>The 8 words</h2><ul><li><b>r0 to r3, r12:</b> values the function was working with. Arguments arrive in r0 to r3.</li><li><b>lr:</b> the way back to the caller.</li><li><b>pc:</b> the instruction that crashed.</li><li><b>xpsr:</b> the state of the CPU. Bit 24 is 1 while it runs Thumb code.</li></ul><p>A program that has used floats gets 18 more words behind these 8. And if sp isn’t a multiple of 8, the CPU skips one word first. The 8 words themselves are always the same.</p></section><section><h2>From address to line</h2><p>The compiler with <code>-g</code> puts a list of addresses and lines in the .elf file. The tool looks in that list. It has a long name: <code>arm-none-eabi-addr2line</code>. Here it’s shortened so that it fits. <code>-f</code> also gives the function, and … marks the folder.</p><p>For lr, leave out the marker: 0x2E7 becomes 0x2E6. In the listing, lines 10 and 11 are left out.</p></section>${WHERE}`) },
+
+    { id: 'why', name: 'The reason',
+      init: () => ({ w: 0 }),
+      view(s) {
+        const w = WHY[s.w];
+        return { pic: fit(byte(w.cfsr, w.n) + named(w.cfsr) + table('Recorded', [['cfsr', h8(w.cfsr)], ['pc', h8(w.pc)], ['lr', h8(w.lr)], ['bfar', w.bfar ? h8(w.bfar) : '–']]), 292), say: w.say, line: w.line,
+          ctl: pick('w', WHY.map(x => x.name), s.w),
+          low: `<section><h2>The registers that say why</h2><p>pc says <b>where</b>. These say <b>why</b>. They belong to the CPU, and C reads them like variables.</p><ul><li><b>SCB-&gt;CFSR</b>: one bit per cause. You see 8 of its 32 bits. The others were 0.</li><li><b>SCB-&gt;HFSR</b>: was 0x40000000 all five times. That’s FORCED: these faults have handlers of their own, but those are off, so it became a HardFault.</li><li><b>SCB-&gt;BFAR</b>: the bad address of a bus error, if bit 15 of CFSR is 1.</li><li><b>SCB-&gt;MMFAR</b>: the same for the memory rules (the MPU), if bit 7 is 1.</li></ul></section>
+<section><h2>Three groups</h2><ul><li><b>UsageFault</b>, bits 31 to 16: the CPU can’t do this instruction.</li><li><b>BusFault</b>, bits 15 to 8: there was no answer from that address.</li><li><b>MemManage</b>, bits 7 to 0: the memory rules you set up forbid it.</li></ul></section>
+<section><h2>Two switches</h2><p>Divide by zero and odd addresses only fail if you ask for it, with two bits in <code>SCB-&gt;CCR</code>. Without them, 90 / 0 gave 0, and the odd read gave the right 4 bytes.</p><p>Some reads always need a proper address, whatever the switch says. A float is one: see “At work”.</p></section>${WHERE}` };
+      },
+      on: { w(s, i) { s.w = i; } } }
+  ] },
+
+  Kit.code({ lines: SRC, steps: STEPS, means, pic: codePic,
+    intro: 'The same 8 words, but nothing crashes: a profiler. A timer interrupts the program 4 times and looks where it was. Which function takes the most time?',
+    low: `<section><h2>What’s pretended?</h2><p>On the laptop, <code>example.h</code> plays the chip: it counts clock cycles, and when the timer runs out it calls <code>on_tick</code> with 8 prepared words. The start addresses are made up.</p><p>The same file, <b>unchanged</b>, also ran on the emulated Cortex-M7. There the CPU pushed the 8 words itself. With TICKS set to 1000 it found 75 % for filter and 24 % for display.</p></section>
+<section><h2>Every interrupt pushes them</h2><p>These 8 words aren’t special to crashes. The CPU pushes them for every interrupt. A fault handler and a profiler read the same picture, for different reasons.</p><p>Real tools such as Linux’s <code>perf</code> work with samples too.</p></section>
+<section><h2>Play with it on the laptop</h2><p>This is <code>example.c</code> in <code>stm32/05-hardfault</code>. Run it there with <code>make example</code>, then change it:</p>
+<details><summary>Read frame[5] instead of frame[6]. What does it print?</summary><p>main 100 %. Word 5 is lr, the way back to the caller, and main called both functions.</p></details>
+<details><summary>Set SysTick_Config to 88000u. What now?</summary><p>display 100 %. One round of work takes 4 × 22 000 cycles, so the timer now hits the same spot every time. A profiler must not run in step with the program.</p></details></section>` }),
+
+  { id: 'break-it', name: 'Break it', steps: [
+    { id: 'old', name: 'Old value',
+      init: () => ({ k: 0, check: false }),
+      view(s) {
+        const o = OLD[s.k], valid = has(o.cfsr, 15), show = valid || !s.check;
+        return { pic: fit(byte(o.cfsr, 1) + `<div class="two">${table('the chip', [['cfsr', h8(o.cfsr)], ['bfar', h8(o.bfar)]])}${table('bits that are 1', setBits(o.cfsr).map(b => [b, CFSR[b][0]]).concat([[' ', '']]).slice(0, 2))}</div>`
+            + term([`report ${s.k + 1}`, `  pc   ${h8(o.pc)}`, `  cfsr ${h8(o.cfsr)}`, show ? `  bfar ${h8(o.bfar)}` : ' '], { top: true, h: 102, mark: show && !valid ? ['bfar'] : [] }), 292),
+          say: s.k === 0 ? o.say : show ? 'Later, a divide by zero. The report still shows 0x44444444, the address of the first crash. You’d look for a bad pointer that isn’t there.' : 'Bit 15 is 0, so the report leaves BFAR out. What’s left is the truth: a divide by zero, at 0x358.',
+          line: s.check ? 'cfsr & SCB_CFSR_BFARVALID_Msk' : 'bfar = SCB->BFAR;',
+          ctl: row(s.k ? btn('reset', 'Start again', 'go') : btn('next', 'The next crash', 'w')) + pick('check', ['Always print BFAR', 'Look at bit 15 first'], +s.check),
+          low: `<section><h2>Why is it still there?</h2><p>BFAR is only written by a bus error. Nothing clears it afterwards. Bit 15 of CFSR, BFARVALID, says whether it belongs to this crash. MMFAR has the same problem, and its own bit: 7, MMARVALID.</p><p>On the emulated chip the old address stayed, as you see here. ARM promises nothing about BFAR while the bit is 0.</p></section>
+<section><h2>The same trap in CFSR</h2><p>The bits of CFSR stay 1 too, until you clear them, and you clear them by writing a 1. The given handler in <code>faults.c</code> does that.</p><p>Without it, the second report read 0x02008200: the divide by zero, and the old bus error with it.</p></section>` };
+      },
+      on: { next(s) { s.k = 1; }, check(s, v) { s.check = v === 1; } } },
+
+    { id: 'stack', name: 'Stack',
+      init: () => ({ task: 1, look: 0 }),
+      view(s) {
+        const exc = s.task ? 0xFFFFFFFD : 0xFFFFFFF9, psp = s.task && s.look, bad = s.task && !s.look;
+        const words = !s.task ? WORDS : psp ? TASK.psp : TASK.msp, base = !s.task ? FRAME_AT : psp ? TASK.pspAt : TASK.mspAt;
+        return { pic: fit(byte(exc, 0, 'lr') + stack(frame(base, words, i => ({ ...(bad ? { cls: 'broken' } : {}), hit: i === 6 ? 'read' : '' }))), 312),
+          say: bad ? 'A task crashed, but the handler read the main stack. Those are just numbers that main left there. The report says pc = 9, and there’s no code at 9.'
+            : s.task ? 'Bit 2 of lr is 1: the 8 words are on the task’s stack. The handler looks there, and finds the crash at 0x2CC.'
+            : s.look ? 'Bit 2 of lr is 0: main crashed, and the 8 words are on the main stack.' : 'main crashed, so the 8 words are on the main stack. It works, but only until you add tasks.',
+          line: s.look ? '"tst lr, #4 \\n"' : '__get_MSP()',
+          ctl: '<span class="lab">What crashed?</span>' + pick('task', ['main', 'A task'], s.task) + '<span class="lab">The handler reads</span>' + pick('look', ['Always the main stack', 'What bit 2 says'], s.look),
+          low: `<section><h2>Two stacks</h2><p>With an operating system such as FreeRTOS, every task has a stack of its own. So the CPU has two stack pointers:</p><ul><li><b>MSP</b>, the main stack pointer: for main and for all interrupts.</li><li><b>PSP</b>, the process stack pointer: for the task that is running.</li></ul><p>The CPU pushes the 8 words on the stack that was in use.</p></section>
+<section><h2>How the handler can know</h2><p>When a handler starts, lr isn’t an address. It’s a code called EXC_RETURN, and its bit 2 says which stack was used: 0 is MSP, 1 is PSP.</p><p>The handler in <code>faults.c</code> tests that bit with <code>tst lr, #4</code>. The exercises here only use the main stack, but the handler is ready for tasks.</p><p>Recorded on the emulated CPU, with one task that crashed in the same function.</p></section>` };
+      },
+      on: { task(s, v) { s.task = v; }, look(s, v) { s.look = v; } } },
+
+    { id: 'plain', name: 'Plain C',
+      init: () => ({ p: 1 }),
+      view(s) {
+        const p = PLAIN[s.p], own = p.own.length, truth = i => i < own ? p.own[i] : FRAME[i - own];
+        return { pic: fit(`<div class="two">${table('the handler says', [['pc', h8(p.words[6]), own > 0]])}${table('it really is', [['pc', h8(p.pc)]])}</div>`
+            + stack(p.words.map((v, i) => ({ a: p.at + 4 * i, v, n: `[${i}] ${truth(i)}`, cls: i < own ? 'on' : 'hw', hit: i === 6 ? 'read' : '' }))), 312),
+          say: own === 0 ? 'The first 5 instructions of the handler are assembly, and push nothing. So sp still points at the 8 words, and word 6 is the real pc.'
+            : own === 2 ? 'The compiler began the handler by saving 2 registers of its own. Everything has moved 2 places: word 6 is r12 now, and the report says pc = 0.'
+            : 'Without optimisation the compiler takes 4 words. Now word 6 is r2, and the report says pc = 0x5A. Same bug, other numbers.',
+          line: p.line, ctl: pick('p', PLAIN.map(x => x.name), s.p),
+          low: `<section><h2>The bug</h2>${prog(['void HardFault_Handler(void)', '{', '    uint32_t *frame =', '        (uint32_t *)__get_MSP();', '    led_red();', '    show(frame);', '}'])}<p>It looks fine. But the compiler puts code in front of your first line, to save the registers the function will use. By the time <code>__get_MSP()</code> runs, sp has moved.</p></section>
+<section><h2>What you’d notice</h2><p>Reports with a pc of 0, or of some small number. And the pc changes when you change the compiler’s options: <code>-O1</code> and <code>-O0</code> are two of them.</p><p>The giveaway is 0xFFFFFFF9 inside the 8 words. That’s the handler’s own lr, and it doesn’t belong there.</p></section>
+<section><h2>How it’s done right</h2><p>The word <b>naked</b> in <code>faults.c</code> tells the compiler to add nothing. The handler is then 5 instructions of assembly: find the right stack, put its address in r0, and go to a C function. r0 is the first argument, so that function gets the frame.</p><p>With -O0 the crash itself also has another address, because the whole program was compiled differently. The value in word 1 there is a leftover. All numbers were recorded on the emulated CPU.</p></section>` };
+      },
+      on: { p(s, v) { s.p = v; } } },
+
+    { id: 'none', name: 'No handler',
+      init: () => ({ log: ['(gdb) continue', 'Continuing.', '^C', 'Program received signal SIGINT, Interrupt.', 'Default_Handler () at …/startup.c:137', '137\t    for (;;) {'], say: 'No handler of your own. The board stops: the LED stays as it is, the serial port is silent. gdb shows why: Ctrl-C finds the CPU in an endless loop.' }),
+      view: s => ({ pic: fit(term(s.log, { h: 292 }), 292), say: s.say, line: 'for (;;) { }',
+        ctl: row(btn('ask', 'bt', 'go', { v: 'bt' }), btn('ask', 'print g_unhandled_vector', '', { v: 'num' }), btn('ask', 'x/8wx $sp', '', { v: 'mem' }), btn('reset', 'Start again')),
+        low: `<section><h2>What’s this loop?</h2><p>Every fault and interrupt without a handler ends up in <code>Default_Handler</code>, in <code>common/startup.c</code>. It does nothing, for ever.</p><p>An endless loop is still useful: nothing changes any more, so the 8 words stay where they are until you come with a debugger.</p></section>
+<section><h2>In a product</h2><p>Nobody has gdb connected to a pump. There a device that just stops is the worst outcome. If it has a watchdog, a timer that resets the chip when the program hangs, it restarts, and nobody knows why.</p><p>So a product saves a short report first, and then resets on purpose. That’s the report you’re going to write.</p></section>
+<section><h2>Is this the real gdb?</h2><p>Yes, recorded with the emulated CPU, the same <code>startup.c</code> and the program from “See it”. … marks what was left out, <code>@entry</code> was removed from the arguments, and long lines were cut in two. On the board you get there with <code>make openocd</code> and <code>make gdb</code>: the README has the steps.</p></section>` }),
+      on: { ask(s, v) { const g = GDB[v]; s.log.push('(gdb) ' + g.cmd, ...g.out.map(l => l.replace(/^\$\d+/, '$' + (s.n = v === 'num' ? (s.n || 0) + 1 : s.n || 0)))); s.say = g.say; } } }
+  ] },
+
+  { id: 'at-work', name: 'At work',
+    init: () => ({ p: 0, v: PUMPS[0].cfsr, last: -1, found: false }),
+    view(s) {
+      const p = PUMPS[s.p], b = s.last;
+      return { pic: fit(term(reportOf(s), { top: true, h: 78 }) + regs(s.v, b), 352),
+        say: s.found ? `${p.found}. ${p.why}` : b >= 0 ? `Bit ${b}, ${CFSR[b][0]}: ${CFSR[b][1]}` : p.say,
+        line: s.found ? p.code : `addr2line -fe pump.elf ${hex(p.at, 1)}`,
+        ctl: pick('p', PUMPS.map(x => x.name), s.p) + row(btn('find', 'Run addr2line', 'go', { off: s.found }), btn('undo', 'The real cfsr', '', { off: s.v === p.cfsr && b < 0 })),
+        low: `<section><h2>Four pumps, four reports</h2><p>Four pumps stopped for a moment, somewhere far away, and sent this after they restarted. It’s all you have. Pick a pump, look at the bits, then run addr2line.</p><p>Solid is 1, outlined is 0, and the number is the place of the bit. <b>Tap any bit</b> to change it and see what it would mean. A dash is a bit that the CPU doesn’t use.</p></section>
+<section><h2>In which order to read</h2><ol><li><b>cfsr</b>: what kind of crash was it?</li><li><b>pc</b>: which line? If pc is 0 or nonsense, take lr.</li><li><b>bfar</b>, if it’s valid: does the address look like something? Text, a small number, or almost a real address?</li><li><b>hfsr</b>: usually 0x40000000, and then the reason is in cfsr.</li></ol></section>
+<section><h2>Keep the .elf file</h2><p>addr2line needs the .elf file of exactly the version that crashed. One changed line moves all addresses. So save the .elf of every release you send out, and print the version in the report.</p></section>
+<section><h2>What’s real here?</h2><p>The pumps are invented. The four crashes are real: they were made with a small program on the emulated Cortex-M7, and addr2line gave these answers.</p></section>` };
+    },
+    tap(s, b) { s.v = (s.v ^ (1 << b)) >>> 0; s.last = b; s.found = false; },
+    on: {
+      p(s, i) { Object.assign(s, { p: i, v: PUMPS[i].cfsr, last: -1, found: false }); },
+      find(s) { Object.assign(s, { v: PUMPS[s.p].cfsr, last: -1, found: true }); },
+      undo(s) { Object.assign(s, { v: PUMPS[s.p].cfsr, last: -1, found: false }); }
+    } },
+
+  { id: 'your-turn', name: 'Your turn', steps: [
+    Kit.quiz(QUIZ),
+    Kit.write({ tasks: TASKS,
+      run: [['On the laptop, terminal 1', ['picocom -b 115200 /dev/ttyACM0']], ['Terminal 2', ['cd ~/microzed-linux/practice/stm32', 'cd 05-hardfault', 'make flash']]],
+      intro: 'Write your code in <code>exercise.c</code>. <code>make flash</code>, in terminal 2, builds it and writes it to the board. The checks print PASS or FAIL in terminal 1. Open that one first and leave it open.',
+      low: `<section><h2>What’s different from the example</h2><ul><li>You keep <b>all</b> 8 words, not only the pc.</li><li>You also read the fault registers, and decide whether the bad address counts.</li><li>The table goes from a <b>bit</b> to a <b>name</b>, and the order matters: the first one that’s set wins.</li><li>You print with the serial port, from inside the handler.</li></ul></section>
+<section><h2>What’s given</h2><p><code>faults.c</code> has the 5 instructions of assembly, and four functions that crash on purpose. After each crash the handler changes the stacked pc, so the program goes on with the next check. Real firmware doesn’t do that.</p></section>
+<section><h2>When all checks pass</h2><p>A menu appears in terminal 1. Press <b>1</b>, and the board really stops, with your report. Give the pc to addr2line, as in the README. For crash 2, look at lr as well.</p><p>Menu 5 is a bug to hunt with a watchpoint, as in kata 13.</p></section>` })
+  ] }
+] });
+}
+</script>
+</body>
+</html>
