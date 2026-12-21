@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pins and the tick</title>
+<meta name="claude:search" content="An interactive lesson on the first two things a bare metal STM32 program does: driving a pin through registers (port clock, MODER, BSRR, active low) and a regular tick from the SysTick timer and its interrupt. You flip register bits and watch the pins, run a complete C program line by line with an explanation of each line, break it on purpose (no clock, a plain = to MODER, LOAD off by one, a missing volatile), answer practice questions and get hints for writing it yourself. Dark grey page with rows of bits, coral for the timer interrupt and blue for the main loop.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Mono:wght@500;700&family=Red+Hat+Text:wght@400;600&display=swap">
+<link rel="stylesheet" href="kit.css">
+<style>
+/* Only layout: every colour is one of the kit's. */
+.fit{width:100%;max-width:460px;display:grid;gap:10px;align-content:center}
+.fit .vars,.fit .prog{margin:0}
+/* Room for four lines, so the buttons stay put when the sentence gets longer. */
+.stage:not(.coding) .say{min-height:5.6em}
+.coding .fit{gap:8px;align-content:start;min-height:238px}
+.area{min-height:122px;display:grid;align-content:center}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}
+.who{height:28px;border-radius:6px;display:grid;place-items:center;font-weight:600;font-size:14px;background:var(--read);color:var(--onmark)}
+.who.i{background:var(--write)}
+.out{height:44px;border-radius:7px;border:2px solid;display:grid;place-items:center;font:700 18px "Red Hat Mono",monospace}
+</style>
+</head>
+<body>
+<header class="in"><h1>Pins and the tick</h1><p>Goes with STM32 project 01, after katas 05, 06</p></header>
+<nav class="in" id="nav" aria-label="Parts of the lesson"></nav>
+<main class="in" id="main"></main>
+<script src="kit.js"></script>
+<script>
+{
+const { bits, ring, lanes, chart, prog, vars: table, btn, row, slider, hex, bin, rnd, esc } = Kit;
+const fit = (html, h = 280) => `<div class="fit" style="min-height:${h}px">${html}</div>`;
+const out = (text, cls) => `<div class="out ${cls}">${esc(text)}</div>`;
+const pick = (id, list, now) => row(...list.map(([v, t]) => btn(id, t, '', { v, pressed: v === now })));
+
+/* ---------- port E, as far as this lesson needs it ---------- */
+const PINS = [['pin 3', 2], ['pin 2', 2], ['pin 1', 2], ['pin 0', 2]], MODES = ['input', 'output', 'alternate', 'analog'];
+const LETTERS = ['H', 'G', 'F', 'E', 'D', 'C', 'B', 'A'].map(l => [l, 1, l !== 'E']);
+const SET = 'BSRR bits 7 to 0: HIGH', RESET = 'BSRR bits 23 to 16: LOW';
+/* A write to BSRR: a 1 in the lower half sets a pin, a 1 in the upper half clears it. */
+const bsrr = (odr, set, clear) => odr & ~clear & 255 | set;
+
+/* ---------- see it: three lines that drive a pin ---------- */
+const DRIVE = ['RCC->AHB4ENR |=\n    RCC_AHB4ENR_GPIOEEN;', 'GPIOE->MODER = m;\n ', 'GPIOE->BSRR = 1u << 1;\n ', 'GPIOE->BSRR = 1u << (1+16);\n '];
+const port0 = () => ({ clock: 0, moder: 0xFF, odr: 0, set: 0, clear: 0, chg: 0, mch: 0, last: -1, say: 'Pin 1 should go HIGH. Three lines of C do it. Run them one at a time.' });
+function write(s, set, clear) {
+  const odr = bsrr(s.odr, set, clear); s.mch = 0; s.chg = odr ^ s.odr; Object.assign(s, { set, clear, odr, last: set ? 2 : 3 });
+  s.say = !s.chg ? `Pin 1 was already ${set ? 'HIGH' : 'LOW'}, so nothing changes.`
+    : set ? 'A 1 in bit 1 of BSRR: pin 1 goes HIGH. The 0s do nothing, so the other pins stay as they are.' : 'Bit 17 is bit 1 of the upper half: pin 1 goes LOW. Again, the 0s do nothing.';
+}
+
+/* ---------- break it: the loop as the compiler really makes it, at -O1 ---------- */
+const LOOP = { yes: ['loop: ldr r3, [left]', '      cmp r3, #0', '      bne loop'], no: ['      ldr r3, [left]', 'loop: cmp r3, #0', '      bne loop'] };
+const loop0 = vol => ({ vol, left: 2, r3: null, pc: 0, last: -1, laps: 0, say: 'The main loop waits until left is 0. Run an instruction, let a tick come, and see if the loop notices.' });
+function instruction(s) {
+  s.last = s.pc;
+  if (s.pc === 0) { s.r3 = s.left; s.pc = 1; s.say = `ldr: load left from memory into r3, a storage place inside the CPU. r3 is ${s.r3}.`; }
+  else if (s.pc === 1) { s.pc = 2; s.say = `cmp: compare r3 with 0. ${s.r3 ? `They’re different: r3 is ${s.r3}.` : 'They’re equal.'}`; }
+  else if (s.r3 === 0) { s.pc = 3; s.say = 'r3 is 0, so there’s no jump back. The loop is over, as it should be.'; }
+  else {
+    s.pc = s.vol === 'yes' ? 0 : 1; s.laps++;
+    s.say = s.vol === 'yes' ? 'bne: not 0, so jump back to loop. The next instruction loads left again.'
+      : s.left ? 'bne: not 0, so jump back to loop. But the ldr is above it, so left isn’t loaded again.' : `left is 0 in memory, but nobody looks. r3 is still ${s.r3}, so this loop never ends.`;
+  }
+}
+
+/* ---------- break it: LOAD one too big, on a chip with an 8 MHz clock ---------- */
+const DAY = 86400, two = n => String(n).padStart(2, '0');
+const behind = (days, load) => days * DAY * (1 - 8000 / (load + 1));       // in seconds
+const clockAt = sec => { const t = Math.floor(sec); return `day ${Math.floor(t / DAY)}, ${two(Math.floor(t / 3600) % 24)}:${two(Math.floor(t / 60) % 60)}:${two(t % 60)}`; };
+
+/* ---------- at work: a display with 7 segments on pins 0 to 6 ---------- */
+const DIGITS = [0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F];
+const SEG = ['M34 20H86', 'M94 28V72', 'M94 88V132', 'M34 140H86', 'M26 88V132', 'M26 28V72', 'M34 80H86'];
+const NAMES = 'abcdefg', AT = [[60, 8], [108, 50], [108, 110], [60, 153], [12, 110], [12, 50], [60, 67]];
+const digit = n => `<svg viewBox="-60 0 240 162" style="height:150px;min-height:0" text-anchor="middle" dominant-baseline="central" role="img" aria-label="The display shows ${n}">`
+  + SEG.map((d, i) => `<path d="${d}" stroke="var(--${DIGITS[n] >> i & 1 ? 'ink' : 'rule'})" stroke-width="${DIGITS[n] >> i & 1 ? 13 : 3}" stroke-linecap="round" fill="none"/><text x="${AT[i][0]}" y="${AT[i][1]}" font-size="12" fill="var(--mute)">${NAMES[i]}</text>`).join('') + '</svg>';
+const forDigit = (n, low) => { const set = low ? ~DIGITS[n] & 127 : DIGITS[n]; return { set, clear: ~set & 127 }; };
+
+/* ---------- at work: another CPU clock ---------- */
+const tickMs = (mhz, load) => (load + 1) / (mhz * 1000);
+const say2 = x => String(Math.round(x * 100) / 100);
+
+/* ---------- the whole example, line by line ---------- */
+/* Exactly example.c in stm32/01-blinky. Change both together. */
+const SRC = String.raw`#include <stdio.h>
+#include "example.h"
+
+#define PIN 1u
+
+volatile uint32_t left;
+
+void buzzer_init(void)
+{
+    RCC->AHB4ENR |=
+        RCC_AHB4ENR_GPIOEEN;
+    (void)RCC->AHB4ENR;
+
+    uint32_t m = GPIOE->MODER;
+    m &= ~(3u << (PIN * 2u));
+    m |= 1u << (PIN * 2u);
+    GPIOE->MODER = m;
+}
+
+void beep(uint32_t ticks)
+{
+    GPIOE->BSRR = 1u << PIN;
+    left = ticks;
+}
+
+void SysTick_Handler(void)
+{
+    if (left > 0u) {
+        left = left - 1u;
+        if (left == 0u) {
+            GPIOE->BSRR =
+                1u << (PIN + 16u);
+        }
+    }
+}
+
+int main(void)
+{
+    buzzer_init();
+
+    SysTick->LOAD = 640000u - 1u;
+    SysTick->VAL = 0;
+    SysTick->CTRL =
+        SysTick_CTRL_CLKSOURCE_Msk
+        | SysTick_CTRL_TICKINT_Msk
+        | SysTick_CTRL_ENABLE_Msk;
+
+    beep(3);
+    while (left > 0u) {
+        __WFI();
+    }
+    printf("beep done\n");
+    return 0;
+}`.split('\n');
+const at = (text, from = 0) => SRC.findIndex((l, i) => i >= from && l.includes(text));
+const MEANS = {
+  '#include <stdio.h>': 'Gives you printf, to print text.',
+  '#include "example.h"': 'The pretend chip: plain variables with ST’s register names. For the real chip you’d include stm32h7xx.h, from ST.',
+  '#define PIN 1u': 'A name for the pin number. A port has 16 pins, 0 to 15.',
+  'volatile uint32_t left;': 'How many ticks the beep still lasts. volatile, because the interrupt changes it while the main loop reads it.',
+  'void buzzer_init(void)': 'Gets the pin ready. It runs once, at the start.',
+  'RCC->AHB4ENR |=': 'RCC is the part of the chip that hands out clocks. |= sets bits and keeps the others. The next line says which bit.',
+  'RCC_AHB4ENR_GPIOEEN;': 'ST’s name for bit 4: GPIO port E, ENable. Every port has a bit of its own.',
+  '(void)RCC->AHB4ENR;': 'Reads the register and throws the answer away: that’s what (void) says. The read makes sure the write has arrived.',
+  'uint32_t m = GPIOE->MODER;': 'GPIOE is the address of port E, and MODER is its first register. Take a copy, to change it in peace.',
+  'm &= ~(3u << (PIN * 2u));': '3u is 11. Pin 1 starts at bit 2, so this clears bits 3 and 2 and keeps the rest. Kata 05 explains it.',
+  'm |= 1u << (PIN * 2u);': '1u is 01, the code for output. It goes in the same two bits.',
+  'GPIOE->MODER = m;': 'Write the finished copy to the register, in one go.',
+  'void beep(uint32_t ticks)': 'Starts a beep and returns at once. It doesn’t wait for the end.',
+  'GPIOE->BSRR = 1u << PIN;': 'Pin HIGH. A plain =, not |=, because BSRR ignores every 0. So there’s nothing to read first.',
+  'left = ticks;': 'From here on the interrupt counts down. The pin is already on, see “Switch on first” below.',
+  'void SysTick_Handler(void)': 'The interrupt function. Your code never calls it: the chip does. It finds it by this exact name, so a typing mistake means it never runs.',
+  'if (left > 0u) {': 'Only count while a beep is going on.',
+  'left = left - 1u;': 'One tick has passed.',
+  'if (left == 0u) {': 'Was that the last one?',
+  'GPIOE->BSRR =': 'Pin LOW. The value is on the next line.',
+  '1u << (PIN + 16u);': 'Bits 16 to 31 of BSRR make pins LOW. For pin 1 that’s bit 17.',
+  'int main(void)': 'The program starts here. On the chip, a few lines of startup code run first.',
+  'buzzer_init();': 'Call the function at the top.',
+  'SysTick->LOAD = 640000u - 1u;': 'SysTick is a timer inside the CPU. LOAD is where it starts counting down. It counts the 0 too, hence the - 1.',
+  'SysTick->VAL = 0;': 'VAL is the counter itself. Writing to it, whatever the value, sets it to 0.',
+  'SysTick->CTRL =': 'CTRL is the control register. The next three lines switch on three bits.',
+  'SysTick_CTRL_CLKSOURCE_Msk': 'Bit 2: count the clock of the CPU. Msk is short for mask.',
+  '| SysTick_CTRL_TICKINT_Msk': 'Bit 1: call SysTick_Handler every time the counter reaches 0.',
+  '| SysTick_CTRL_ENABLE_Msk;': 'Bit 0: start counting.',
+  'beep(3);': 'A beep of 3 ticks.',
+  'while (left > 0u) {': 'Go on as long as the beep lasts. left changes in the interrupt, not in this loop.',
+  '__WFI();': 'Wait For Interrupt: the CPU sleeps until the next interrupt. In example.h, this is where the pretend chip lets 10 ms go by.',
+  'printf("beep done\\n");': 'Prints text. \\n starts a new line.',
+  'return 0;': 'Tells the laptop that all went well. On a microcontroller, main never returns: there’s nothing to return to.'
+};
+const means = i => MEANS[SRC[i].trim()] || '';
+
+/* Runs the program once and writes down every line. */
+const STEPS = (() => {
+  const list = [], v = { clk: 0, moder: 0xFF, m: 0, load: 0, val: 0, ctrl: 0, odr: 0, left: 0, ms: 0, on: null }; let fn = 'main';
+  const INIT = at('void buzzer_init'), BEEP = at('void beep'), ISR = at('void SysTick_Handler'), MAIN = at('int main');
+  const rec = (ln, say, area, chg = 0, names = []) => list.push({ ln, say, main: fn === 'main', fn, area, chg, names, v: { ...v } });
+  rec(at('buzzer_init();', MAIN), 'Call buzzer_init, to get the pin ready.', 'clk');
+  fn = 'buzzer_init';
+  v.clk = 0x10; rec(at('RCC->AHB4ENR |=', INIT), 'Bit 4 becomes 1. Port E has its clock now, so it listens.', 'clk', 0x10);
+  rec(at('(void)RCC', INIT), 'Read it back once. That way the clock is on before the next line needs the port.', 'clk');
+  v.m = v.moder; rec(at('m = GPIOE->MODER', INIT), 'Take a copy of MODER. Every pin is 11, analog: that’s how the port comes out of a reset.', 'm', 0xFF);
+  v.m &= ~0x0C; rec(at('m &= ~', INIT), 'Clear bits 3 and 2, the field of pin 1. All the other bits stay 1.', 'm', 0x0C);
+  v.m |= 0x04; rec(at('m |= ', INIT), 'Put 01 in the field: output.', 'm', 0x04);
+  v.moder = v.m; rec(at('GPIOE->MODER = m', INIT), 'One write, and pin 1 is an output. It starts LOW, so the buzzer is silent.', 'moder', 0x08, ['mode', 'level']);
+  fn = 'main';
+  v.load = 639999; rec(at('SysTick->LOAD', MAIN), 'From 639999 down to 0 is 640000 clocks. At 64 MHz, 64 million a second, that’s 10 ms.', 'tick', 0, ['LOAD']);
+  rec(at('SysTick->VAL', MAIN), 'The counter is 0. On its next clock it loads 639999, so the first round is a full one.', 'tick', 0, ['VAL']);
+  v.ctrl = 7; rec(at('SysTick->CTRL', MAIN), 'Three bits: count CPU clocks, call the interrupt at 0, and start. The timer runs now.', 'ctrl', 7);
+  rec(at('beep(3)', MAIN), 'Call beep with 3.', 'ctrl');
+  fn = 'beep';
+  v.odr = 1; v.on = 0; rec(at('GPIOE->BSRR = 1u', BEEP), 'A 1 in bit 1, so pin 1 goes HIGH. The buzzer is on.', 'set', 2, ['level']);
+  v.left = 3; rec(at('left = ticks', BEEP), '3 ticks to go. beep returns at once, and the interrupt does the rest.', 'time', 0, ['left']);
+  for (let i = 0; i < 3; i++) {
+    fn = 'main'; rec(at('while (left', MAIN), i ? `Still more than 0? Yes, left is ${v.left}.` : 'Is left more than 0? Yes, it’s 3.', 'time');
+    v.ms += 10; rec(at('__WFI', MAIN), `Sleep. 10 ms go by, then SysTick reaches 0 and the chip calls the interrupt.`, 'time', 0, ['time']);
+    fn = 'SysTick_Handler'; rec(at('if (left > 0u)', ISR), `Is a beep going on? Yes, left is ${v.left}.`, 'time');
+    v.left--; rec(at('left = left - 1u', ISR), `left goes from ${v.left + 1} to ${v.left}.`, 'time', 0, ['left']);
+    rec(at('if (left == 0u)', ISR), v.left ? `Was that the last tick? No, left is ${v.left}. Back to the main loop.` : 'Was that the last tick? Yes.', 'time');
+  }
+  v.odr = 0; rec(at('GPIOE->BSRR =', ISR), 'A 1 in bit 17, so pin 1 goes LOW. The buzzer is off, 30 ms after it started.', 'clear', 2, ['level']);
+  fn = 'main'; rec(at('while (left', MAIN), 'left is 0 now, so the loop ends.', 'time');
+  rec(at('printf(', MAIN), 'Prints “beep done”.', 'time');
+  rec(at('return 0', MAIN), 'The end. After beep, main never touched the pin again: the interrupt switched it off.', 'time');
+  return list;
+})();
+const timeline = v => lanes({ to: 36, h: 26, ticks: [[0, '0'], [10, '10'], [20, '20'], [30, '30 ms']], ...(v.ms ? { now: v.ms } : {}), rows: [{ name: 'SysTick' }, { name: 'pin 1', run: v.on === null || !v.ms ? [] : [[0, v.ms, 'HIGH']] }],
+  marks: [10, 20, 30].filter(t => t <= v.ms).map((t, i) => ({ row: 0, at: t, text: 'tick', kind: 'write' })) });
+const AREA = {
+  clk: p => bits({ fields: LETTERS, rows: [{ name: 'RCC->AHB4ENR, bits 7 to 0', v: p.v.clk, changed: p.chg }] }),
+  m: p => bits({ fields: PINS, rows: [{ name: 'm, bits 7 to 0', v: p.v.m, changed: p.chg }] }),
+  moder: p => bits({ fields: PINS, rows: [{ name: 'GPIOE->MODER, bits 7 to 0', v: p.v.moder, changed: p.chg }] }),
+  tick: p => table('SysTick', ['LOAD', 'VAL', 'CTRL'].map(n => [n, p.v[n.toLowerCase()], p.names.includes(n)])),
+  ctrl: p => bits({ fields: [['–', 5, 1], ['CLK', 1], ['INT', 1], ['ON', 1]], rows: [{ name: 'SysTick->CTRL, bits 7 to 0', v: p.v.ctrl, changed: p.chg }] }),
+  set: () => bits({ fields: [['a 1 makes that pin HIGH', 8]], rows: [{ name: 'GPIOE->BSRR, bits 7 to 0', v: 2, changed: 2 }] }),
+  clear: () => bits({ fields: [['a 1 makes that pin LOW', 8]], rows: [{ name: 'GPIOE->BSRR, bits 23 to 16', v: 2, changed: 2 }] }),
+  time: p => timeline(p.v)
+};
+const codePic = (p, start) => {
+  const q = start ? { ...p, fn: 'main', v: { ...p.v, clk: 0 }, chg: 0, names: [] } : p, isr = q.fn === 'SysTick_Handler', c = n => q.names.includes(n), output = (q.v.moder >> 2 & 3) === 1;
+  return `<div class="fit"><div class="who ${isr ? 'i' : ''}">${isr ? 'interrupt: SysTick_Handler' : 'main' + (q.fn === 'main' ? '' : ': ' + q.fn)}</div><div class="area">${AREA[q.area](q)}</div>`
+    + `<div class="two">${table('program', [['left', q.v.left, c('left')], ['time', q.v.ms + ' ms', c('time')]])}${table('pin 1 of port E', [['mode', MODES[q.v.moder >> 2 & 3], c('mode')], ['level', output ? q.v.odr ? 'HIGH' : 'LOW' : '–', c('level')]])}</div></div>`;
+};
+
+/* ---------- your turn: practice questions ---------- */
+const ORDERS = [ // which lines, in which order
+  [['clock_on(PORT_E);', 'output(PIN_1);', 'high(PIN_1);'], 'yes', 'the clock comes first, then the mode, then the level. All three arrive.'],
+  [['clock_on(PORT_E);', 'high(PIN_1);', 'output(PIN_1);'], 'yes', 'the port remembers the level. The pin is HIGH from the first moment that it’s an output.'],
+  [['output(PIN_1);', 'high(PIN_1);'], 'no', 'nobody switched on the port’s clock, so both writes are ignored.'],
+  [['output(PIN_1);', 'high(PIN_1);', 'clock_on(PORT_E);'], 'no', 'the clock comes too late. The first two writes were ignored, and nobody repeats them.'],
+  [['clock_on(PORT_E);', 'high(PIN_1);'], 'no', 'the pin is still analog, as after a reset. The port knows the level, but it doesn’t drive the pin.']
+];
+const quizPic = (q, z) => {
+  if (q.kind === 0) return bits({ fields: PINS, rows: [{ name: 'GPIOE->MODER, bits 7 to 0', v: q.v }] });
+  if (q.kind === 1 || q.kind === 2) {
+    const g = z.guess ?? q.v, what = q.kind === 1 ? 'MODER' : 'pins';
+    return bits({ fields: q.kind === 1 ? PINS : [['pin number', 8, 1]], rows: [{ name: what + ' before', v: q.v }, { name: z.done ? 'your answer' : what + ' afterwards (tap)', v: g, tap: !z.done, broken: z.done ? g ^ q.ans : 0 }, ...(z.done ? [{ name: 'correct', v: q.ans, changed: q.v ^ q.ans }] : [])] });
+  }
+  if (q.kind === 3) return `<div style="width:100%">${wiring(q.low, q.high, z.done)}</div>`;
+  if (q.kind === 4) return ring({ cells: Array(8).fill(''), marks: [{ name: 'VAL', kind: 'write', at: 7 }], mid: 'LOAD ?', sub: q.mhz + ' MHz' });
+  return `<div class="fit">${prog(ORDERS[q.n][0])}</div>`;
+};
+
+/* An LED between a pin and something with a fixed level. show: false hides whether it's on. */
+function wiring(low, high, show = true) {
+  const on = low !== high, pin = high ? 'pin HIGH' : 'pin LOW';
+  return chart({ view: '0 0 360 190', h: 190, w: 98, name: 'Wiring', tap: false, st: show && on ? 1 : -1, hot: show && on ? 0 : -1,
+    nodes: [[low ? '3.3 V' : pin, 55, 80], ['LED', 180, 80], [low ? pin : '0 V', 305, 80]],
+    edges: [{ d: 'M106 80H127', x: 0, y: -50, t: '' }, { d: 'M231 80H252', x: 0, y: -50, t: '' }],
+    mid: show ? on ? 'on' : 'off' : '?', sub: low ? 'active low' : 'active high', midAt: [180, 140] });
+}
+
+/* ---------- your turn: the exercise, with hints ---------- */
+const LEDS = [['–', 4, 1], ['PC3', 1], ['PC2', 1], ['–', 2, 1]];
+const box = html => fit(html, 0);
+const dues = (a, b) => lanes({ to: 36, h: 34, rows: [{ name: 'due' }], marks: [10, 20, 30].map((t, i) => ({ row: 0, at: t, text: 'due', kind: 'read' })).slice(a, b), ticks: [[0, 'start'], [10, '+1'], [20, '+2'], [30, '+3 periods']] });
+const TASKS = [
+  { name: 'led_init', sig: 'void led_init(void)\n ', what: 'Make PC3 and PC2 outputs, with the LEDs off from the first moment. All the other pins of port C keep their mode.', pic: bits({ fields: PINS, rows: [{ name: 'GPIOC->MODER, bits 7 to 0', v: 0xFF }] }),
+    nudge: 'Three registers, and the order matters. Which one makes the other two work at all? If you switch a pin to output first and set its level second, what does the LED do in between? For MODER, this is kata 05.',
+    steps: ['Set RCC_AHB4ENR_GPIOCEN in RCC->AHB4ENR, then read the register back once, so the clock is running before the next step.', 'Both LEDs off first: pins 2 and 3 HIGH, with one write to GPIOC->BSRR.', 'In GPIOC->MODER, clear the 2-bit fields of pins 2 and 3, then set them to 01. Read MODER once, change the copy, write it once.', 'Leave every other pin’s bits alone.'] },
+  { name: 'led_set', sig: 'void led_set(led_t led,\n             bool on)', what: 'Switch one LED on or off, with one write to BSRR. The LEDs are active low.', pic: bits({ fields: [['pin number', 8, 1]], rows: [{ name: SET, v: 0 }, { name: RESET, v: 0 }] }),
+    nudge: '“On” means the pin is LOW. Which half of BSRR makes a pin low?', steps: ['The pin is LED_GREEN_PIN or LED_RED_PIN.', 'On: pin LOW. Write a 1 to bit pin + 16.', 'Off: pin HIGH. Write a 1 to bit pin.'] },
+  { name: 'led_toggle', sig: 'void led_toggle(led_t led)\n ', what: 'Switch the LED to the opposite of what it is now.', pic: bits({ fields: LEDS, rows: [{ name: 'GPIOC->ODR, bits 7 to 0', v: 0x08 }] }),
+    nudge: 'BSRR is write-only. Which register in the list in blinky.h tells you the current level? Then reuse led_set.', steps: ['Read GPIOC->ODR.', 'If the pin is HIGH, the LED is off: turn it on. Otherwise turn it off.'] },
+  { name: 'SysTick_Handler', sig: 'void SysTick_Handler(void)\n ', what: 'The chip calls this once per millisecond. Keep count.', pic: box(lanes({ to: 36, h: 34, rows: [{ name: 'SysTick' }], marks: [10, 20, 30].map(t => ({ row: 0, at: t, text: 'tick', kind: 'write' })), ticks: [[0, '0'], [10, '1'], [20, '2'], [30, '3 ms']] })),
+    nudge: 'One line.', steps: ['Add 1 to g_tick_ms.'] },
+  { name: 'tick_init', sig: 'void tick_init(void)\n ', what: 'Start SysTick, so that SysTick_Handler runs every 1 ms. The CPU clock is SYSCLK_HZ: clocks per second.', pic: ring({ cells: Array(10).fill(''), marks: [{ name: 'VAL', kind: 'write', at: 9 }], mid: 'LOAD', sub: '= 9' }),
+    nudge: 'Three registers: LOAD, VAL, CTRL. The counter includes 0, so how many counts is one round if LOAD = 9? CTRL needs three bits, all named in blinky.h.',
+    steps: ['LOAD: the number of clocks in 1 ms, which is SYSCLK_HZ / 1000, minus 1.', 'VAL: 0, so it starts counting from LOAD.', 'CTRL: the masks for CLKSOURCE, TICKINT and ENABLE, joined with |.'] },
+  { name: 'tick_ms', sig: 'uint32_t tick_ms(void)\n ', what: 'Return the milliseconds since tick_init.', pic: box(table('memory', [['g_tick_ms', 1234]])),
+    nudge: 'One line.', steps: ['Return g_tick_ms.'] },
+  { name: 'tick_wait_ms', sig: 'void tick_wait_ms(uint32_t ms)\n ', what: 'Return after ms milliseconds, also when the counter wraps in between.', pic: box(lanes({ to: 36, h: 34, rows: [{ name: 'main', kind: 'read', run: [[5, 28, 'waiting']] }], ticks: [[5, 'start'], [28, 'start + ms']] })),
+    nudge: 'Kata 06’s subtraction in a loop. If it never returns: is SysTick_Handler running, and is g_tick_ms volatile?', steps: ['Remember tick_ms() in start.', 'Stay in a while loop as long as tick_ms() minus start, as a uint32_t, is less than ms.'] },
+  { name: 'every_init', sig: 'void every_init(every_t *timer,\n    uint32_t period_ms)', what: 'Start a periodic timer. It’s due for the first time one period from now.', pic: box(dues(0, 1)),
+    nudge: 'Kata 06, with the period stored in the struct.', steps: ['start_ms gets tick_ms().', 'period_ms gets period_ms.'] },
+  { name: 'every_due', sig: 'bool every_due(every_t *timer)\n ', what: 'Return true once per period. A late check must not move the next due times.', pic: box(dues(0, 3)),
+    nudge: 'Copy your kata 06 code. What replaces EVERY_PERIOD_MS?', steps: ['If tick_ms() minus start_ms, as a uint32_t, is at least period_ms: add period_ms to start_ms, store it, and return true.', 'Otherwise return false.'] }
+];
+
+Kit.lesson({ parts: [
+  { id: 'see-it', name: 'See it', steps: [
+    { id: 'address', name: 'Address',
+      init: () => ({ v: 0, x: 0, where: 'reg', how: 'name', hit: false }),
+      view(s) {
+        const reg = s.where === 'reg', v = reg ? s.v : s.x;
+        return { pic: fit(bits({ fields: [['one bit per pin', 8, 1]], rows: [{ name: reg ? 'ODR, bits 7 to 0 (tap)' : 'x, bits 7 to 0 (tap)', v, tap: true }, { name: 'pins 7 to 0 of port E', v: s.v }] })),
+          say: !reg ? s.hit ? 'x changed, and nothing else did. That’s normal memory: a place to keep a number.' : 'Now x, a normal variable, also at an address. Tap its bits. Do the pins follow?'
+            : s.hit ? s.v ? 'You wrote a number to an address, and the pins followed. A 1 makes a pin HIGH, which means 3.3 volts. A 0 is LOW: 0 volts.' : 'All 0, so all eight pins are LOW: 0 volts.' : 'Your program can write to memory. This address isn’t memory: it’s wired to the pins. Tap its bits.',
+          line: !reg ? `x = ${hex(s.x)};\n ` : s.how === 'name' ? `GPIOE->ODR = ${hex(s.v)};\n ` : `*(volatile uint32_t *)\n    0x58021014 = ${hex(s.v)};`,
+          ctl: pick('where', [['reg', 'A register'], ['ram', 'A variable']], s.where) + row(btn('how', 'Name', '', { v: 'name', pressed: s.how === 'name', off: !reg }), btn('how', 'Address', '', { v: 'addr', pressed: s.how === 'addr', off: !reg }), btn('reset', 'Start again')),
+          low: `<section><h2>What’s a register?</h2><p>An address that’s wired to hardware instead of memory. You write a number to it, and a part of the chip does something. You read it, and the chip tells you something.</p><p>That’s all there is. Pins, timers, the serial port: a program controls them by writing numbers to addresses.</p><p>A <b>port</b> is a group of 16 pins with its own registers: port A, port B and so on. GPIO is short for general-purpose input/output. Here you see pins 7 to 0, and they’re already switched to output.</p></section>
+<section><h2>What GPIOE-&gt;ODR means in C</h2><p>The registers of a port are next to each other, so ST describes them as a struct. Shortened:</p>${prog(['typedef struct {', '  volatile uint32_t MODER;', '  // 4 more registers', '  volatile uint32_t ODR;', '  volatile uint32_t BSRR;', '  // ...', '} GPIO_TypeDef;', '', '#define GPIOE \\', '  ((GPIO_TypeDef *)0x58021000)'])}<p>So GPIOE is a <b>pointer to a struct at a fixed address</b>. The <code>-&gt;</code> picks one field. <code>GPIOE-&gt;MODER</code> is the first, at 0x58021000 itself. ODR is 0x14 bytes further, at 0x58021014. Port C, in the exercise, has the same registers at 0x58020800. Tap “Address” to see the same line without the names.</p></section>
+<section><h2>There’s no operating system</h2><p>On the laptop, Linux starts your program and keeps it away from the hardware. Here your code is the only thing that runs. It may write to every register, and nobody prints an error when it’s the wrong one.</p><p><code>main</code> never returns, because there’s nothing to return to.</p></section>
+<section><h2>What’s new here</h2><p>Clearing and setting bits is kata 05, and safe timing with <code>now - start</code> is kata 06. New are the real addresses, the port’s clock, and a timer that interrupts your program.</p></section>` };
+      },
+      tap(s, b) { s.hit = true; s[s.where === 'reg' ? 'v' : 'x'] ^= 1 << b; },
+      on: { where(s, w) { s.where = w; s.hit = false; }, how(s, h) { s.how = h; } } },
+
+    { id: 'pin', name: 'Pin',
+      init: port0,
+      view: s => ({ pic: fit(table('port E', [['clock', s.clock ? 'on' : 'off', s.last === 0], ['pin 1', s.last < 1 ? 'analog, not driven' : 'output, ' + (s.odr & 2 ? 'HIGH' : 'LOW'), s.last === 1 || s.chg]])
+          + bits({ fields: PINS, rows: [{ name: 'MODER, bits 7 to 0', v: s.moder, changed: s.mch }] }) + bits({ rows: [{ name: SET, v: s.set }, { name: RESET, v: s.clear }] }), 366),
+        say: s.say, line: s.last < 0 ? '// nothing has run yet\n ' : DRIVE[s.last],
+        ctl: row(btn('line', 'Next line', 'w', { off: s.last >= 2 }), btn('high', 'HIGH', '', { off: s.last < 2 }), btn('low', 'LOW', '', { off: s.last < 2 })) + row(btn('reset', 'Start again')),
+        low: `<section><h2>Three registers, in this order</h2><ol><li><b>The clock.</b> To save power, a port gets no clock until you ask for it. Without a clock it ignores you. The switches are in RCC, one bit per port.</li><li><b>MODER, the mode.</b> Two bits per pin: 00 input, 01 output, 10 alternate function (another part of the chip uses the pin, such as the serial port), 11 analog.</li><li><b>BSRR, the level.</b> Bit n makes pin n HIGH, bit n + 16 makes it LOW.</li></ol><p>In the second line, <code>m</code> is a copy of MODER with only the two bits of pin 1 changed, as in kata 05. The Code part shows all of it.</p></section><section><h2>Why not ODR?</h2><p>You can write ODR yourself, but to change one pin you must read it, change a bit and write it back. If an interrupt changes another pin in between, its change is lost: you saw that on the page of kata 05. BSRR needs one write and no read.</p><p>ODR is still useful for reading: it tells you which level each pin was given.</p></section>` }),
+      on: {
+        line(s) {
+          s.last++; s.mch = 0;
+          if (s.last === 0) { s.clock = 1; s.say = 'First the clock of port E. Before this line, the port ignores everything you write to it.'; }
+          else if (s.last === 1) { s.moder = 0xF7; s.mch = 0x08; s.say = 'Pin 1 goes from 11 (analog) to 01: output. The chip drives it now, and it starts LOW.'; }
+          else write(s, 2, 0);
+        },
+        high: s => write(s, 2, 0), low: s => write(s, 0, 2)
+      } },
+
+    { id: 'wiring', name: 'Wiring',
+      init: () => ({ low: 0, high: 1 }),
+      view: s => ({ pic: `<div style="width:100%">${wiring(!!s.low, !!s.high)}</div>`,
+        say: !s.low ? s.high ? 'The pin is at 3.3 V and the other end at 0 V. Current flows through the LED, so it’s on.' : 'The pin is at 0 V, and so is the other end. No current, so the LED is off.'
+          : s.high ? 'Both ends are at 3.3 V. There’s no difference, so no current: the pin is HIGH and the LED is off.' : 'Now the pin is the 0 V end. Current flows from 3.3 V into the pin, so the LED is on while the pin is LOW.',
+        line: s.high ? 'GPIOE->BSRR = 1u << 1;' : 'GPIOE->BSRR = 1u << (1+16);',
+        ctl: '<span class="lab">The pin is</span>' + pick('high', [[1, 'HIGH'], [0, 'LOW']], s.high) + '<span class="lab">The LED sits between</span>' + pick('low', [[0, 'pin and 0 V'], [1, '3.3 V and pin']], s.low),
+        low: '<section><h2>Active high, active low</h2><p>An LED needs a difference between its two ends. A pin controls only one end. The other one is fixed, and the person who designed the board chose it.</p><ul><li><b>Active high:</b> the other end is at 0 V. HIGH means on.</li><li><b>Active low:</b> the other end is at 3.3 V. LOW means on.</li></ul><p>The picture leaves out the resistor that limits the current.</p></section><section><h2>On your board</h2><p>Both LEDs of the STM32H735G-DK are active low. So “LED on” and “pin HIGH” are opposites in the exercise. It’s good to put that in one function, and nowhere else.</p></section>' }),
+      on: { low(s, v) { s.low = v; }, high(s, v) { s.high = v; } } },
+
+    { id: 'tick', name: 'Tick',
+      init: () => ({ load: 7, val: 0, clocks: 0, ticks: 0, run: false }),
+      view(s) {
+        const zero = s.clocks > 0 && s.val === 0, n = s.load + 1, from = Math.max(0, (Math.floor((s.clocks - 1) / n) - 1) * n), all = [...Array(3).keys()].map(k => from + (k + 1) * n);
+        return { pic: ring({ cells: Array(n).fill(''), marks: [{ name: 'VAL', kind: 'write', at: s.val }], hit: zero ? { 0: 'write' } : {}, mid: String(s.ticks), sub: s.ticks === 1 ? 'tick' : 'ticks' }),
+          say: !s.clocks ? 'A counter in the CPU, called SysTick. It’s at 0 and about to start. Tap “One clock” until it’s back at 0.'
+            : zero ? `VAL reached 0. The chip stops the main loop, calls SysTick_Handler, and goes back. That’s tick ${s.ticks}.`
+            : s.val === s.load ? `After 0 comes LOAD, so the counter starts again at ${s.load}.` : `VAL is ${s.val}. The counter counts by itself: your program does nothing for it.`,
+          line: zero ? 'void SysTick_Handler(void)' : `SysTick->LOAD = ${s.load};`,
+          ctl: slider('load', 6, 11) + row(btn('one', 'One clock', 'w'), btn('play', s.run ? 'Pause' : 'Play', 'go'), btn('reset', 'Start again')),
+          sliders: { load: { value: s.load, label: `LOAD = ${s.load}: a tick every ${n} clocks` } },
+          low: `<section><h2>Who has the CPU</h2>${lanes({ from, to: from + 3 * n + 1, now: s.clocks, h: 36, rows: [{ name: 'SysTick', kind: 'write', run: all.filter(t => t <= s.clocks).map(t => [t, t + .5]) }, { name: 'main', kind: 'read', run: s.clocks ? [[from, Math.max(from + .01, s.clocks)]] : [] }], ticks: all.map(t => [t, String(t)]) })}<p>This picture fills as you tap. The numbers are clocks since the start. The time that the interrupt itself takes is left out.</p><p>An <b>interrupt</b> is a function that the hardware calls. The main loop stops wherever it is, the function runs, and the main loop goes on. SysTick’s function is called SysTick_Handler, and it must be short.</p></section>
+<section><h2>Three registers</h2><ul><li><b>LOAD:</b> where each round starts. A round is LOAD + 1 clocks, because 0 counts too. Count the slots.</li><li><b>VAL:</b> the counter. Writing to it sets it to 0, whatever you write.</li><li><b>CTRL:</b> three bits to start it: ENABLE (count), TICKINT (call the interrupt) and CLKSOURCE (count the CPU’s clock).</li></ul><p>The real numbers are bigger. The CPU runs at 64 MHz: 64 million clocks a second. For a tick every 10 ms, a round must be 640000 clocks.</p></section>` };
+      },
+      tick(s) { this.on.step(s); return s.val === 0 ? 1100 : 380; },
+      on: {
+        step(s) { s.val = s.val === 0 ? s.load : s.val - 1; s.clocks++; if (s.val === 0) s.ticks++; },
+        one(s) { s.run = false; this.step(s); }, play(s) { s.run = !s.run; },
+        load(s, v) { Object.assign(s, { load: v, val: 0, clocks: 0, ticks: 0, run: false }); }
+      } }
+  ] },
+
+  Kit.code({ lines: SRC, steps: STEPS, means, pic: codePic,
+    intro: 'A buzzer beeps for 30 ms. It runs on your laptop, with a pretend chip. Run it, or tap a line.',
+    low: `<section><h2>What’s pretended?</h2><p>The register names and bits are ST’s, and this code also compiles for the real chip. But the laptop has no registers. <code>example.h</code> replaces them with plain variables, and <code>__WFI()</code> lets 10 ms of pretend time go by and then calls the interrupt.</p><p>The buzzer is part of the story too, not of your board. After a reset, MODER is 0xFFFFFFFF: all 16 pins analog. The picture shows only the lowest 8 bits.</p></section>
+<section><h2>The program prints</h2>${prog(['  0 ms  PE1 LOW', '  0 ms  PE1 HIGH', ' 30 ms  PE1 LOW', 'beep done'])}<p>The first three lines come from the pretend chip, whenever a pin changes. PE1 is short for port E, pin 1.</p></section>
+<section><h2>Switch on first, then count</h2><p><code>beep</code> has two lines, and a tick can come between them. Swap them and call <code>beep(1)</code>: the tick counts 1 down to 0 and switches the buzzer off. Then <code>beep</code> switches it on, and nothing ever switches it off again.</p><p>In the order you see here, that can’t happen. This small version still expects that one beep is over before the next one starts.</p><p>Also, the counter doesn’t wait for you. If you start a beep in the middle of a round, 3 ticks last between 20 and 30 ms.</p></section>
+<section><h2>Play with it on the laptop</h2><p>This is <code>example.c</code> in <code>stm32/01-blinky</code>. Run it there with <code>make example</code>, then change it:</p>
+<details><summary>Set LOAD to 64000u - 1u. How long is the beep?</summary><p>3 ms. A round is now 64000 clocks, or 1 ms, and the beep still lasts 3 rounds.</p></details>
+<details><summary>Delete the two lines that switch on the clock. What does it print?</summary><p>Only “beep done”. The port ignores every write, so no pin ever changes. The rest of the program doesn’t notice.</p></details>
+<details><summary>Delete the line with TICKINT. What happens?</summary><p>“asleep forever: SysTick isn’t running”. The pretend chip tells you. On the real chip, the timer counts but calls nothing. The CPU sleeps, the buzzer stays on, and you get no message.</p></details></section>` }),
+
+  { id: 'break-it', name: 'Break it', steps: [
+    { id: 'clock', name: 'Clock',
+      init: () => ({ on: 0 }),
+      view: s => ({ pic: fit(bits({ fields: PINS, rows: [{ name: 'you write', v: 0xF7 }, { name: 'you read back', v: s.on ? 0xF7 : 0xFF, broken: s.on ? 0 : 0x08, changed: s.on ? 0x08 : 0 }] }) + out(s.on ? 'pin 1: HIGH' : 'pin 1: not driven', s.on ? 'on' : 'broken')),
+        say: s.on ? 'With the clock on, the write arrives. Pin 1 is an output, and then BSRR can make it HIGH.' : 'The port has no clock, so it ignores the write. MODER is still what it was after the reset. No error, no crash, no beep.',
+        line: s.on ? 'RCC->AHB4ENR |=\n    RCC_AHB4ENR_GPIOEEN;\nGPIOE->MODER = m;' : 'GPIOE->MODER = m;\n \n ',
+        ctl: '<span class="lab">The line that switches on the clock</span>' + pick('on', [[0, 'Forgotten'], [1, 'There']], s.on),
+        low: '<section><h2>What you’d notice</h2><p>Nothing happens at all. The program runs on, the code for the pin looks right, and you check it five times. The missing line is somewhere else.</p><p>So when a part of the chip seems dead, <b>read a register back</b> first. If it doesn’t hold what you just wrote, think of its clock. The checks of the exercise do this too.</p></section><section><h2>The wrong port</h2><p>A classic: you copy code from port E to another port and change the name in three places. The fourth place, the bit in RCC, still says E.</p></section>' }),
+      on: { on(s, v) { s.on = v; } } },
+
+    { id: 'moder', name: 'MODER',
+      init: () => ({ bad: 1 }),
+      view(s) {
+        const before = 0b10011111, after = s.bad ? 4 : before & ~0x0C | 4;
+        return { pic: fit(bits({ fields: PINS, rows: [{ name: 'MODER before', v: before }, { name: 'MODER after', v: after, broken: s.bad ? (before ^ after) & ~0x0C : 0, changed: (before ^ after) & 0x0C }] }) + table('what the pins are now', [3, 2, 1, 0].map(p => [`pin ${p}` + ['', '', ' (LED)', ' (serial port)'][p === 1 ? 0 : p], MODES[after >> p * 2 & 3], 0]))),
+          say: s.bad ? 'Pin 1 is an output, as you wanted. But = replaces the whole register, so every other pin of the port became 00: an input.' : 'Clear two bits, set two bits, write once. Pin 1 is an output, and its neighbours keep their mode.',
+          line: s.bad ? 'GPIOE->MODER = 1u << (1*2);\n \n \n ' : 'm = GPIOE->MODER;\nm &= ~(3u << (1*2));\nm |= 1u << (1*2);\nGPIOE->MODER = m;',
+          ctl: '<span class="lab">How do you write MODER?</span>' + pick('bad', [[1, 'Plain ='], [0, 'Change a copy']], s.bad),
+          low: '<section><h2>What you’d notice</h2><p>In this story, pin 3 belongs to the serial port and pin 2 to an LED. Your buzzer works. But the serial port goes silent, and the LED too, and you never touched them.</p><p>It depends on the order as well. If the buzzer is set up first and the others after it, all is fine. Then someone moves a line.</p></section><section><h2>All 16 pins</h2><p>The picture shows 4 of the 16 pins. The real register has 32 bits, and one plain = changes all of them.</p><p>On some ports, the debugger’s own pins are among them. Switch those off, and <code>make flash</code> stops working. The README of the STM32 track says how to get out of that.</p></section>' };
+      },
+      on: { bad(s, v) { s.bad = v; } } },
+
+    { id: 'load', name: 'LOAD',
+      init: () => ({ load: 8000, days: 1 }),
+      view(s) {
+        const n = s.load === 8000 ? 9 : 8, b = behind(s.days, s.load), ok = b === 0;
+        return { pic: fit(lanes({ to: 46, h: 40, rows: [{ name: 'should be' }, { name: 'is' }], marks: [1, 2, 3, 4].flatMap(k => [{ row: 0, at: k * 8, text: 'tick' }, { row: 1, at: k * n, text: 'tick', kind: 'write' }]), ticks: [[0, '0'], ...[1, 2, 3, 4].map(k => [k * 8, String(k * 8)])] })
+            + `<p class="lab" style="margin:0">The same with small numbers: 8 clocks per tick, and LOAD = ${n - 1}</p>` + table('a clock that counts the ticks', [['real time', clockAt(s.days * DAY)], ['it says', clockAt(s.days * DAY - b), !ok]])),
+          say: ok ? 'From 7999 down to 0 is 8000 clocks: exactly 1 ms at 8 MHz. The ticks stay in step.' : `From 8000 down to 0 is 8001 clocks, one too many. After ${s.days} day${s.days > 1 ? 's' : ''}, the clock is ${b < 60 ? b.toFixed(1) + ' seconds' : (b / 60).toFixed(1) + ' minutes'} behind.`,
+          line: `SysTick->LOAD = ${s.load};`,
+          ctl: slider('days', 1, 30) + pick('load', [[8000, 'LOAD = 8000'], [7999, 'LOAD = 7999']], s.load), sliders: { days: { value: s.days, label: `After ${s.days} day${s.days > 1 ? 's' : ''}` } },
+          low: '<section><h2>What you’d notice</h2><p>Nothing, for a long time. Here the chip runs at 8 MHz and should tick every 1 ms, and each tick is 0.0125% too long. No test of a few seconds will see that. A customer sees it after a month, when the display is more than 5 minutes behind.</p></section><section><h2>Why minus 1</h2><p>LOAD isn’t the number of clocks. It’s the first number of the countdown, and the 0 at the end takes a clock too. Try it with the ring in “See it”: LOAD = 7 gives 8 slots.</p><p>A real crystal or oscillator is never perfect either, so a clock that must be right for months needs more than this. But that’s no reason to add your own error.</p></section>' };
+      },
+      on: { load(s, v) { s.load = v; }, days(s, v) { s.days = v; } } },
+
+    { id: 'volatile', name: 'volatile',
+      init: () => loop0('no'),
+      view(s) {
+        const stuck = s.vol === 'no' && s.left === 0 && s.r3 > 0;
+        return { pic: fit(prog(LOOP[s.vol], s.last < 3 ? s.last : -1) + table('memory, changed by the tick', [['left', s.left]]) + table('inside the CPU', [['r3', s.r3 ?? '–']]) + out(s.pc === 3 ? 'the loop is over' : stuck ? 'waits forever' : 'waiting', s.pc === 3 ? 'on' : stuck ? 'broken' : 'off')),
+          say: s.say, line: (s.vol === 'yes' ? 'volatile ' : '') + 'uint32_t left;\nwhile (left > 0u) { }',
+          ctl: pick('vol', [['no', 'No volatile'], ['yes', 'volatile']], s.vol) + row(btn('one', 'Next instruction', 'go', { off: s.pc === 3 }), btn('hit', 'Tick', 'w', { off: s.left === 0 || s.pc === 3 })),
+          low: `<section><h2>What the compiler does</h2><p>The picture shows what gcc makes of this loop with <code>-O1</code>, the setting of this exercise. Only the way it writes the address of <code>left</code> is shortened.</p><p>The compiler looks at your loop. Nothing in it changes <code>left</code>, so one load is enough, and the loop gets faster. It can’t know about the interrupt.</p><p><code>volatile</code> says: something else may change this. Then every read in your code becomes a real load, inside the loop.</p></section><section><h2>What you’d notice</h2><p>The program hangs, but only sometimes, because the bug can hide:</p><ul><li>With <code>-O0</code> (no optimising) the compiler loads the variable every time. So it works in a debug build, and hangs in the release.</li><li>With <code>__WFI()</code> in the loop, as in the example, it works too: ARM’s definition of __WFI tells the compiler that memory may have changed.</li></ul><p>Don’t count on luck. A variable that an interrupt changes gets <code>volatile</code>.</p><p>This was compiled with the exercise’s compiler and run on an emulated Cortex-M7: with volatile the loop ended, without it it never did.</p></section>` };
+      },
+      on: {
+        vol: (s, v) => Object.assign(s, loop0(v)), one: instruction,
+        hit(s) { s.left--; s.last = -1; s.say = `The interrupt runs: left is now ${s.left} in memory.` + (s.r3 === null ? '' : ` r3 still holds ${s.r3}. Go on with the instructions.`); }
+      } }
+  ] },
+
+  { id: 'at-work', name: 'At work', steps: [
+    { id: 'display', name: 'A display',
+      init: () => ({ n: 3, low: 0, run: false }),
+      view(s) {
+        const { set, clear } = forDigit(s.n, s.low), value = (clear << 16 | set) >>> 0;
+        return { pic: fit(digit(s.n) + bits({ fields: [['–', 1, 1], ...[...NAMES].reverse().map(c => [c, 1])], rows: [{ name: SET, v: set }, { name: RESET, v: clear }] }), 326),
+          say: `A kitchen timer shows ${s.n}. One write sets ${count(set)} HIGH and ${count(clear)} LOW, all at the same moment.` + (s.low ? ' A LOW pin lights its segment.' : ' A HIGH pin lights its segment.'),
+          line: `GPIOE->BSRR = ${hex(value, 8)};`,
+          ctl: slider('n', 0, 9) + pick('low', [[0, 'Active high'], [1, 'Active low']], s.low) + row(btn('play', s.run ? 'Pause' : 'Count down', 'go')),
+          sliders: { n: { value: s.n, label: `Digit: ${s.n}` } },
+          low: `<section><h2>Seven pins, one write</h2><p>The segments a to g are on pins 0 to 6. Every digit is a pattern of seven bits. The 1s of the pattern go into the lower half of BSRR, and its 0s go into the upper half, as 1s:</p>${prog(['uint32_t on = DIGITS[n];', 'uint32_t off = ~on & 0x7Fu;', 'GPIOE->BSRR = on | (off << 16);'])}<p>Bit 7 stays 0 in both halves, so pin 7 keeps its level. It may belong to something else.</p></section><section><h2>And the tick?</h2><p>The timer interrupt counts 100 ticks of 10 ms, and then takes 1 off the number. The main loop shows the new digit. Neither has to wait for the other.</p><p>Switch to active low and compare the two rows. They swap places, and nothing else in the program changes.</p></section>` };
+      },
+      tick(s) { s.n = (s.n + 9) % 10; return 1000; },
+      on: { n(s, v) { s.n = v; }, low(s, v) { s.low = v; }, play(s) { s.run = !s.run; } } },
+
+    { id: 'speed', name: 'Another CPU clock',
+      init: () => ({ mhz: 16, follow: 0 }),
+      view(s) {
+        const load = (s.follow ? s.mhz * 10000 : 640000) - 1, t = tickMs(s.mhz, load), len = 3 * t, ok = len === 30;
+        return { pic: fit(lanes({ to: 250, h: 40, rows: [{ name: 'wanted', run: [[0, 30]] }, { name: 'pin 1', [ok ? 'run' : 'broken']: [[0, len, len > 60 ? 'HIGH' : '']] }], marks: [1, 2, 3].map(k => ({ row: 1, at: k * t, text: '', kind: 'write' })), ticks: [[0, '0'], [100, '100'], [200, '200 ms']] })
+            + table('SysTick', [['LOAD', load], ['one round', `${load + 1} clocks`], ['one tick', say2(t) + ' ms', !ok], ['beep of 3 ticks', say2(len) + ' ms', !ok]])),
+          say: ok ? s.mhz === 64 && !s.follow ? 'At 64 MHz, 640000 clocks are 10 ms. This is the example: a beep of 30 ms.' : `LOAD was calculated from the clock: ${s.mhz * 10000} clocks at ${s.mhz} MHz are 10 ms again.`
+            : `The CPU now runs at ${s.mhz} MHz, but LOAD still belongs to 64 MHz. A tick takes ${say2(t)} ms, so the beep lasts ${say2(len)} ms.`,
+          line: s.follow ? 'SysTick->LOAD =\n    CPU_HZ / 100u - 1u;' : 'SysTick->LOAD =\n    640000u - 1u;',
+          ctl: '<span class="lab">The CPU runs at</span>' + pick('mhz', [[8, '8'], [16, '16'], [64, '64'], [192, '192 MHz']], s.mhz) + '<span class="lab">LOAD is</span>' + pick('follow', [[0, 'a fixed number'], [1, 'calculated']], s.follow),
+          low: '<section><h2>Why change the clock?</h2><p>A battery device often runs slowly to save power, and speeds up when there’s work to do. SysTick counts CPU clocks, not milliseconds. So every time the clock changes, somebody must set LOAD again.</p><p>If they forget, <b>every</b> time in the program is wrong by the same factor: beeps, blinking, timeouts. That’s how you recognise it.</p></section><section><h2>It nearly happened in this kit</h2><p>When you start a program from the debugger, it can leave the CPU at 192 MHz: ticks three times too fast. That’s why <code>common/system.c</code> sets the clock back to 64 MHz before your main runs.</p></section><section><h2>How big can LOAD be?</h2><p>The counter has 24 bits, and extra bits are simply dropped. A slow tick on a fast CPU may not fit. “Check yourself” in the README asks you for the limit.</p></section>' };
+      },
+      on: { mhz(s, v) { s.mhz = v; }, follow(s, v) { s.follow = v; } } }
+  ] },
+
+  { id: 'your-turn', name: 'Your turn', steps: [
+    Kit.quiz({
+        ask() {
+          const kind = rnd(6), v = rnd(256), p = rnd(4);
+          if (kind === 0) return { kind, v, p, ans: v >> p * 2 & 3, choices: MODES.map((m, i) => [i, m]), text: `Which mode does pin ${p} have?` };
+          if (kind === 1) return { kind, v, p, start: v, ans: v & ~(3 << p * 2) | 1 << p * 2, text: `Make pin ${p} an output. Tap the bits of MODER that must change, then check.` };
+          if (kind === 2) { const a = rnd(8), b = (a + 1 + rnd(7)) % 8; return { kind, v, a, b, start: v, ans: bsrr(v, 1 << a, 1 << b), line: `GPIOE->BSRR = 1u << ${a}\n    | 1u << (${b}+16);`, text: 'What are the levels of the pins afterwards? 1 is HIGH. Tap the bits, then check.' }; }
+          if (kind === 3) { const low = rnd(2) === 1, high = rnd(2) === 1; return { kind, low, high, ans: low !== high ? 'on' : 'off', choices: [['on', 'On'], ['off', 'Off']], text: `This LED is ${low ? 'active low' : 'active high'}, and the pin is ${high ? 'HIGH' : 'LOW'}. Is the LED on?` }; }
+          if (kind === 4) { const mhz = [8, 12, 16, 48][rnd(4)], ms = [1, 2, 5, 10][rnd(4)], n = mhz * 1000 * ms; return { kind, mhz, ms, n, ans: n - 1, choices: [n - 1, n, n + 1].map(x => [x, x]), text: `The CPU runs at ${mhz} MHz, so 1 ms is ${mhz * 1000} clocks. Which LOAD gives a tick every ${ms} ms?` }; }
+          const n = rnd(ORDERS.length); return { kind, n, ans: ORDERS[n][1], choices: [['yes', 'Yes'], ['no', 'No']], text: 'The chip has just come out of a reset, and runs these lines. Is pin 1 HIGH at the end?' };
+        },
+        pic: (q, z) => `<div style="width:100%;min-height:296px;display:grid;place-items:center">${quizPic(q, z)}</div>`,
+        why(q) {
+          return [() => `pin ${q.p} has bits ${q.p * 2 + 1} and ${q.p * 2}. They’re ${bin(q.ans, 2)}, and that’s ${MODES[q.ans]}.`,
+            () => `pin ${q.p} has bits ${q.p * 2 + 1} and ${q.p * 2}. They must be 01, and the other bits must stay.`,
+            () => `bit ${q.a} makes pin ${q.a} HIGH, and bit ${q.b + 16} makes pin ${q.b} LOW. The other pins stay.`,
+            () => q.low ? `active low means on when the pin is LOW. The pin is ${q.high ? 'HIGH' : 'LOW'}, so it’s ${q.ans}.` : `active high means on when the pin is HIGH. The pin is ${q.high ? 'HIGH' : 'LOW'}, so it’s ${q.ans}.`,
+            () => `a round must be ${q.n} clocks. The countdown includes 0, so it starts at ${q.ans}.`,
+            () => ORDERS[q.n][2]][q.kind]();
+        },
+        ready: '<p>Then go to “Write it”, above.</p></section><section><h2>The modes again</h2><ul class="mono"><li>00 = input</li><li>01 = output</li><li>10 = alternate</li><li>11 = analog</li></ul><p>Pin n has bits 2n + 1 and 2n of MODER. In BSRR, bit n makes it HIGH and bit n + 16 makes it LOW.</p>'
+      }),
+    Kit.write({ tasks: TASKS,
+      run: [['On the laptop, terminal 1', ['picocom -b 115200 /dev/ttyACM0']], ['Terminal 2', ['cd ~/microzed-linux/practice', 'cd stm32/01-blinky', 'make flash']]],
+      intro: 'Write your code in <code>exercise.c</code>. <code>make flash</code> builds it and writes it to the board. The board then checks your functions, and prints PASS or FAIL in terminal 1. Leave that terminal open. Before the first time, do the one-time setup in <code>practice/stm32/README.md</code>.',
+      low: `<section><h2>What’s different from the example</h2><ul><li>This one runs on the <b>real chip</b>, with ST’s header instead of the pretend one.</li><li>It’s port <b>C</b>, with <b>two</b> LEDs, and they’re <b>active low</b>. The example’s buzzer was active high, so it was silent at the start without any help. What about an active low LED?</li><li>The tick is <b>1 ms</b> instead of 10 ms, and it counts up, for ever.</li><li>The last three functions are kata 06, with your own tick instead of HAL_GetTick.</li></ul></section><section><h2>New in the header</h2><ul><li><code>led_t</code> is an <b>enum</b>: a type with a fixed list of values, here LED_GREEN and LED_RED. The pin numbers are in <code>board.h</code>.</li><li><code>extern</code> says that g_tick_ms exists in another file. The self-check changes it, to test the wrap without waiting 49.7 days.</li></ul><h2>No PASS lines at all?</h2><p>Then look at the setup first: is picocom open on the right port, and did <code>make flash</code> end without an error? Press the black RESET button to run the checks again.</p></section>` })
+  ] }
+] });
+function count(m) { const n = [...bin(m, 8)].filter(c => c === '1').length; return `${n || 'no'} pin${n === 1 ? '' : 's'}`; }
+}
+</script>
+</body>
+</html>

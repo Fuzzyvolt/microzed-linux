@@ -1,5 +1,7 @@
 # Project 01: blinky, from registers up
 
+**Start here:** [`visual/gpio-tick.html`](../../visual/gpio-tick.html). One page with the picture, the example program explained line by line, practice questions, and hints for writing it yourself. Open it in a browser, on the laptop or the phone.
+
 The "hello world" of microcontrollers, without any library: turn the clock of a GPIO port on, make two pins outputs, drive them, and count milliseconds with the core's SysTick timer. Katas 05 (register fields), 06 (wrap-safe timing) and 14 (startup) on a real chip.
 
 ```
@@ -21,7 +23,7 @@ Do the one-time setup in the [track README](../README.md): tools, `dialout` grou
 ## What to write
 In `exercise.c`: `led_init`, `led_set`, `led_toggle`, `SysTick_Handler`, `tick_init`, `tick_ms`, `tick_wait_ms`, `every_init` and `every_due`. The registers and the timing picture are in `blinky.h`.
 
-Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
+Stuck? The page has a hint for each function, then the steps: "Your turn", then "Write it".
 
 ## Run
 
@@ -57,6 +59,10 @@ Now blinking the green LED at 1 Hz. Red stays on if a check failed.
 ```
 
 Press RESET on the board to run the checks again.
+
+## What was tested
+- `exercise.c` (the starter) and `solution.c` compile with `arm-none-eabi-gcc` 13.2 without warnings. **Neither has run on the board yet.**
+- `example.c` (the program on the page) runs on the laptop with `make example`: `example.h` is a pretend chip, with plain variables for the registers. The same `example.c` also compiles against ST's header, and its SysTick part ran on an emulated Cortex-M7 (QEMU). The port has only been pretended.
 
 ## How the checks work
 - The LED checks read `MODER` and `ODR` back after each of your calls.

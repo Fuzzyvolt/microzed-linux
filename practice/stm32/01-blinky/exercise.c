@@ -6,7 +6,7 @@
  * example RCC_AHB4ENR_GPIOCEN or SysTick_CTRL_ENABLE_Msk. In VSCodium with
  * clangd, Ctrl+click a name to see its definition.
  *
- * Stuck? HINTS.md: a nudge for each part, then the steps.
+ * Stuck? Hints for each function: practice/visual/gpio-tick.html, "Your turn".
  */
 #include "blinky.h"
 
