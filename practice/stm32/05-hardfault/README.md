@@ -1,5 +1,7 @@
 # Project 05: HardFault, or what to do when it crashes
 
+**Start here:** [`visual/hardfault.html`](../../visual/hardfault.html). One page with the picture, the example program explained line by line, practice questions, and hints for writing it yourself. Open it in a browser, on the laptop or the phone.
+
 On Linux a bad pointer gives you "Segmentation fault" and a core dump. On a microcontroller you get nothing: the board just stops. Unless you write a fault handler that says what happened and where. This is kata 13 (bug hunting) and kata 14 (the stack) on the chip.
 
 ```
@@ -25,7 +27,9 @@ In `exercise.c`:
 - `fault_name`: turn the CFSR bits into a name, in the order given in `hardfault.h`.
 - `fault_print`: the report on the UART. Its layout is up to you.
 
-Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
+Stuck? The page has a hint for each function, then the steps: "Your turn", then "Write it".
+
+`example.c` is the page's example, a tiny profiler that reads the same 8 words. Run it on the laptop with `make example`: `example.h` plays the chip.
 
 ## Run
 
@@ -98,6 +102,12 @@ On Linux, address 0 is unmapped and `*NULL = x` crashes. On this chip, address 0
 3. What happens if the stack overflows and the CPU can't even push the 8-word frame? Which bit would you see in CFSR? (Project 06.)
 4. In a product, what should the handler do after the report? Ideas: save the report in RAM that survives a reset (`.noinit`), then `NVIC_SystemReset()`, and print it at the next boot.
 5. Why is `lr` odd (bit 0 set) in the report?
+
+## What was tested
+**Nothing here has run on the board yet.** What was done instead, with `arm-none-eabi-gcc` 13.2 and QEMU 8.2's emulated Cortex-M7:
+- `main.c`, `faults.c` and `common/startup.c` ran on the emulator with a complete `exercise.c` (written from the header, not the model solution) and a stand-in for the LEDs and the serial port. All 31 checks passed, and menu 1 to 4 stopped in the handler. Menu 5 and 6 weren't tried. The model solution wasn't run.
+- `example.c` ran on the laptop, compiles without warnings against ST's header, and ran on the emulator too.
+- Not tried: `make flash`, openocd, gdb on the real chip, and an imprecise BusFault (the emulator reported a bad write as precise too).
 
 ## References
 - PM0253 (Cortex-M7 programming manual): "Fault handling", "Configurable fault status register", "HardFault status register", "Exception entry and return".

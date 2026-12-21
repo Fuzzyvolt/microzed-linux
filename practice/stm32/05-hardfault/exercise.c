@@ -2,7 +2,7 @@
  * Project 05 - a HardFault report.
  * Your code goes here. Read hardfault.h and README.md first.
  *
- * Stuck? HINTS.md: a nudge for each part, then the steps.
+ * Stuck? Hints for each function: practice/visual/hardfault.html, "Your turn".
  */
 #include "hardfault.h"
 
