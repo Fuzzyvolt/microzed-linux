@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bug hunt playground</title>
+<meta name="claude:search" content="An interactive lesson on finding bugs with tools in embedded C: gdb breakpoints, stepping and watchpoints, strace, valgrind and addr2line. You tap gdb commands and see the real output beside a picture of memory, run a complete C program with a bug line by line, see why moving a field or trusting printf misleads you, pick the right tool for a sick device, and practise reading backtraces. Dark grey page with a row of memory slots and a terminal.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Mono:wght@500;700&family=Red+Hat+Text:wght@400;600&display=swap">
+<link rel="stylesheet" href="kit.css">
+<style>
+/* A terminal: long lines wrap, and it stays scrolled to the newest line. Only kit colours. */
+.say{min-height:5.6em}
+.scene{width:100%;align-self:start}
+.term{background:var(--cell);border-radius:8px;width:100%;height:190px;overflow-y:auto;display:flex;flex-direction:column-reverse;padding:8px 0}
+.term.top{flex-direction:column}
+.term pre{margin:0 0 auto;font-size:13px;line-height:1.55;tab-size:4}
+.term span{display:block;padding:0 10px;white-space:pre-wrap;overflow-wrap:anywhere;min-height:1.55em}
+.term .cmd{font-weight:700}
+.term .now{background:var(--ink);color:var(--bg)}
+.scene .prog{background:var(--cell);margin-bottom:8px}
+</style>
+</head>
+<body>
+<header class="in"><h1>Bug hunt</h1><p>Goes with C kata 13</p></header>
+<nav class="in" id="nav" aria-label="Parts of the lesson"></nav>
+<main class="in" id="main"></main>
+<script src="kit.js"></script>
+<script>
+{
+const { cells, prog, vars: table, btn, row, rnd, esc, colour } = Kit;
+
+/* ---------- the program ---------- */
+/* Exactly example.c in c-katas/13-bug-hunt. Change both together, then record the gdb output again. */
+const SRC = String.raw`#include <stdio.h>
+
+typedef struct {
+    int samples[4];
+    int limit;
+} sensor_t;
+
+void clear_samples(sensor_t *s)
+{
+    for (int i = 0; i <= 4; i++) {
+        s->samples[i] = 0;
+    }
+}
+
+int find_max(const sensor_t *s)
+{
+    int max = s->samples[0];
+    for (int i = 1; i < 4; i++) {
+        if (s->samples[i] > max) {
+            max = s->samples[i];
+        }
+    }
+    return max;
+}
+
+int main(void)
+{
+    sensor_t sensor;
+    int max;
+
+    sensor.limit = 100;
+    clear_samples(&sensor);
+    sensor.samples[0] = 20;
+    sensor.samples[1] = 35;
+
+    max = find_max(&sensor);
+    printf("max %d\n", max);
+    if (max > sensor.limit) {
+        printf("ALARM!\n");
+    } else {
+        printf("all good\n");
+    }
+    return 0;
+}`.split('\n');
+const FIRST = 6;                                   /* the line number of SRC[0] in example.c */
+const at = (text, from = 0) => SRC.findIndex((l, i) => i >= from && l.includes(text));
+const src = n => SRC[n - FIRST];
+
+/* ---------- the terminal ---------- */
+/* out: lines of text. A line that starts with (gdb) or $ is something you typed. mark: text to highlight. */
+const term = (out, { mark = [], top = false, h } = {}) => `<div class="term ${top ? 'top' : ''}" ${h ? `style="height:${h}px"` : ''}><pre>${out.map(l => {
+  const m = l.match(/^(\d+\t)(.*)$/), hit = mark.some(t => l.includes(t));
+  return `<span class="${/^(\(gdb\)|\$) /.test(l) ? 'cmd' : ''} ${hit ? 'now' : ''}">${m ? m[1] + colour(m[2]) : esc(l)}</span>`;
+}).join('')}</pre></div>`;
+
+/* ---------- a gdb session: every text below was recorded from the real gdb ---------- */
+/* … marks what was left out. */
+const P = 'print sensor.limit', NOSYM = n => `No symbol "${n}" in current context.`, NOTRUN = 'The program is not being run.';
+const STOPS = [32, 36, 37, 38, 39, 41, 42, 43, 44, 48, 49], PRINTED = { 43: 'max 35', 48: 'ALARM!' };
+const LEFTOVER = -18576, ENDED = ['max 35', 'ALARM!', "[Inferior 1 (process 26606) exited normally]"];
+const HIT = ["Continuing.", "", "Hardware watchpoint 2: -location sensor.limit", "", "Old value = 100", "New value = 0", "clear_samples (s=0x7fffffffb670) at example.c:15", "15\t    for (int i = 0; i <= 4; i++) {"], BT = ["#0  clear_samples (s=0x7fffffffb670) at example.c:15", "#1  0x0000000000401227 in main () at example.c:37"], LATER = ["Continuing.", "max 35", "ALARM!", "", "Hardware watchpoint 2: -location sensor.limit", "", "Old value = 0", "New value = -18800", "0x00007ffff7c47915 in __run_exit_handlers (…) at ./stdlib/exit.c:40", "…"];
+const limitAt = i => i < 2 ? LEFTOVER : i === 2 ? 100 : 0;
+/* What memory looks like when the program is stopped before line STOPS[i]. ? is a leftover. */
+const memAt = i => i < 0 ? { c: ['', '', '', ''], l: '' } : i < 3 ? { c: ['?', '?', '?', '?'], l: i < 2 ? '?' : 100 } : { c: [i > 3 ? 20 : 0, i > 4 ? 35 : 0, 0, 0], l: 0 };
+const row5 = m => cells({ cells: m.c, extra: { text: m.l, name: 'limit', broken: m.l === 0 } });
+const type = (s, c, ...out) => s.log.push('(gdb) ' + c, ...out);
+const show = (s, v) => type(s, s.cmd, `$${++s.n} = ${v}`);
+
+const NEXT = {
+  36: 'gdb went past the opening brace. Line 36 comes next. It hasn’t run yet.',
+  37: 'Line 36 ran, so limit is 100. Line 37 calls clear_samples, and next will run that whole call in one go.',
+  38: 'The whole call ran, and gdb waits before line 38. The samples are 0, as they should be. Now print the limit again.',
+  39: 'Line 38 ran: 20 is in slot 0.', 41: 'Line 39 ran: 35 is in slot 1.',
+  42: 'find_max is done. It found 35, and that’s right.', 43: 'The program printed “max 35”. The next line compares it with the limit.',
+  44: '35 is above limit, because limit is 0. So the alarm is next.', 48: 'There it is: the program printed ALARM!',
+  49: 'main is done. You know which call changed limit. For the exact line, go to “Stop on a change”, above.'
+};
+const step = {
+  init: () => ({ log: [], n: 0, bp: false, pos: -1, say: 'The highest sample is 35 and the limit is 100, but the program prints ALARM! Set a breakpoint first: the place where gdb must stop.' }),
+  view(s) {
+    const live = s.pos >= 0, over = s.pos === STOPS.length - 1;
+    return { pic: `<div class="scene">${row5(memAt(s.pos))}${term(s.log.length ? s.log : ['(gdb) '])}</div>`, say: s.say,
+      line: s.pos > 0 ? src(STOPS[s.pos - 1]).trim() : live ? 'int main(void)' : '// main is not running',
+      ctl: row(btn('brk', 'break main', s.bp ? '' : 'go', { off: s.bp }), btn('go', 'run', s.bp && !live ? 'go' : '', { off: live }), btn('next', 'next', live && !over ? 'go' : '', { off: over })) + row(btn('print', P), btn('reset', 'Start again', over ? 'go' : '')),
+      low: `<section><h2>Where gdb is waiting</h2>${prog(SRC.slice(31 - FIRST).map((l, i) => `${31 + i} ${l}`), live ? STOPS[s.pos] - 31 : -1)}<p>The solid line is the one gdb shows. It has <b>not run yet</b>: it’s the next one.</p></section>
+<section><h2>The commands</h2><ul><li><code>break main</code>: stop when main starts. That’s a <b>breakpoint</b>. Short: <code>b main</code></li><li><code>run</code>: start the program. Short: <code>r</code></li><li><code>next</code>: run one line, and any call in it. Short: <code>n</code></li><li><code>step</code>: the same, but go into the call. Short: <code>s</code></li><li><code>print x</code>: show a variable. Short: <code>p x</code></li><li><code>quit</code>: leave gdb. Short: <code>q</code></li></ul>
+<p>A <b>debugger</b> such as gdb runs your program for you. You decide where it stops, and then you can look at every variable.</p></section>
+<section><h2>Is this the real gdb?</h2><p>The text was recorded from it. Where something was left out, you see …</p><p>Addresses, leftovers and process numbers will be different on your laptop. A <b>leftover</b> is whatever was in that memory before: here that’s limit, until line 36 sets it.</p></section>` };
+  },
+  on: {
+    brk(s) { s.bp = true; type(s, 'break main', "Breakpoint 1 at 0x401205: file example.c, line 32."); s.say = 'gdb will stop when main starts. It calls this breakpoint number 1. Now run the program.'; },
+    go(s) {
+      type(s, 'run', "Starting program: …/run_example", '…');
+      if (s.bp) { s.pos = 0; s.log.push('', 'Breakpoint 1, main () at example.c:32', '32\t{'); s.say = 'The program stopped at the start of main. gdb shows line 32, the line that comes next. Nothing in main has run yet.'; }
+      else { s.log.push(...ENDED); s.say = 'Nothing told gdb to stop, so the program ran to the end. Set a breakpoint, then run it again.'; }
+    },
+    next(s) {
+      if (s.pos < 0) { type(s, 'next', NOTRUN); s.say = 'next only works while the program is stopped somewhere. ' + (s.bp ? 'Run it first.' : 'Set a breakpoint, then run it.'); return; }
+      const n = STOPS[++s.pos]; type(s, 'next', ...(PRINTED[n] ? [PRINTED[n]] : []), `${n}\t${src(n)}`); s.say = NEXT[n];
+    },
+    print(s) {
+      s.cmd = P; if (s.pos < 0) { type(s, P, NOSYM('sensor')); s.say = 'A symbol is a name in your program. sensor lives inside main, and main isn’t running, so there’s nothing to show.'; return; }
+      show(s, limitAt(s.pos));
+      s.say = s.pos < 2 ? `${LEFTOVER} is a leftover from whatever used this memory before. Line 36 will set the limit, but it hasn’t run yet.`
+        : s.pos === 2 ? 'limit is 100, as it should be. So up to here all is well. Run the next line and print it again.'
+        : s.pos === 3 ? 'limit is 0! Before line 37 it was 100. Only line 37 ran, so clear_samples did it, and you haven’t read any of its code yet.'
+        : 'limit is still 0. It went wrong earlier, during line 37.';
+    }
+  }
+};
+
+/* where: before = stopped at line 37, hit = the watchpoint stopped it, later = main is over, ended = the program is over */
+const watch = {
+  init: () => ({ log: ['…', '(gdb) next', `37\t${src(37)}`], n: 0, set: false, where: 'before', cmd: '', say: 'You’re back before line 37, and limit is 100. This time, don’t run line by line. Ask gdb to watch limit, then continue.' }),
+  view(s) {
+    const w = s.where, m = w === 'before' ? memAt(2) : w === 'hit' ? { c: [0, 0, 0, 0], l: 0 } : { c: ['', '', '', ''], l: '' }, done = w === 'later';
+    return { pic: `<div class="scene">${row5(m)}${term(s.log)}</div>`, say: s.say,
+      line: { before: 'sensor.limit = 100;', hit: 's->samples[i] = 0;', later: 'return 0;', ended: 'return 0;' }[w],
+      ctl: row(btn('watch', 'watch -l sensor.limit', w === 'before' && !s.set ? 'go' : '', { off: s.set }), btn('cont', 'continue', w === 'before' && s.set ? 'go' : '', { off: done })) + row(btn('bt', 'bt', '', { off: done }), btn('i', 'print i', '', { off: done }), btn('reset', 'Start again', done || w === 'ended' ? 'go' : '')),
+      low: `<section><h2>Three more commands</h2><ul><li><code>watch -l x</code>: stop when x changes, whoever does it. That’s a <b>watchpoint</b>. The <code>-l</code> (location) means: watch this place in memory, also when the program is in another function.</li><li><code>continue</code>: run on until the next stop. Short: <code>c</code></li><li><code>bt</code>: <b>backtrace</b>. It shows which function you’re in, and who called it.</li></ul></section>
+<section><h2>How to read bt</h2><p>#0 is where the program is now. #1 called #0, #2 called #1, and so on. The last one is main.</p><p>The function names and line numbers are what you need. You can skip the long numbers: those are addresses.</p></section>
+<section><h2>Why it’s fast</h2><p>“Hardware watchpoint” means the processor itself does the watching, so the program runs at full speed. A processor can only watch a few places at once.</p><p>To start over in the real gdb, type <code>run</code> again and answer <code>y</code>.</p></section>` };
+  },
+  on: {
+    watch(s) {
+      if (s.where === 'ended') { type(s, 'watch -l sensor.limit', NOSYM('sensor')); s.say = 'Too late: main is over, so there’s no sensor to watch. Start again, and set the watchpoint before you continue.'; return; }
+      s.set = true; type(s, 'watch -l sensor.limit', 'Hardware watchpoint 2: -location sensor.limit'); s.say = 'gdb now watches the place in memory where limit is. The breakpoint was number 1, so this is number 2. Now continue.';
+    },
+    cont(s) {
+      if (s.where === 'ended') { type(s, 'continue', NOTRUN); s.say = 'The program is already over. Start again.'; }
+      else if (s.where === 'hit') { s.where = 'later'; type(s, 'continue', ...LATER); s.say = 'main is over, and other code now uses the same place in memory. gdb watches the place, not the name, so it stopped again.'; }
+      else if (s.set) { s.where = 'hit'; type(s, 'continue', ...HIT); s.say = 'Caught: limit went from 100 to 0 inside clear_samples. The write itself has just run, and gdb shows what comes next. Now try bt and print i.'; }
+      else { s.where = 'ended'; type(s, 'continue', 'Continuing.', ...ENDED); s.say = 'Nothing told gdb to stop, so the program ran to the end, bug and all. Start again, and set the watchpoint first.'; }
+    },
+    bt(s) {
+      const w = s.where; type(s, 'bt', ...(w === 'hit' ? BT : [w === 'before' ? '#0  main () at example.c:37' : 'No stack.']));
+      s.say = w === 'hit' ? 'Read it from the top: the program is in clear_samples, and main called it from line 37.' : w === 'before' ? 'You’re in main, before line 37. Nobody called main, as far as gdb shows, so there’s only one line.' : 'The program is over, so it isn’t in any function.';
+    },
+    i(s) {
+      s.cmd = 'print i'; if (s.where !== 'hit') { type(s, 'print i', NOSYM('i')); s.say = s.where === 'before' ? 'There’s no i in main. It lives in the loop inside clear_samples, and the program isn’t there yet.' : 'The program is over, so there’s no i any more.'; return; }
+      show(s, 4); s.say = 'i is 4. But the slots of samples are 0, 1, 2 and 3. Look at the picture: what sits where slot 4 would be?';
+    }
+  }
+};
+
+/* ---------- the whole example, line by line ---------- */
+const MEANS = {
+  '#include <stdio.h>': 'Gives you printf, to print text.',
+  'typedef struct {': 'A struct groups variables that belong together. typedef gives it a short name, sensor_t, on its last line.',
+  'int samples[4];': 'An array of 4 whole numbers. Its slots are 0, 1, 2 and 3.',
+  'int limit;': 'The alarm goes off above this value. The fields of a struct sit in memory in the order you write them, so limit comes right behind samples.',
+  '} sensor_t;': 'The name of the new type. You can now make variables of it.',
+  'void clear_samples(sensor_t *s)': 'void: it returns nothing. sensor_t *s: s is a pointer, the address of a sensor_t that lives somewhere else.',
+  'for (int i = 0; i <= 4; i++) {': 'A loop. i starts at 0. The loop goes on while i <= 4 is true, and i++ adds 1 after each round. How many rounds is that?',
+  's->samples[i] = 0;': 's-> means: in the struct that s points to. This puts 0 in slot i. C doesn’t check whether slot i exists.',
+  'int find_max(const sensor_t *s)': 'int: it returns a whole number. const: this function promises not to change the sensor.',
+  'int max = s->samples[0];': 'Start with slot 0 as the highest so far.',
+  'for (int i = 1; i < 4; i++) {': 'Look at the other slots. It starts at 1, because slot 0 is already in max.',
+  'if (s->samples[i] > max) {': 'Is this sample higher than the highest so far?',
+  'max = s->samples[i];': 'Then this one is the highest so far.',
+  'return max;': 'Give the answer back to main.',
+  'int main(void)': 'The program starts here.',
+  'sensor_t sensor;': 'Makes one sensor. Until someone fills it, it holds whatever was in that memory before.',
+  'int max;': 'A variable for the answer. It has no value yet. It’s not the max of find_max: each function has its own.',
+  'sensor.limit = 100;': 'A dot picks a field of the struct. This sets the alarm limit.',
+  'clear_samples(&sensor);': '& means “the address of”. The function gets the address, so it can change the real sensor.',
+  'sensor.samples[0] = 20;': 'Two made-up measurements, so that there’s something to look at. This is the first.',
+  'sensor.samples[1] = 35;': 'The second measurement, in slot 1.',
+  'max = find_max(&sensor);': 'Calls the function, and keeps its answer in max.',
+  'printf("max %d\\n", max);': 'Prints text. %d is replaced by max, and \\n starts a new line.',
+  'if (max > sensor.limit) {': 'Only a sample above the limit should set off the alarm.',
+  'printf("ALARM!\\n");': 'This runs when max is above the limit.',
+  '} else {': 'If not, the lines below run.',
+  'printf("all good\\n");': 'What you’d expect here: 35 is far below 100.',
+  'return 0;': 'Tells the computer that all went well. On a microcontroller, main never returns.'
+};
+const means = i => MEANS[SRC[i].trim()] || '';
+
+/* Runs the program once and writes down every line. */
+const STEPS = (() => {
+  const out = [], CLR = at('void clear_samples'), FIND = at('int find_max'), MAIN = at('int main');
+  const m = { c: ['?', '?', '?', '?'], l: '?' }, main = { max: '?' }; let fn = null;
+  const rec = (ln, say, chg = [], hit = {}) => out.push({ ln, say, main: !fn, chg, hit, m: { c: [...m.c], l: m.l }, mainVars: { ...main }, fn: fn && { name: fn.name, vars: { ...fn.vars } } });
+  m.l = 100; rec(at('sensor.limit = 100', MAIN), 'limit is 100. Nobody has filled the samples yet, so they’re leftovers.', ['limit']);
+  rec(at('clear_samples(&sensor)', MAIN), 'Call clear_samples, and give it the address of sensor. It should only empty the samples.');
+  fn = { name: 'clear_samples', vars: { s: '→ sensor' } };
+  for (let i = 0; i <= 5; i++) {
+    fn.vars.i = i; rec(at('for (', CLR), i === 0 ? 'The loop starts with i = 0. Is 0 <= 4? Yes.' : i < 4 ? `i is ${i}. Is ${i} <= 4? Yes, next round.` : i === 4 ? 'i is 4. Is 4 <= 4? Yes, so there’s a fifth round. How many slots were there?' : 'i is 5. Is 5 <= 4? No, so the loop is done. Back to main.', ['i']);
+    if (i < 4) { m.c[i] = 0; rec(at('s->samples[i] = 0'), `Slot ${i} is 0.`, [], { [i]: 'write' }); }
+    else if (i === 4) { m.l = 0; rec(at('s->samples[i] = 0'), 'There’s no slot 4. The 0 lands on what comes next in memory, and that’s limit. It was 100, now it’s 0. C gives no error.', ['limit']); }
+  }
+  fn = null;
+  m.c[0] = 20; rec(at('samples[0] = 20'), 'The first measurement: 20 in slot 0.', [], { 0: 'write' });
+  m.c[1] = 35; rec(at('samples[1] = 35'), 'The second: 35 in slot 1.', [], { 1: 'write' });
+  rec(at('max = find_max', MAIN), 'Call find_max to get the highest sample.');
+  fn = { name: 'find_max', vars: { s: '→ sensor', max: 20 } };
+  rec(at('int max = s->', FIND), 'Slot 0 holds 20. That’s the highest so far.', ['max'], { 0: 'read' });
+  for (let i = 1; i <= 4; i++) {
+    fn.vars.i = i; rec(at('for (', FIND), i < 4 ? `i is ${i}. Is ${i} < 4? Yes.` : 'i is 4. Is 4 < 4? No, so this loop stops in time. Compare it with the other loop.', ['i']);
+    if (i === 4) break;
+    const v = m.c[i], more = v > fn.vars.max; rec(at('if (s->samples', FIND), `Slot ${i} holds ${v}. Is ${v} above ${fn.vars.max}? ${more ? 'Yes.' : 'No.'}`, [], { [i]: 'read' });
+    if (more) { fn.vars.max = v; rec(at('max = s->samples[i]', FIND), `Now ${v} is the highest so far.`, ['max'], { [i]: 'read' }); }
+  }
+  rec(at('return max'), 'The answer is 35, and that’s right. This function has no bug.');
+  fn = null; main.max = 35;
+  rec(at('printf("max'), 'max in main is 35 now, and this prints “max 35”.', ['max']);
+  rec(at('if (max > sensor.limit)'), 'Is 35 above limit? limit is 0, so yes. This is where you notice the bug, long after it happened.');
+  rec(at('printf("ALARM'), 'It prints “ALARM!”. The line that prints it is fine, and so is the line that compares.');
+  rec(at('return 0;', MAIN), 'The end. The bug was in clear_samples, and the symptom in main.');
+  return out;
+})();
+const codePic = (p, start) => {
+  const m = start ? memAt(-1) : p.m, c = n => !start && p.chg.includes(n), out = !start && p.fn?.name === 'clear_samples' && p.fn.vars.i === 4;
+  const i = start || !p.fn ? null : p.fn.vars.i, show = o => Object.entries(o).map(([n, v]) => [n, v, c(n)]);
+  return `<div class="split">${cells({ cells: m.c, hit: start ? {} : p.hit, marks: i >= 0 && i < 4 && i !== null ? [{ name: 'i', kind: p.fn.name === 'find_max' ? 'read' : 'write', at: i }] : [], extra: { text: m.l, name: out ? 'limit ← i' : 'limit', broken: m.l === 0 } })}`
+    + (start ? '' : (p.fn ? table(p.fn.name, show(p.fn.vars)) : table('main', show(p.mainVars))) + table('sensor', [['limit', m.l, c('limit')]])) + '</div>';
+};
+
+/* ---------- break it: move a field ---------- */
+/* slots: [[name, value, class]], in the order of the struct, as they are at the end. */
+const LAYOUT = { last: 'Behind samples', first: 'In front', gain: 'In front, and gain behind' };
+const slots = list => `<div class="cells" style="grid-template-columns:repeat(${list.length},minmax(0,1fr))">${list.map(x => `<div class="${x[2]}">${x[1]}</div>`).join('')}${list.map(x => `<span>${x[0]}</span>`).join('')}</div>`;
+function moved(s) {
+  const bad = s.op === '<=', S4 = [20, 35, 0, 0].map((v, i) => [i, v, 'on']), after = (n, v) => [n, bad ? 0 : v, bad ? 'broken' : v === '?' ? 'off' : 'on'];
+  const list = { last: [...S4, after('limit', 100)], first: [['limit', 100, 'on'], ...S4, after('?', '?')], gain: [['limit', 100, 'on'], ...S4, after('gain', 3)] }[s.lay];
+  const alarm = bad && s.lay === 'last';
+  const say = !bad ? { last: 'Four rounds for four slots. limit stays 100, and the program is right.', first: 'Four rounds for four slots. Nothing outside samples is touched, so the order of the fields doesn’t matter.', gain: 'Four rounds for four slots. limit stays 100, and gain stays 3.' }[s.lay]
+    : { last: 'The fifth 0 lands on limit. 35 is above 0, so you get the alarm. Now move limit to the front of the struct.',
+      first: 'No alarm any more, so it looks fixed. But the loop still writes five times. The last 0 now lands behind the struct, on whatever is there.',
+      gain: 'Months later someone adds a field, gain = 3. The alarm still works, but now gain is 0. Same bug, new symptom.' }[s.lay];
+  return { pic: `<div class="scene">${slots(list)}<div style="min-height:108px">${prog({ last: ['int samples[4];', 'int limit;'], first: ['int limit;', 'int samples[4];'], gain: ['int limit;', 'int samples[4];', 'int gain;'] }[s.lay])}</div>${term(['$ ./run_example', 'max 35', alarm ? 'ALARM!' : 'all good'], { top: true, h: 84 })}</div>`, say, line: `for (int i = 0; i ${s.op} 4; i++)` };
+}
+
+/* ---------- break it: printf that never arrives ---------- */
+/* Recorded: the same program with three kinds of printf, on the screen and with > log.txt. */
+const LOST = {"plain": {"screen": ["$ ./steps", "Floating point exception"], "file": ["$ ./steps > log.txt", "Floating point exception", "$ cat log.txt", "$ "]}, "nl": {"screen": ["$ ./steps", "1 start", "2 divide", "Floating point exception"], "file": ["$ ./steps > log.txt", "Floating point exception", "$ cat log.txt", "$ "]}, "flush": {"screen": ["$ ./steps", "1 start", "2 divide", "Floating point exception"], "file": ["$ ./steps > log.txt", "Floating point exception", "$ cat log.txt", "1 start", "2 divide", "$ "]}};
+const ENDS = { plain: 'No \\n', nl: 'With \\n', flush: '\\n and fflush' };
+const lostProg = e => { const n = e === 'plain' ? ' ' : '\\n', f = e === 'flush' ? ['fflush(stdout);'] : []; return ['int sum = 90, count = 0;', `printf("1 start${n}");`, ...f, `printf("2 divide${n}");`, ...f, 'int avg = sum / count;']; };
+function lost(s) {
+  const file = s.to === 'file', seen = LOST[s.end][s.to].some(l => l.includes('2 divide'));
+  const say = seen ? file ? 'fflush(stdout) means: send it now. Both texts are safe in the file before the crash, so you look in the right place.' : 'Both texts are there, so the crash came after “2 divide”. That’s right: the next line divides by 0.'
+    : s.end === 'plain' && !file ? 'Not even “1 start” shows up. It looks as if the crash came before it, but both printf lines ran. Their text was still waiting to be sent.'
+    : 'The file is empty, but both printf lines ran. For a file, printf saves up a lot of text before it sends any' + (s.end === 'nl' ? ', and \\n doesn’t change that.' : '.');
+  const P2 = lostProg(s.end);
+  return { pic: `<div class="scene"><div style="min-height:182px">${prog(P2, P2.length - 1)}</div>${term(LOST[s.end][s.to], { top: true, h: 112 })}</div>`, say, line: 'int avg = sum / count;' };
+}
+
+/* ---------- at work: which tool? ---------- */
+const TOOLS = { strace: 'strace', gdb: 'gdb watch', valgrind: 'valgrind', addr2line: 'addr2line' };
+/* log: what the program shows. tool: the right one. out: its recorded output. no: why the others don't answer. */
+const NOCRASH = 'addr2line needs an address from a crash. This program didn’t crash, so you don’t have one.';
+const CASES = [
+  { tool: 'strace', ask: 'A data logger won’t save, and doesn’t say why. The memory card is in, and it isn’t full.', log: ['$ ./logger', 'logger: save failed'],
+    out: ["$ strace -e trace=openat ./logger", "…", "openat(AT_FDCWD, \"/mnt/sd/log.txt\", O_WRONLY|O_CREAT|O_APPEND, 0666) = -1 EROFS (Read-only file system)", "logger: save failed", "+++ exited with 1 +++"], mark: ['EROFS'],
+    why: 'The program asked Linux to open log.txt, and the answer was EROFS: the card is read-only. You didn’t even need the code.',
+    no: { gdb: 'A watchpoint tells you when a variable changes. Which variable would you watch here?', valgrind: 'valgrind finds 0 errors in this program: it uses its memory correctly. Its question to Linux went wrong.', addr2line: NOCRASH } },
+  { tool: 'gdb', ask: 'A pump stops by itself. The program sets speed to 40, but a moment later it’s 0. Many functions can change it.', log: ['$ ./pump', 'pump: speed 0'],
+    out: ["…", "(gdb) continue", "…", "Old value = 40", "New value = 0", "…", "(gdb) bt", "#0  stop_pump () at pump.c:8", "#1  0x0000000000401165 in check_level (cm=15) at pump.c:13", "#2  0x000000000040117a in check_all () at pump.c:19", "#3  0x0000000000401194 in main () at pump.c:25"], mark: ['Old value', 'New value', '#2'],
+    why: 'stop_pump set it to 0, and bt shows that check_level called it. So the write is on purpose. The question is now: why is the level 15?',
+    no: { strace: 'strace only sees what the program asks Linux. Changing its own variable isn’t a question to Linux.', valgrind: 'valgrind finds 0 errors: this is a normal write to a normal variable. It can’t know that you didn’t want it.', addr2line: NOCRASH } },
+  { tool: 'valgrind', ask: 'A gateway answers every message correctly. But it uses more memory every day, until Linux stops it.', log: ['$ ./gateway', 'gateway: ok 100'],
+    out: ["$ valgrind --leak-check=full ./gateway", "…", "gateway: ok 100", "…", "==10034== 6,400 bytes in 100 blocks are definitely lost in loss record 1 of 1", "==10034==    at 0x4846828: malloc (in …)", "==10034==    by 0x40118E: make_reply (gateway.c:6)", "==10034==    by 0x4011D7: main (gateway.c:14)", "…"], mark: ['definitely lost', 'make_reply'],
+    why: '100 messages, 100 blocks of 64 bytes, and none was given back with free. valgrind also shows where they came from: make_reply, line 6.',
+    no: { strace: 'strace can show that the program asks Linux for more memory, but not which line forgets to give it back.', gdb: 'Which variable would you watch? Every single block is fine. The problem is that nobody frees them.', addr2line: NOCRASH } },
+  { tool: 'addr2line', ask: 'A display restarts at a customer’s site. You can’t repeat it on your desk. All you have is this one line in the log.', log: ['display: FAULT, pc = 0x401286'],
+    out: ["$ addr2line -f -e ./display 0x401286", "draw_dot", "…/display.c:22"], mark: ['draw_dot', 'display.c:22'],
+    why: 'pc is the program counter: where the processor was. That’s in draw_dot, line 22. You need the ELF file of exactly that version.',
+    no: { strace: 'strace has to run while it happens, and you can’t repeat it. All you have is an address.', gdb: 'gdb would show the line too, but only if you can make it crash on your desk. All you have is an address.', valgrind: 'valgrind would point to the same line, but only if you can make it happen on your desk. All you have is an address.' } },
+  { tool: 'strace', ask: 'A door controller hangs when it starts. It prints nothing, and it doesn’t crash.', log: ['$ ./door'],
+    out: ["$ strace -e trace=openat ./door", "openat(AT_FDCWD, \"/etc/ld.so.cache\", O_RDONLY|O_CLOEXEC) = 3", "openat(AT_FDCWD, \"/lib/x86_64-linux-gnu/libc.so.6\", O_RDONLY|O_CLOEXEC) = 3", "openat(AT_FDCWD, \"/run/door.cmd\", O_RDONLY"], mark: ['door.cmd'],
+    why: 'The last line isn’t finished: Linux hasn’t answered. door.cmd is a pipe, and the program must wait until someone opens the other end.',
+    no: { gdb: 'A watchpoint waits for a change, and here nothing changes. It would wait just as long as the program.', valgrind: 'The program hangs under valgrind too, and it has no memory error to report.', addr2line: 'There’s no crash, so nothing gave you an address.' } },
+  { tool: 'valgrind', ask: 'A heater reports “too hot” now and then, right after power-on. On your desk it’s always fine.', log: ['$ ./average', '$ '],
+    out: ["$ valgrind --track-origins=yes ./average", "…", "==10036== Conditional jump or move depends on uninitialised value(s)", "==10036==    at 0x4011F0: main (average.c:15)", "==10036==  Uninitialised value was created by a heap allocation", "==10036==    at 0x4846828: malloc (in …)", "==10036==    by 0x40118B: main (average.c:6)", "…"], mark: ['uninitialised value(s)', 'average.c:15'],
+    why: 'Uninitialised means: nobody gave it a value. The program stores 3 readings but averages 4 slots. So line 15 decides on a leftover.',
+    no: { strace: 'strace shows only questions to Linux. This is a calculation inside the program.', gdb: 'A watchpoint shows writes. Here the problem is a write that never happens.', addr2line: NOCRASH } }
+];
+const case0 = () => ({ k: 0, pick: '', solved: [] });
+
+/* ---------- your turn: questions ---------- */
+/* Recorded with bt in a small program, station.c, that stopped in four places. */
+const TRACES = [["#0  store (value=3) at station.c:7", "#1  0x0000000000401193 in read_rain () at station.c:17", "#2  0x00000000004011e1 in one_round () at station.c:36", "#3  0x00000000004011f6 in main () at station.c:42"], ["#0  draw_text (row=1) at station.c:12", "#1  0x00000000004011a8 in show () at station.c:22", "#2  0x00000000004011e6 in one_round () at station.c:37", "#3  0x00000000004011f6 in main () at station.c:42"], ["#0  store (value=-3) at station.c:7", "#1  0x00000000004011ca in on_key (key=7) at station.c:28", "#2  0x0000000000401200 in main () at station.c:43"], ["#0  draw_text (row=1) at station.c:12", "#1  0x00000000004011a8 in show () at station.c:22", "#2  0x00000000004011d1 in on_key (key=2) at station.c:30", "#3  0x000000000040120a in main () at station.c:44"]];
+/* Recorded with strace. */
+const CALLS = ["openat(AT_FDCWD, \"/etc/pump/limits.cfg\", O_RDONLY) = -1 ENOENT (No such file or directory)", "openat(AT_FDCWD, \"/dev/ttyACM0\", O_RDWR) = -1 EACCES (Permission denied)", "openat(AT_FDCWD, \"/mnt/sd/log.txt\", O_WRONLY|O_CREAT, 0644) = -1 EROFS (Read-only file system)", "write(3, \"21.5\\n\", 5)                   = -1 ENOSPC (No space left on device)"];
+const CALLWHY = ['ENOENT means “no such file or directory”. Check the name and the folder.', 'EACCES means “permission denied”: the file is there, but this user isn’t allowed to use it.', 'EROFS means “read-only file system”: you can read it, but not write to it.', 'ENOSPC means “no space left on device”.'];
+const frames = t => t.map(l => ({ fn: l.match(/(\w+) \(/)[1], ln: +l.match(/:(\d+)$/)[1] }));
+const SYMPTOMS = [
+  ['strace', 'can’t open the serial port', 'A program says only this. Which tool shows the reason that Linux gave?', 'strace shows every question to Linux, with its answer. The error code at the end is the reason.'],
+  ['strace', '(no output, it just hangs)', 'A program hangs at startup. Which tool shows what it’s waiting for?', 'the last line of strace is the question that Linux hasn’t answered yet.'],
+  ['strace', 'settings loaded', 'You have a program without its code. Which tool shows which files it reads?', 'every file a program opens is a question to Linux, and strace shows them all.'],
+  ['gdb', 'count 12, count 0, count 1', 'A counter goes back to 0 now and then. Which tool shows who does that?', 'a watchpoint stops the program at the moment the counter changes, and bt shows who called.'],
+  ['gdb', 'brightness 80, brightness 3', 'Nobody touched the brightness, and it changed. Which tool finds the line?', '“who changed this variable?” is a question for a watchpoint.'],
+  ['gdb', 'sensor 1 ok, then sensor 0?', 'A variable with the sensor number is right at first and wrong later. Which tool catches the change?', 'a watchpoint stops the program when the variable changes, wherever that happens.'],
+  ['valgrind', 'memory used: 81 %, 82 %, 83 %', 'Memory use goes up with every message. Which tool finds the malloc without a free?', 'valgrind lists every block that was never freed, and the line that asked for it.'],
+  ['valgrind', 'result 7, result 7, result 9120', 'The same input gives a different result now and then. Which tool checks for a variable that never got a value?', 'valgrind reports every decision that depends on an uninitialised value.'],
+  ['valgrind', 'works, works, crashes', 'Maybe the program writes past the end of a block from malloc. Which tool checks every access?', 'valgrind checks every read and write to memory from malloc.'],
+  ['addr2line', 'FAULT, pc = 0x4011d2', 'A customer sends this line, and you still have the ELF file. Which tool finds the line of code?', 'addr2line turns an address into a file and a line.'],
+  ['addr2line', 'reset by watchdog at 0x8002a4c', 'The device has restarted, so there’s nothing left to look at. Which tool tells you where it was?', 'you only have an address, and addr2line turns it into a file and a line.']
+];
+/* Lines for the watchpoint question. speed starts at 5, level at 3, and p points to speed. */
+const WRITES = ['level = 8;', 'speed = 5;', 'speed = level;', '*p = 9;', 'level = speed;', 'speed++;', 'level++;'];
+const runLine = { 'level = 8;': v => { v.level = 8; }, 'speed = 5;': v => { v.speed = 5; }, 'speed = level;': v => { v.speed = v.level; }, '*p = 9;': v => { v.speed = 9; }, 'level = speed;': v => { v.level = v.speed; }, 'speed++;': v => { v.speed++; }, 'level++;': v => { v.level++; } };
+const pickSome = (list, n) => { const a = [...list], out = []; while (out.length < n) out.push(a.splice(rnd(a.length), 1)[0]); return out; };
+const uniq = a => [...new Set(a)];
+
+const quiz = {
+  ask() {
+    const kind = rnd(5);
+    if (kind === 0) {
+      const n = 2 + rnd(3), op = rnd(3) ? '<=' : '<', limit = [50, 60, 80][rnd(3)], first = [21, 24, 27][rnd(3)], stop = [1, 2, 4, 4][rnd(4)];
+      const prg = [`s.limit = ${limit};`, `for (i = 0; i ${op} ${n}; i++)`, '    s.temps[i] = 0;', `s.temps[0] = ${first};`];
+      return { kind, n, op, limit, first, stop, prg, ans: stop === 1 ? 'left' : stop === 2 || op === '<' ? limit : 0,
+        choices: [[limit, String(limit)], [0, '0'], [first, String(first)], ['left', 'A leftover']], text: `gdb stopped and shows line ${stop}. What does print s.limit give?` };
+    }
+    if (kind === 1) {
+      for (;;) {
+        const prg = pickSome(WRITES, 4), v = { speed: 5, level: 3 }; let hit = 0, to = 0, from = 5;
+        prg.forEach((l, i) => { if (hit) return; runLine[l](v); if (v.speed !== 5) { hit = i + 1; to = v.speed; } });
+        if (hit) return { kind, prg, ans: hit, from, to, same: prg.slice(0, hit - 1).findIndex(l => l.startsWith('speed')) + 1, choices: [1, 2, 3, 4].map(i => [i, 'Line ' + i]), text: 'You typed “watch speed” and “continue”. Which line makes gdb stop?' };
+      }
+    }
+    if (kind === 2) { const k = rnd(SYMPTOMS.length), [ans, , text] = SYMPTOMS[k]; return { kind, k, ans, text, choices: Object.entries(TOOLS) }; }
+    if (kind === 3) {
+      const t = rnd(TRACES.length), f = frames(TRACES[t]), what = rnd(3), k = rnd(f.length - 1);
+      const names = uniq(f.map(x => x.fn)).sort();
+      return { kind, t, what, k, ans: what === 0 ? f[0].fn : what === 1 ? f[k + 1].fn : f[k + 1].ln, choices: what === 2 ? uniq(f.map(x => x.ln)).sort((a, b) => a - b).map(n => [n, 'Line ' + n]) : names.map(n => [n, n]),
+        text: ['In which function did the program stop?', `Which function called ${f[k].fn}?`, `On which line is the call to ${f[k].fn}?`][what] };
+    }
+    const k = rnd(CALLS.length); return { kind, k, ans: k, text: 'strace shows this line. What went wrong?', choices: [[0, 'The file isn’t there'], [1, 'No permission'], [2, 'The disk is read-only'], [3, 'The disk is full']] };
+  },
+  pic(q, z) {
+    const num = a => a.map((l, i) => `${i + 1}  ${l}`), box = h => `<div class="scene">${h}</div>`;
+    if (q.kind === 0) return box(prog([`// s: int temps[${q.n}], then limit`, ...num(q.prg)], q.stop) + term(['(gdb) next', `${q.stop}\t${q.prg[q.stop - 1]}`, '(gdb) print s.limit', ...(z.done ? [`$1 = ${q.ans === 'left' ? '…' : q.ans}`] : [])], { top: true, h: 104 }));
+    if (q.kind === 1) return box(prog(['// speed is 5, level is 3', '// p points to speed', ...num(q.prg)], z.done ? q.ans + 1 : -1) + term(['(gdb) watch speed', '(gdb) continue', ...(z.done ? ['…', `Old value = ${q.from}`, `New value = ${q.to}`] : [])], { top: true, h: 118 }));
+    if (q.kind === 2) return box(term([SYMPTOMS[q.k][1], ...(z.done ? ['', '$ ' + { strace: 'strace ./program', gdb: 'gdb ./program', valgrind: 'valgrind ./program', addr2line: `addr2line -f -e program ${SYMPTOMS[q.k][1].match(/0x\w+/)}` }[q.ans]] : [])], { top: true, h: 150 }));
+    if (q.kind === 3) return box(term(['(gdb) bt', ...TRACES[q.t]], { top: true, h: 220, mark: z.done ? ['#' + (q.what === 0 ? 0 : q.k + 1)] : [] }));
+    return box(term([CALLS[q.k]], { top: true, h: 150 }));
+  },
+  why(q) {
+    if (q.kind === 0) return q.stop === 1 ? 'line 1 hasn’t run yet. gdb shows the line that comes next, so limit still holds a leftover.'
+      : q.stop === 2 ? `line 1 has run, and the loop hasn’t started. limit is ${q.limit}.`
+      : q.op === '<' ? `the loop stops after slot ${q.n - 1}, the last one. limit stays ${q.limit}.` : `i <= ${q.n} gives ${q.n + 1} rounds for ${q.n} slots. The last 0 lands on limit.`;
+    if (q.kind === 1) return `line ${q.ans} changes speed from ${q.from} to ${q.to}${q.prg[q.ans - 1] === '*p = 9;' ? ', through the pointer' : ''}.` + (q.same ? ` Line ${q.same} writes 5 again, and that’s no change.` : ' The lines before it only change level.').replace(q.ans === 1 ? ' The lines before it only change level.' : '\0', '');
+    if (q.kind === 2) return SYMPTOMS[q.k][3];
+    if (q.kind === 3) { const f = frames(TRACES[q.t]); return q.what === 0 ? `#0 is where the program is now: ${f[0].fn}, line ${f[0].ln}.` : `#${q.k + 1} called #${q.k}. That’s ${f[q.k + 1].fn}, on line ${f[q.k + 1].ln}.`; }
+    return CALLWHY[q.k];
+  },
+  ready: '<p>Then go to “Find them”, above, and use the tools on real bugs.</p></section><section><h2>Three things to remember</h2><ul><li>The line gdb shows hasn’t run yet.</li><li>A watchpoint stops only when the value really changes, whoever writes it.</li><li>In a backtrace, #0 is where you are, and each next number called the one above it.</li></ul>'
+};
+
+/* ---------- your turn: the kata ---------- */
+const fails = (...l) => term(['$ make', '…', ...l, '…'], { top: true, h: 190 });
+const TASKS = [
+  { name: '1 strace', sig: 'strace -e trace=openat \\\n    ./test_exercise', what: 'The file is there, but cfg_load says it can’t find it. Which name did the program really ask Linux for?', pic: fails("info  the test wrote /tmp/kata13-GdvRHS/device.cfg", "FAIL  cfg_load on a good file: expected 0 (Success), got -2 (No such file or directory)"),
+    nudge: 'strace prints one line for every file the program opens, with Linux’s answer at the end. Which file does the test say it wrote? And which name do you see in the line with the error?',
+    steps: ['Run make first, so that test_exercise is up to date.', 'Look for a line that starts with openat and ends in -1 ENOENT. That means “no such file or directory”.', 'Compare the path in that line with the path after “the test wrote”.', 'Now find the code that makes this path. Fix it, and run make again.'] },
+  { name: '2 gdb', sig: 'gdb ./test_exercise', what: 'gain is set to 1200, and later it has another value, but no line of the file sets it again. Who does?', pic: fails("FAIL  gain (set to 1200 by line 1, and no later line sets it): expected 1200, got 12592"),
+    nudge: 'It’s the same question as “who changed limit?”. Where must the program be before you can watch cfg->gain? And which of the stops is the write you don’t want?',
+    steps: ['break test_name_too_long, then run. Now you’re in section 2.', 'break cfg_load, then continue. Now cfg exists.', 'watch -l cfg->gain, then continue. The first stop is the write that should happen: 0 becomes 1200.', 'continue once more. This stop is the write that shouldn’t happen.', 'bt shows who called whom, and with which values. Read it from #0 down, then look at those lines.', 'quit leaves gdb.'] },
+  { name: '3 valgrind', sig: 'valgrind --track-fds=yes \\\n    ./test_exercise', what: 'Every failed load leaves a file open. After a few days there are too many. Find where the file was opened, and why nobody closed it.', pic: fails("FAIL  file descriptors left open after 10 failed loads: expected 0, got 10"),
+    nudge: 'valgrind lists every file that’s still open at the end, and shows who opened it. That gives you the line that opens. Then ask: which ways out of this function are there?',
+    steps: ['Scroll to the end of the output, to the “Open file descriptor” lines. A file descriptor is the number Linux gives an open file.', 'Under each one is a list like bt: who called whom. Go down to the first line in exercise.c. The file was opened there.', 'From that line on, follow every way out of the function. Is the file closed on each one?'] },
+  { name: '4 addr2line', sig: 'addr2line -f \\\n    -e ./test_exercise 0x402275', what: 'A typo in the settings file crashes the program. The test prints the address where it happened. Turn it into a line. Your address can be different.', pic: fails("*** FAULT: signal 11 (SIGSEGV), bad address (nil)", "*** pc = 0x402275", "*** find the line:  addr2line -f -e ./test_exercise 0x402275"),
+    nudge: 'Use the address after “pc =” in your own output. What does “bad address (nil)” say about the pointer in that line? nil is another word for NULL: a pointer to nothing.',
+    steps: ['Run make, and copy the whole addr2line command from the FAULT lines.', 'The first line of the answer is the function, the second is the file and the line number.', 'Look at that line. Which pointer can be NULL there, and when?', 'gdb finds the same line: run, and after the crash bt.', 'After your fix, look at the check for open files too.'] }
+];
+
+Kit.lesson({ parts: [
+  { id: 'see-it', name: 'See it', steps: [{ id: 'step', name: 'Line by line', ...step }, { id: 'watch', name: 'Stop on a change', ...watch }] },
+
+  Kit.code({ lines: SRC, steps: STEPS, means, pic: codePic,
+    intro: 'This is the program from “See it”, bug and all. Run it line by line and keep an eye on limit, or tap any line to see what it means.',
+    low: `<section><h2>One slot too far</h2><p>The slots of <code>samples</code> are 0, 1, 2 and 3. A loop with <code>i &lt;= 4</code> also writes slot 4, which doesn’t exist. This is called an <b>off-by-one</b> bug.</p><p>In C, nothing stops you from writing past the end of an array. You change whatever comes next in memory. Here, the compiler gave no warning either.</p></section>
+<section><h2>Play with it on the laptop</h2><p>This is <code>example.c</code> in <code>c-katas/13-bug-hunt</code>. Run it there with <code>make example</code>, then open it with <code>gdb ./run_example</code> and type the commands from “See it”.</p>
+<details><summary>Change &lt;= to &lt; in clear_samples. What does it print now?</summary><p>max 35, then all good. limit is still 100.</p></details>
+<details><summary>In gdb: break find_max, run, print *s. What do you see?</summary><p>The whole struct at once. With the bug: <code>{samples = {20, 35, 0, 0}, limit = 0}</code>. After the fix, limit is 100.</p></details>
+<details><summary>The laptop can’t find gdb. Now what?</summary><p>Install the tools: <code>sudo apt install gdb strace valgrind</code>. If gdb asks about debuginfod, answer <code>n</code>: you don’t need it here.</p></details></section>` }),
+
+  { id: 'break-it', name: 'Break it', steps: [
+    { id: 'move', name: 'Move a field',
+      init: () => ({ lay: 'last', op: '<=' }),
+      view: s => ({ ...moved(s),
+        ctl: '<span class="lab">Where is limit in the struct?</span>' + row(...Object.entries(LAYOUT).map(([k, l]) => btn('lay', l, '', { v: k, pressed: s.lay === k }))) + '<span class="lab">The loop</span>' + row(btn('op', 'i <= 4', '', { v: '<=', pressed: s.op === '<=' }), btn('op', 'i < 4', '', { v: '<', pressed: s.op === '<' })),
+        low: '<section><h2>“I moved something and now it works”</h2><p>That’s not a fix. The bug is still there, and it hits something else now. The symptom can also move by itself: add a variable, or switch to another compiler version, and memory looks different.</p></section><section><h2>What you’d notice on a real device</h2><p>The alarm works in every test. Then, after a harmless-looking update, the readings are all 0. Everybody searches in the update, and the bug is years old.</p><p>So don’t stop when the symptom is gone. Stop when you know <b>which line</b> did the wrong write.</p></section>' }),
+      on: { lay(s, v) { s.lay = v; }, op(s, v) { s.op = v; } } },
+    { id: 'printf', name: 'Trust printf',
+      init: () => ({ end: 'plain', to: 'screen' }),
+      view: s => ({ ...lost(s),
+        ctl: '<span class="lab">How does each text end?</span>' + row(...Object.entries(ENDS).map(([k, t]) => btn('end', t, '', { v: k, pressed: s.end === k }))) + '<span class="lab">Where does the text go?</span>' + row(btn('to', 'To the screen', '', { v: 'screen', pressed: s.to === 'screen' }), btn('to', 'To a file', '', { v: 'file', pressed: s.to === 'file' })),
+        low: '<section><h2>printf doesn’t send right away</h2><p>printf puts text in a <b>buffer</b>, a waiting room in memory. On a screen, it’s sent at every <code>\\n</code>. In a file, it’s sent when the buffer is full or the program ends normally. After a crash, what’s still waiting is lost.</p><p>So a missing text doesn’t prove that the line didn’t run. “Floating point exception” is Linux’s odd name for dividing a whole number by 0, on a PC.</p></section><section><h2>And it’s slow</h2><p>Each printf answers one question. For the alarm bug you’d print limit after every line of main, build and run. Then you’d do it again inside clear_samples. On a microcontroller, each round also means programming the chip again.</p><p>The watchpoint answered it in one go. printf is still useful for a quick look, or where you can’t connect a debugger.</p></section>' }),
+      on: { end(s, v) { s.end = v; }, to(s, v) { s.to = v; } } }
+  ] },
+
+  { id: 'at-work', name: 'At work',
+    init: case0,
+    view(s) {
+      const c = CASES[s.k], ok = s.pick === c.tool;
+      return { pic: `<div class="scene">${term(ok ? c.out : c.log, { top: true, h: 300, mark: ok ? c.mark : [] })}</div>`,
+        say: ok ? c.why : s.pick ? c.no[s.pick] : c.ask,
+        ctl: `<span class="lab">Case ${s.k + 1} of ${CASES.length}: which tool?</span>` + row(...Object.entries(TOOLS).map(([k, t]) => btn('pick', t, s.pick === k ? ok ? 'go' : 'broken' : '', { v: k, off: ok && k !== c.tool })))
+          + row(btn('case', s.k === CASES.length - 1 ? 'First case again' : 'Next case', ok ? 'go' : '', { off: !ok })),
+        low: `<section><h2>Four tools, four questions</h2><ul><li><b>strace:</b> what did the program ask Linux, and what was the answer? Such a question is called a <b>system call</b>.</li><li><b>gdb watchpoint:</b> who changed this variable?</li><li><b>valgrind:</b> is memory used wrongly, or never given back?</li><li><b>addr2line:</b> which line of code is at this address? It reads the <b>ELF file</b>, the finished program that the compiler makes, here <code>./display</code>.</li></ul><p>The output was recorded from small programs made for this page. … marks what was left out. Solved: ${s.solved.length} of ${CASES.length}.</p></section><section><h2>And without Linux?</h2><p>On a microcontroller there’s no strace and no valgrind. gdb does work, through a debug probe such as the ST-LINK, and so do watchpoints.</p><p>addr2line works for any chip, because it only reads the ELF file on your laptop. Use the one that comes with the chip’s compiler, such as <code>arm-none-eabi-addr2line</code>. So keep the ELF file of every version you ship.</p></section>` };
+    },
+    on: {
+      pick(s, t) { s.pick = t; if (t === CASES[s.k].tool && !s.solved.includes(s.k)) s.solved.push(s.k); },
+      case(s) { s.k = (s.k + 1) % CASES.length; s.pick = ''; }
+    } },
+
+  { id: 'your-turn', name: 'Your turn', steps: [
+    Kit.quiz(quiz),
+    Kit.write({ tasks: TASKS, folder: '13-bug-hunt', name: 'Find them', label: 'Four bugs. Fix them in this order',
+      intro: 'Open this folder and run <code>make</code>. <code>exercise.c</code> is finished code with <b>four bugs</b>. Find each one with its tool, fix it in <code>exercise.c</code>, and run <code>make</code> again.', first: 'Try each tool on your own first. The steps show how to use it and how to read what it prints.',
+      low: `<section><h2>One after the other</h2><p>Do them in order: the first bug makes every later section fail too. The texts above are what you’ll see when you get to each section.</p></section>
+<section><h2>Don’t search by reading</h2><p>You’d find the bugs, but the point is to practise the tools. A real product has far too much code to read, and the bug isn’t in the part you’d read first.</p><h2>New C in the kata</h2><ul><li><code>fopen</code>, <code>fgets</code>, <code>fclose</code>: open a file, read one line, close it.</li><li><code>strchr</code>: search for a character in a text.</li></ul><p><code>man fopen</code> in the terminal explains any of them. The kata’s README has more about each tool.</p></section>` })
+  ] }
+] });
+}
+</script>
+</body>
+</html>

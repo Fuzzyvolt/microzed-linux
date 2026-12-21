@@ -6,6 +6,10 @@ Interactive pages that show an idea before you write it. Open one in a browser, 
 |---|---|
 | `ring-buffer.html` | C kata 01 |
 | `register-field.html` | C kata 05 |
+| `tick-timers.html` | C kata 06 |
+| `state-machine.html` | C kata 07 |
+| `isr-shared-data.html` | C kata 12 |
+| `bug-hunt.html` | C kata 13 |
 | `design.html` | the design sheet: four small pictures in the shared style |
 
 ## One page per topic
@@ -16,7 +20,7 @@ The page is the whole lesson. The only other thing to open is the kata's `exerci
 2. **Code:** the complete `example.c` beside its picture. "Next line" runs it, and tapping a line explains what it means.
 3. **Break it:** remove the important line, and watch what goes wrong.
 4. **At work:** the same idea in a real device, with something to adjust.
-5. **Your turn:** *Predict* (quick questions, five in a row), then *Write it* (what each function must do, a hint, then the steps).
+5. **Your turn:** *Predict* (quick questions, five in a row), then *Write it* (what each function must do, a hint, then the steps). Kata 13 has bugs to find instead of functions to write, so there the second step is called *Find them*.
 
 `ring-buffer.html` and `register-field.html` are the models. A finished page replaces the kata's `LESSON.md` and `HINTS.md`: move everything useful onto the page, then delete them and fix the links.
 
@@ -73,6 +77,8 @@ Kit.lesson({ parts: [
 - `reset` works without a function: it calls `init` again.
 - `tap(s, n)` is called when someone taps a slot or a bit in the picture.
 - `tick(s)` runs again and again while `s.run` is true, and returns the delay in ms.
+- In `Kit.quiz`, don't use `start` as the name of a field in a question. It means "tap the bits, then Check".
+- `Kit.write` has `name`, `label`, `intro` and `first` to change its texts, for a kata without functions to write.
 - `say` and `line` are plain text. `pic`, `ctl` and `low` are HTML.
 
 | Picture | Shows |

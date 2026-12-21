@@ -17,7 +17,7 @@
 {
 const { bits, time, prog, btn, row, nums, hex, bin, rnd } = Kit;
 
-/* The motor register of LESSON.md. Bits 7, 3 and 2 belong to something else. */
+/* The motor register of example.c. Bits 7, 3 and 2 belong to something else. */
 const MOTOR = [['–', 1, 1], ['SPEED', 3], ['–', 2, 1], ['DIR', 1], ['ON', 1]], OTHER = 0x8C;
 const SPEED = 7 << 4, speedOf = v => v >> 4 & 7;
 const list = m => { const b = [7, 6, 5, 4, 3, 2, 1, 0].filter(i => m >> i & 1); return b.length > 1 ? `bits ${b.slice(0, -1).join(', ')} and ${b.at(-1)}` : `bit ${b[0]}`; };

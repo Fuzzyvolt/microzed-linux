@@ -3,7 +3,7 @@
 #
 #   make            build test.c + exercise.c (your code) and run the tests
 #   make solution   build test.c + solution.c (the model answer) and run them
-#   make example    build and run the worked example of LESSON.md (if there is one)
+#   make example    build and run the lesson's worked example (if there is one)
 #   make diff       show the difference between your exercise.c and solution.c
 #   make clean
 #

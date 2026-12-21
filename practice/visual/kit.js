@@ -55,8 +55,8 @@ const Kit = (() => {
     const n = cells.length;
     const under = i => marks.filter(m => m.at === i);
     return `<div class="cells" style="grid-template-columns:repeat(${n},minmax(0,1fr))${extra ? ' 6px minmax(0,1.35fr)' : ''}">`
-      + cells.map((c, i) => `<div class="${c === '' ? 'off' : broken ? 'broken' : 'on'} ${hit[i] ? 'hit-' + hit[i] : ''}">${esc(c)}</div>`).join('')
-      + (extra ? `<i></i><div class="${extra.broken ? 'broken' : 'off'}">${esc(extra.text)}</div>` : '')
+      + cells.map((c, i) => `<div class="${c === '' || c === '?' ? 'off' : broken ? 'broken' : 'on'} ${hit[i] ? 'hit-' + hit[i] : ''}">${esc(c)}</div>`).join('')
+      + (extra ? `<i></i><div class="${extra.broken ? 'broken' : extra.text === '' || extra.text === '?' ? 'off' : 'on'}">${esc(extra.text)}</div>` : '')
       + cells.map((c, i) => `<span ${n > 8 && under(i).length ? `style="color:var(--${under(i)[0].kind});font-weight:700"` : ''}>${i}${n > 8 ? '' : under(i).map(m => `<b style="background:var(--${m.kind})">${m.name}</b>`).join('')}</span>`).join('')
       + (extra ? `<i></i><span>${esc(extra.name)}</span>` : '') + '</div>';
   }
@@ -158,10 +158,11 @@ const Kit = (() => {
 
   /* What to write on the laptop, with hints that open one at a time.
      tasks: [{name, sig (its C line), what, pic (HTML), nudge, steps: [text]}]. folder: the kata's folder. low: extra sections. */
-  function write({ tasks, folder, label = 'Write them in this order', low = '' }) {
+  function write({ tasks, folder, name = 'Write it', label = 'Write them in this order', low = '',
+    intro = 'Open this folder, write your code in <code>exercise.c</code>, and run <code>make</code> after each function. More checks pass each time.', first = 'Try each function on your own first. The steps are nearly the answer.' }) {
     const sh = lines => `<pre class="prog">${lines.map(l => `<span>${esc(l)}</span>`).join('')}</pre>`;
     return {
-      id: 'write', name: 'Write it',
+      id: 'write', name,
       init: () => ({ f: 0, open: tasks.map(() => 0) }),
       view(s) {
         const t = tasks[s.f], n = s.open[s.f];
@@ -170,7 +171,7 @@ const Kit = (() => {
           ctl: `<span class="lab">${esc(label)}</span>` + row(...tasks.map((x, i) => btn('f', x.name, '', { v: i, pressed: i === s.f })))
             + (n > 0 ? `<div class="hint">${esc(t.nudge)}</div>` : '') + (n > 1 ? `<div class="hint"><ol>${t.steps.map(x => `<li>${esc(x)}</li>`).join('')}</ol></div>` : '')
             + (n < 2 ? row(btn('hint', n ? 'Still stuck: show the steps' : 'Give me a hint')) : ''),
-          low: `<section><h2>On the laptop</h2><p>Open this folder, write your code in <code>exercise.c</code>, and run <code>make</code> after each function. More checks pass each time.</p>${sh(['cd ~/microzed-linux/practice', 'cd c-katas/' + folder, 'make'])}<p>Try each function on your own first. The steps are nearly the answer.</p><p>When all checks pass, <code>make diff</code> compares your code with the model solution.</p></section>${low}`
+          low: `<section><h2>On the laptop</h2><p>${intro}</p>${sh(['cd ~/microzed-linux/practice', 'cd c-katas/' + folder, 'make'])}<p>${first}</p><p>When all checks pass, <code>make diff</code> compares your code with the model solution.</p></section>${low}`
         };
       },
       on: { f(s, i) { s.f = i; }, hint(s) { s.open[s.f]++; } }

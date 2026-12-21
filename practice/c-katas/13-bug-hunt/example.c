@@ -1,29 +1,25 @@
 /*
- * Worked example for kata 13: find a bug with gdb.
- * Read it with LESSON.md. Run it with: make example
- *
- * This program has ONE bug. Don't look for it by reading: LESSON.md shows
- * how to let gdb find it.
+ * Worked example for kata 13: a sensor with an alarm, and ONE bug.
+ * practice/visual/bug-hunt.html finds it with gdb and explains every
+ * line. Don't search for it by reading. Run it here with: make example
  */
-#include <stdint.h>
 #include <stdio.h>
 
 typedef struct {
-    int32_t samples[4];
-    int32_t limit;          /* alarm above this value */
+    int samples[4];
+    int limit;
 } sensor_t;
 
-static void sensor_clear(sensor_t *s)
+void clear_samples(sensor_t *s)
 {
     for (int i = 0; i <= 4; i++) {
         s->samples[i] = 0;
     }
 }
 
-static int32_t sensor_max(const sensor_t *s)
+int find_max(const sensor_t *s)
 {
-    int32_t max = s->samples[0];
-
+    int max = s->samples[0];
     for (int i = 1; i < 4; i++) {
         if (s->samples[i] > max) {
             max = s->samples[i];
@@ -35,15 +31,17 @@ static int32_t sensor_max(const sensor_t *s)
 int main(void)
 {
     sensor_t sensor;
+    int max;
 
     sensor.limit = 100;
-    sensor_clear(&sensor);
+    clear_samples(&sensor);
     sensor.samples[0] = 20;
     sensor.samples[1] = 35;
 
-    printf("max = %d, limit = %d\n", (int)sensor_max(&sensor), (int)sensor.limit);
-    if (sensor_max(&sensor) > sensor.limit) {
-        printf("ALARM! (but 35 is far below 100...)\n");
+    max = find_max(&sensor);
+    printf("max %d\n", max);
+    if (max > sensor.limit) {
+        printf("ALARM!\n");
     } else {
         printf("all good\n");
     }
