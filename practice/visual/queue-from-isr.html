@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Queue from an interrupt</title>
+<meta name="claude:search" content="An interactive lesson on sending data from an interrupt to a task with a FreeRTOS queue: xQueueSendFromISR, xQueueReceive, the higher priority task woken flag, portYIELD_FROM_ISR, and what happens when the queue is full. You step through a real FreeRTOS program line by line with a timeline of who has the CPU, break it on purpose, size a queue for bursts of messages, answer practice questions and get hints for writing it yourself. Dark grey page with coral for the interrupt and blue for the task.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Mono:wght@500;700&family=Red+Hat+Text:wght@400;600&display=swap">
+<link rel="stylesheet" href="kit.css">
+<style>
+/* Only layout: every colour is one of the kit's. */
+.fit{width:100%;max-width:460px;display:grid;gap:10px;align-content:center}
+.fit .vars,.fit .cells{margin:0}
+.pic .fit .cells div{height:46px;font-size:18px}
+.fit>.lab{margin:0 0 -6px}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px;align-items:start}
+.coding .fit{gap:8px;align-content:start}
+.coding .two{min-height:166px}.coding .two .vars{margin-top:6px}
+.coding .pic .fit .cells div{height:34px;font-size:16px}
+.low .cells{max-width:460px}
+.line{min-height:63px}
+/* room for in and out under the same slot */
+.io .cells{min-height:114px;align-content:start}.coding .io .cells{min-height:100px}
+</style>
+</head>
+<body>
+<header class="in"><h1>Queue from an interrupt</h1><p>Goes with FreeRTOS exercise 02</p></header>
+<nav class="in" id="nav" aria-label="Parts of the lesson"></nav>
+<main class="in" id="main"></main>
+<script src="kit.js"></script>
+<script>
+{
+const { cells, lanes, chart, term, prog, vars: table, btn, row, slider, rnd, esc } = Kit;
+const fit = (...h) => `<div class="fit">${h.join('')}</div>`, two = (a, b) => `<div class="two"><div>${a}</div><div>${b}</div></div>`;
+const lab = t => `<span class="lab">${esc(t)}</span>`, blank = n => Array(n).fill('');
+const ring2 = o => `<div class="io">${cells(o)}</div>`;
+const io = (into, from) => [{ name: 'in', kind: 'write', at: into }, { name: 'out', kind: 'read', at: from }];
+
+const RECV = 'xQueueReceive(finish, &bib,\n    portMAX_DELAY);', SEND = 'xQueueSendFromISR(\n    finish, &bib, &woken);';
+const LOST = 'if (ok != pdPASS) {\n    lost = lost + 1; }', WAITS = 'ok = xQueueSend(finish,\n    &bib, portMAX_DELAY);';
+
+/* ---------- see it: one runner, zoomed in ---------- */
+const ONE = [
+  { t: 14, q: '', st: ['blocked', 'running'], line: RECV, say: 'A task prints the results. It’s blocked now: it sleeps until a number arrives, and uses no CPU time.' },
+  { t: 32, q: '', st: ['blocked', 'paused'], line: 'int bib = runners[next];', say: 'Runner 17 crosses the line. The hardware pauses the idle task and starts a short function: the interrupt.' },
+  { t: 46, q: 17, st: ['ready', 'paused'], line: SEND, say: 'It puts a copy of 17 in the queue. Now the result task is ready: it wants the CPU, but the interrupt still has it.' },
+  { t: 55, q: 17, st: ['ready', 'paused'], line: 'simulated_yield_from_isr(\n    woken);', say: 'woken is 1: a more important task woke up. The interrupt asks for a switch to that task, and is done.' },
+  { t: 66, q: '', st: ['running', 'ready'], line: RECV, say: 'The result task is running. It takes 17 out of the queue, and the slot is free again.' },
+  { t: 80, q: '', st: ['running', 'ready'], line: 'log_line("bib %d", bib);', say: 'Printing is slow, but it doesn’t matter. The interrupt ended long ago, so it can catch the next runner.' },
+  { t: 97, q: '', st: ['blocked', 'running'], line: RECV, say: 'It asks for the next number. The queue is empty, so it’s blocked again, and the idle task goes on.' }
+];
+const upto = (list, t) => list.filter(b => b[0] < t).map(b => [b[0], Math.min(b[1], t), ...b.slice(2)]);
+const onePic = s => {
+  const p = ONE[s.at], t = p.t, cut = l => upto(l, t);
+  return fit(lanes({ to: 100, now: t, rows: [
+    { name: 'interrupt', kind: 'write', run: cut([[26, 60]]) },
+    { name: 'result task', kind: 'read', blocked: cut([[0, 37], [88, 100]]), ready: cut([[37, 60]]), run: cut([[60, 88]]) },
+    { name: 'idle task', run: cut([[0, 26], [88, 100]]), ready: cut([[26, 88]]) }] }),
+  two(lab('queue') + cells({ cells: [p.q, ''], hit: p.q === '' ? {} : { 0: 'write' } }), table('tasks', [['result', p.st[0], s.at && p.st[0] !== ONE[s.at - 1].st[0]], ['idle', p.st[1], s.at && p.st[1] !== ONE[s.at - 1].st[1]]])));
+};
+
+/* ---------- see it: a burst, 10 ms at a time ---------- */
+const BIBS = [17, 4, 23, 8, 42, 15, 31, 9, 26, 12], SLOTS = 3, WORK = 30;
+const line0 = () => ({ t: 0, n: 0, into: 0, from: 0, q: blank(SLOTS), k: 0, left: 0, bib: '', hits: [], runs: [], lost: 0, done: 0, at: 0,
+  say: 'The queue has 3 slots. The task needs 30 ms to print one result. Let runners cross the line.', line: RECV });
+function take(s) {
+  s.bib = s.q[s.from]; s.q[s.from] = ''; s.from = (s.from + 1) % SLOTS; s.n--; s.left = WORK; s.runs.push([s.t, s.t + WORK, String(s.bib)]);
+}
+function burst(s, cross) {
+  let say;
+  if (cross) {
+    const bib = BIBS[s.k++ % BIBS.length], full = s.n === SLOTS; s.hits.push([s.t, full]); s.line = full ? LOST : SEND;
+    if (full) { s.lost++; say = `The queue is full, and an interrupt can’t wait. ${bib} is gone, and lost is ${s.lost}.`; }
+    else {
+      const slot = s.into; s.q[slot] = bib; s.into = (slot + 1) % SLOTS; s.n++;
+      if (!s.left) { take(s); say = `${bib} goes into slot ${slot}. The task wakes up, takes it at once, and starts to print.`; }
+      else say = `${bib} goes into slot ${slot} and has to wait: the task is still busy with ${s.bib}.`;
+    }
+  } else { s.line = s.left ? 'log_line("bib %d", bib);' : RECV; say = s.left ? `10 ms pass. The task goes on with ${s.bib}.` : '10 ms pass. The task is blocked, and the idle task has the CPU.'; }
+  s.t += 10;
+  if (s.left && !(s.left -= 10)) {
+    s.done++; const old = s.bib;
+    if (s.n) { take(s); say += ` Then the task takes ${s.bib}.`; } else say += ` Then ${old} is done, and the task sleeps.`;
+  }
+  s.say = say;
+}
+function gaps(runs, from, to) { const g = []; let t = from; for (const [a, b] of runs) { if (a > t) g.push([t, a]); t = Math.max(t, b); } if (t < to) g.push([t, to]); return g; }
+const burstPic = s => {
+  const from = Math.max(0, s.t - 100), now = s.t, runs = upto(s.runs, now), free = gaps(runs, 0, now), tk = []; for (let t = from; t <= from + 120; t += 40) tk.push([t, t + (t === from ? ' ms' : '')]);
+  return fit(lanes({ from, to: from + 120, now, h: 38, ticks: tk, rows: [
+    { name: 'interrupt', kind: 'write', run: s.hits.filter(h => !h[1]).map(h => [h[0], h[0] + 3]), broken: s.hits.filter(h => h[1]).map(h => [h[0], h[0] + 7]) },
+    { name: 'result task', kind: 'read', run: runs, blocked: free }, { name: 'idle task', run: free, ready: runs.map(r => r.slice(0, 2)) }] }),
+  two(lab(`queue: ${s.n} waiting`) + ring2({ cells: s.q, marks: io(s.into, s.from) }), table('results', [['crossed', s.k], ['printed', s.done], ['lost', s.lost]])));
+};
+
+/* ---------- the whole example, line by line ---------- */
+/* Exactly example.c in freertos/02-queue-from-isr. Change both together. */
+const SRC = String.raw`#include "FreeRTOS.h"
+#include "task.h"
+#include "queue.h"
+#include "main_helpers.h"
+
+static const int runners[4] =
+    { 17, 4, 23, 8 };
+static int next = 0;
+static volatile int lost = 0;
+static QueueHandle_t finish;
+
+static void finish_isr(void)
+{
+    if (next == 4) {
+        return;
+    }
+    int bib = runners[next];
+    next = next + 1;
+
+    BaseType_t woken = pdFALSE;
+    BaseType_t ok;
+    ok = xQueueSendFromISR(
+        finish, &bib, &woken);
+    if (ok != pdPASS) {
+        lost = lost + 1;
+    }
+    simulated_yield_from_isr(woken);
+}
+
+static void result_task(void *arg)
+{
+    int bib;
+    (void)arg;
+
+    for (;;) {
+        xQueueReceive(
+            finish, &bib,
+            portMAX_DELAY);
+        log_line("bib %d, lost %d",
+                 bib, lost);
+        busy_wait_ticks(80);
+    }
+}
+
+int main(void)
+{
+    helpers_init();
+    finish = xQueueCreate(
+        2, sizeof(int));
+    configASSERT(finish != NULL);
+
+    xTaskCreate(
+        result_task, "result",
+        1024, NULL, 2, NULL);
+    simulated_isr_start(
+        finish_isr, 25);
+    vTaskStartScheduler();
+    return 0;
+}`.split('\n');
+const at = (text, from = 0) => SRC.findIndex((l, i) => i >= from && l.includes(text));
+const MEANS = {
+  '#include "FreeRTOS.h"': 'The FreeRTOS kernel. This line must come before the other FreeRTOS headers.',
+  '#include "task.h"': 'Functions for tasks. A task is a function with its own turn on the CPU, as if it were a program of its own.',
+  '#include "queue.h"': 'Functions for queues.',
+  '#include "main_helpers.h"': 'Helpers of this practice kit: printing a line, keeping the CPU busy, and the simulated interrupt.',
+  'static const int runners[4] =': 'Plays the hardware: the numbers that a reader under the finish line would pick up. const: it never changes.',
+  '{ 17, 4, 23, 8 };': 'Four runners, in the order in which they finish. The number on a runner’s shirt is called a bib number.',
+  'static int next = 0;': 'Which runner comes next. Only the interrupt uses it. static: only this file can see it.',
+  'static volatile int lost = 0;': 'How many numbers didn’t fit. volatile: the interrupt can change it at any moment, so the task must really read it every time.',
+  'static QueueHandle_t finish;': 'The queue itself belongs to the kernel. A handle is what you hold on to: it tells the kernel which queue you mean.',
+  'static void finish_isr(void)': 'The interrupt function. ISR means interrupt service routine. No task calls it: the hardware does.',
+  'if (next == 4) {': 'Has everyone finished?',
+  'return;': 'Nothing to do, so the interrupt ends right away.',
+  'int bib = runners[next];': 'Get the number. On a real chip, this line reads a register of the hardware. bib is a local variable: it’s gone when the function ends.',
+  'next = next + 1;': 'Be ready for the next runner.',
+  'BaseType_t woken = pdFALSE;': 'A flag for the kernel. pdFALSE is 0. You must set it yourself: the kernel only ever changes it to pdTRUE, which is 1.',
+  'BaseType_t ok;': 'BaseType_t is FreeRTOS’s own number type for yes-or-no answers like this one.',
+  'ok = xQueueSendFromISR(': 'Puts a copy in the queue. FromISR in the name means: made for interrupts, it never waits. The next line says what to send.',
+  'finish, &bib, &woken);': 'Which queue, the address of the data to copy, and the address of the flag, so the kernel can change it.',
+  'if (ok != pdPASS) {': 'pdPASS is 1: it’s in the queue. If the queue was full, you get errQUEUE_FULL, which is 0. Always look.',
+  'lost = lost + 1;': 'The number is gone. An interrupt can’t try again later, but it can count.',
+  'simulated_yield_from_isr(woken);': 'Yield means: let another task run. On a real chip, this line is portYIELD_FROM_ISR(woken). See below the program.',
+  'static void result_task(void *arg)': 'The task. Every task function looks like this: it gets one pointer, and it never returns.',
+  'int bib;': 'The task’s own variable. It has the same name as the one in the interrupt, but it’s a different one.',
+  '(void)arg;': 'We don’t use arg. This line tells the compiler that it’s on purpose, so it doesn’t warn.',
+  'for (;;) {': 'A loop without an end. A task does its work again and again.',
+  'xQueueReceive(': 'Takes the oldest item out of the queue. If the queue is empty, the task goes to sleep here.',
+  'finish, &bib,': 'Which queue, and the address of the variable that the item is copied to.',
+  'portMAX_DELAY);': 'How long to wait at most. With the settings of this kit, portMAX_DELAY means forever. So when the line ends, there’s a number in bib.',
+  'log_line("bib %d, lost %d",': 'Prints a line, with the time in front. %d is replaced by a number from the next line.',
+  'bib, lost);': 'The two numbers to print.',
+  'busy_wait_ticks(80);': 'Pretends that printing the result takes 80 ms. The task keeps the CPU the whole time.',
+  'int main(void)': 'The program starts here. main gets everything ready, then hands over to the kernel.',
+  'helpers_init();': 'Prepares log_line.',
+  'finish = xQueueCreate(': 'Asks the kernel for a queue. It must be there before the first interrupt.',
+  '2, sizeof(int));': 'Two slots, each big enough for one int. sizeof gives the size in bytes. Every item in a queue has the same size.',
+  'configASSERT(finish != NULL);': 'A safety check. If there wasn’t enough memory, the handle is NULL, and the program stops here with a message.',
+  'xTaskCreate(': 'Asks the kernel to make a task.',
+  'result_task, "result",': 'The function that it runs, and a name for messages.',
+  '1024, NULL, 2, NULL);': 'Stack size (memory for its local variables), nothing for arg, priority 2, and no handle. A higher priority goes first. The idle task has 0.',
+  'simulated_isr_start(': 'Starts the simulated hardware.',
+  'finish_isr, 25);': 'It calls finish_isr every 25 ticks. A tick is the kernel’s clock: here, one per millisecond.',
+  'vTaskStartScheduler();': 'The kernel takes over. The scheduler is the part that decides which task runs. This call never returns.',
+  'return 0;': 'Never reached.'
+};
+const means = i => MEANS[SRC[i].trim()] || '';
+
+/* Runs the program once and writes down every line. Times without the 1 or 2 ms that differ from run to run. */
+const STEPS = (() => {
+  const out = [], v = { next: 0, lost: 0, bib: '', woken: '', ok: '' }, q = { slots: blank(2), n: 0, into: 0, from: 0, made: false }, st = { result: '–', idle: '–' };
+  let t = 0, fn = 'main', jump = true, woke = 0; const hits = [], run = [];
+  const MAIN = at('int main'), ISR = at('void finish_isr'), TASK = at('void result_task');
+  const rec = (text, say, chg = [], hit = {}) => {
+    const from = { main: MAIN, finish_isr: ISR, result_task: TASK }[fn];
+    out.push({ ln: at(text, from), say, main: jump, fn, t, chg, hit, v: { ...v }, q: { ...q, slots: [...q.slots] }, st: { ...st }, hits: hits.map(h => [...h]), run: run.map(r => [...r]) }); jump = false;
+  };
+  const go = (name, time) => { fn = name; t = time; jump = true; v.bib = v.woken = v.ok = ''; };
+  const get = () => { const b = q.slots[q.from]; q.slots[q.from] = ''; q.from = (q.from + 1) % 2; q.n--; return b; };
+
+  rec('helpers_init();', 'main gets everything ready. First the printing.');
+  q.made = true; rec('finish = xQueueCreate(', 'The queue is there: two empty slots. in is the slot for the next number, out is where the next one is taken.', ['q']);
+  rec('configASSERT', 'Is finish a real handle? Yes, there was enough memory.');
+  st.result = 'ready'; rec('xTaskCreate(', 'The result task exists, and it’s ready: it wants the CPU. But the kernel hasn’t started yet.', ['result']);
+  rec('simulated_isr_start', 'From now on, the simulated hardware interrupts every 25 ms.');
+  st.idle = 'ready'; rec('vTaskStartScheduler', 'The kernel starts. It also makes the idle task, for when nobody else wants the CPU. Who goes first?', ['idle']);
+  go('result_task', 1); Object.assign(st, { result: 'blocked', idle: 'running' });
+  rec('xQueueReceive', 'The result task: it has the highest priority. But the queue is empty, so it’s blocked at this line. The idle task runs.', ['result', 'idle']);
+
+  const isr = (time, asleep) => {
+    go('finish_isr', time); hits.push([time, false]); const who = asleep ? 'idle' : 'result', i = v.next; st[who] = 'paused';
+    if (i === 4) {
+      rec('if (next == 4)', `${time} ms: the interrupt again. Have all four crossed the line? Yes.`, [who]);
+      rec('return;', time === 125 ? 'Nothing to do. The result task goes on where it was paused.' : 'Nothing to do, so back to the result task.'); st[who] = 'running'; return;
+    }
+    rec('if (next == 4)', `${time} ms: a runner crosses the line. The interrupt pauses the ${who} task. Have all four finished? No.`, [who]);
+    v.bib = [17, 4, 23, 8][i]; rec('int bib = runners', `The reader says ${v.bib}.`, ['bib']);
+    v.next++; rec('next = next + 1', `next is ${v.next}.`, ['next']);
+    v.woken = 0; rec('woken = pdFALSE', 'No task woken yet, so woken starts at 0.', ['woken']);
+    const slot = q.into, full = q.n === 2;
+    if (full) v.ok = 0; else { q.slots[slot] = v.bib; q.into = (slot + 1) % 2; q.n++; v.ok = 1; if (asleep) { v.woken = 1; st.result = 'ready'; } }
+    rec('ok = xQueueSendFromISR', full ? 'Both slots are taken. The call doesn’t wait: it returns 0 at once, and 8 isn’t in the queue.'
+      : asleep ? '17 is in slot 0. A task was waiting for it, and it’s more important than the idle task: woken is 1.'
+      : `A copy of ${v.bib} goes into slot ${slot}. ` + (i === 1 ? 'The result task isn’t waiting for it, it’s busy. So woken stays 0.' : 'Now the queue is full.'), full ? ['ok'] : asleep ? ['ok', 'woken', 'result'] : ['ok'], full ? {} : { [slot]: 'write' });
+    rec('if (ok != pdPASS)', full ? 'Did it work? No, ok is 0.' : 'Did it work? Yes, ok is 1. Skip the next line.');
+    if (full) { v.lost++; hits[hits.length - 1][1] = true; rec('lost = lost + 1', 'Runner 8 is lost. lost is 1, so at least the program knows.', ['lost']); }
+    rec('simulated_yield_from_isr', asleep ? 'woken is 1, so ask for a switch. When the interrupt ends, the CPU goes to the result task, not back to idle.' : 'woken is 0: no switch needed. The CPU goes back to the result task.');
+    if (!asleep) st[who] = 'running';
+  };
+  const print = (time, how) => {
+    v.bib = get(); run.push([time, time + 80, v.bib]); st.result = 'running'; st.idle = 'ready';
+    if (how === 'woke') { rec('log_line', `The result task wakes up inside xQueueReceive. bib is ${v.bib} now, and the slot is free. It prints: bib ${v.bib}, lost ${v.lost}.`, ['bib', 'result', 'idle'], { }); }
+    else { rec('xQueueReceive', how, ['bib']); rec('log_line', `It prints: bib ${v.bib}, lost ${v.lost}.` + (v.bib === 4 ? ' The interrupt counted that one.' : ' Runner 8 never shows up.')); }
+    rec('busy_wait_ticks', time === 25 ? 'Printing takes 80 ms, until 105 ms. But the next runner won’t wait that long.' : time === 105 ? 'Busy again, until 185 ms.' : 'And once more, until 265 ms.');
+  };
+  isr(25, true); go('result_task', 25); print(25, 'woke');
+  isr(50); isr(75); isr(100);
+  go('result_task', 105); print(105, '105 ms: done with 17, so back to the top. A number is waiting, so no sleep this time: it takes 4, the oldest.');
+  isr(125); isr(150); isr(175);
+  go('result_task', 185); print(185, '185 ms: done with 4. It takes 23, and the queue is empty.');
+  isr(200); isr(225); isr(250);
+  go('result_task', 265); v.bib = 23; Object.assign(st, { result: 'blocked', idle: 'running' });
+  rec('xQueueReceive', '265 ms: the queue is empty, so the task is blocked again. Four runners, three results, and one counted as lost.', ['result', 'idle']);
+  return out;
+})();
+const codePic = (p, start) => {
+  const t = p.t, run = upto(p.run, Math.max(t, 1)), free = gaps(run, 0, t), c = n => !start && p.chg.includes(n), f = (n, names = [n]) => [n, start ? '' : p.v[n], c(n)];
+  run.forEach(r => { if (r[1] - r[0] < 25) r.length = 2; }); if (p.fn === 'result_task' && p.run.length && t === p.run[p.run.length - 1][0]) run.push([t, t + 3]);
+  const hits = p.hits.map(h => [h[0], h[0] + 4]), bad = p.hits.filter(h => h[1]).map(h => [h[0], h[0] + 9]);
+  return fit(lanes({ to: 300, now: start ? undefined : p.fn === 'finish_isr' ? t + 8 : t, h: 22, ticks: [[0, '0 ms'], [100, '100'], [200, '200'], [300, '300']], rows: [
+    { name: 'interrupt', kind: 'write', run: start ? [] : hits.filter((h, i) => !p.hits[i][1]), broken: start ? [] : bad },
+    { name: 'result', kind: 'read', run: start ? [] : run, blocked: start || !t ? [] : free }, { name: 'idle', run: start || !t ? [] : free, ready: start ? [] : run.map(r => r.slice(0, 2)) }] }),
+  two(ring2({ cells: start || !p.q.made ? ['?', '?'] : p.q.slots, marks: start || !p.q.made ? [] : io(p.q.into, p.q.from), hit: start ? {} : p.hit }) + table('tasks', ['result', 'idle'].map(n => [n, start ? '' : p.st[n], c(n)])),
+    table(start ? 'main' : p.fn, ['next', 'lost', 'bib', 'woken', 'ok'].map(n => f(n)))));
+};
+const LOG = ['$ make EX=02-queue-from-isr example', '[    25] bib 17, lost 0', '[   105] bib 4, lost 1', '[   185] bib 23, lost 1'];
+
+/* ---------- break it ---------- */
+const CHECK = ['ok = xQueueSendFromISR(', '    finish, &bib, &woken);', 'if (ok != pdPASS) {', '    lost = lost + 1;', '}'];
+const PTR = ['int *p = &bib;', 'ok = xQueueSendFromISR(', '    finish, &p, &woken);'];
+const PTRS = [
+  { bib: 17, q: ['→ bib', ''], out: ['', '', ''], line: 'int *p = &bib;', say: 'Runner 17. This time the queue gets the address of bib, a local variable. It doesn’t get the number.' },
+  { bib: 0, q: ['', ''], out: [0, '', ''], line: 'log_line("bib %d, lost %d",\n    *bib, lost);', say: 'The interrupt is over, and other functions use that memory now. The task looks there and finds 0.' },
+  { bib: 4, q: ['', '→ bib'], out: [0, '', ''], line: 'xQueueSendFromISR(\n    finish, &p, &woken);', say: 'Runner 4 crosses while the task is busy. The queue gets the address where bib is this time.' },
+  { bib: 23, q: ['→ bib', '→ bib'], out: [0, '', ''], line: 'xQueueSendFromISR(\n    finish, &p, &woken);', say: 'Runner 23. bib is in the same place again, so the 4 is gone. The queue holds the same address twice.' },
+  { bib: 8, q: ['→ bib', '→ bib'], out: [0, '', ''], line: LOST, say: 'Runner 8 doesn’t fit in the queue. But its number was already written in that same place.' },
+  { bib: 8, q: ['', ''], out: [0, 8, 8], line: 'log_line("bib %d, lost %d",\n    *bib, lost);', say: 'The task follows both addresses and prints 8 twice. That’s the one runner who was counted as lost.' }
+];
+const WAIT = [
+  { t: 45, q: blank(2), n: 0, into: 1, st: ['running', 'ready'], line: WAITS, say: 'Runner 17. There’s room, so xQueueSend doesn’t have to wait. It all looks fine.' },
+  { t: 78, q: [23, 4], n: 2, into: 1, st: ['running', 'ready'], line: WAITS, say: 'Runners 4 and 23 still fit. The task is busy with 17, and the queue is full now.' },
+  { t: 114, q: [23, 4], n: 2, into: 1, st: ['blocked', 'running'], line: WAITS, say: 'Runner 8. No room, so the kernel puts the current task to sleep: the only one that could make room!' },
+  { t: 300, q: [23, 4], n: 2, into: 1, st: ['blocked', 'running'], line: WAITS, say: 'Nobody takes anything out, so nobody wakes the task. No crash, no message. The results just stop.' }
+];
+const stepper = (list, first = 'Next') => s => row(s.at === list.length - 1 ? btn('reset', 'Start again', 'go') : btn('fwd', first, 'go'), btn('back', 'Back', '', { off: !s.at }));
+const walk = { fwd(s) { s.at++; }, back(s) { s.at--; } };
+const yieldAt = s => { const t = 20 + s.v / 10, run = s.on ? t + .05 : 21.03; return { t, run, late: s.on ? 0 : 10 - s.v }; };
+
+/* ---------- at work: bursts of messages ---------- */
+/* 10 bursts, one every 100 ms. A message per ms arrives, each needs `work` ms. Times are in ms. */
+function dash({ slots, burst: size, work }) {
+  let n = 0, end = -1, lost = 0, peak = 0, last = 0; const runs = [];
+  for (let t = 0; t < 2600; t++) {
+    const idle = end <= t && !n && end !== t;
+    if (t < 1000 && t % 100 < size) { if (n < slots) { n++; if (!idle) peak = Math.max(peak, n); } else { lost++; if (t >= 900) last++; } }
+    if (end <= t && n) { n--; end = t + work; runs.push([t, end]); }
+  }
+  return { sent: 10 * size, lost, peak, last, runs };
+}
+function merge(runs) { const m = []; for (const [a, b] of runs) { const l = m[m.length - 1]; if (l && l[1] === a) l[1] = b; else m.push([a, b]); } return m; }
+
+/* ---------- your turn: predict ---------- */
+const pick = a => a[rnd(a.length)];
+const CALLS = [
+  ['xQueueSendFromISR(\n    q, &v, &woken);', 1, 'its name ends in FromISR: it never waits.'], ['xTaskGetTickCountFromISR();', 1, 'its name ends in FromISR, so it’s made for this.'],
+  ['lost = lost + 1;', 1, 'it’s plain C and very short.'], ['vTaskNotifyGiveFromISR(\n    task, &woken);', 1, 'its name ends in FromISR: it never waits.'],
+  ['xQueueSend(\n    q, &v, portMAX_DELAY);', 0, 'it may wait for room, and an interrupt can’t wait. Use the FromISR version.'], ['vTaskDelay(10);', 0, 'it puts a task to sleep, and an interrupt isn’t a task.'],
+  ['log_line("runner");', 0, 'it may have to wait until another task has finished printing, and an interrupt can’t wait.'], ['busy_wait_ticks(10);', 0, 'it wastes 10 ms, and the tick that it waits for can’t come during this interrupt.'],
+  ['xQueueReceive(\n    q, &v, portMAX_DELAY);', 0, 'it sleeps while the queue is empty, and an interrupt can’t sleep.']
+];
+const someBibs = n => { const all = [...BIBS, 7, 38, 51, 19], o = []; while (o.length < n) o.push(...all.splice(rnd(all.length), 1)); return o; };
+const FIVE = 5, held = (from, list) => { const c = blank(FIVE); list.forEach((b, i) => { c[(from + i) % FIVE] = b; }); return c; };
+const lossTimes = q => { const o = []; for (let t = q.gap / 2; t < q.busy; t += q.gap) o.push(t); return o; };
+const KINDS = [
+  () => { const n = 2 + rnd(3), list = someBibs(n), from = rnd(FIVE); return { kind: 'out', list, from, ans: list[0], choices: [...list].sort((a, b) => a - b).map(b => [b, b]), line: RECV, text: 'The task takes one number out of this queue. Which one does it get?' }; },
+  () => { const n = rnd(3) ? 1 + rnd(4) : FIVE, bib = 60 + rnd(30); return { kind: 'fill', list: someBibs(n), from: rnd(FIVE), bib, ans: Math.min(FIVE, n + 1), choices: [0, 1, 2, 3, 4, 5, 6].map(v => [v, v]), line: SEND, text: `The task is busy. Runner ${bib} crosses the line. How many numbers are in the queue afterwards?` }; },
+  () => { const slots = 1 + rnd(4), gap = pick([20, 40]), busy = gap === 20 ? pick([40, 60, 80, 100, 120]) : pick([80, 120]), n = busy / gap; return { kind: 'lost', slots, gap, busy, ans: Math.max(0, n - slots), choices: [0, 1, 2, 3, 4, 5, 6].map(v => [v, v]), line: `xQueueCreate(${slots}, sizeof(int));`, text: `The queue is empty and has ${slots} slot${slots > 1 ? 's' : ''}. The task is busy for ${busy} ms while the runners in the picture cross. How many are lost?` }; },
+  () => { const w = 1 + rnd(3), r = rnd(4), asleep = rnd(4) > 0; return { kind: 'woken', w, r: asleep ? r : w, asleep, ans: asleep && w > r ? 1 : 0, choices: [[1, '1 (pdTRUE)'], [0, '0 (pdFALSE)']], line: SEND, text: 'woken starts at 0, and there’s room in the queue. What is it after this line?' }; },
+  () => { const names = pick([['motor', 'screen'], ['result', 'logger'], ['radio', 'menu']]), r = 1 + rnd(3); let w = 1 + rnd(3); if (w === r) w = r % 3 + 1; const y = rnd(4) > 0; return { kind: 'next', names, w, r, y, ans: y && w > r ? 'w' : 'r', choices: [['w', names[0]], ['r', names[1]]], line: y ? 'portYIELD_FROM_ISR(woken);' : '/* no portYIELD_FROM_ISR */', text: `The interrupt sends data to the task ${names[0]}, which was waiting for it. Which task runs right after the interrupt?` }; },
+  () => { const [line, ans, why] = pick(CALLS); return { kind: 'call', line, ans, why, choices: [[1, 'Yes'], [0, 'No']], text: 'May an interrupt do this?' }; },
+  () => { const [a, b] = someBibs(2), ptr = rnd(2); return { kind: 'copy', a, b, ptr, ans: ptr ? b : a, choices: [[a, a], [b, b]].sort((x, y) => x[0] - y[0]), line: ptr ? 'xQueueSendFromISR(\n    q, &address, &woken);' : 'xQueueSendFromISR(\n    q, &bib, &woken);', text: ptr ? `bib is a global variable. The interrupt sent its address, not its value. What does the task find there?` : `The interrupt sent bib, and changed it a moment later. What does the task get from the queue?` }; }
+];
+const quizPic = (q, z) => {
+  if (q.kind === 'out' || q.kind === 'fill') {
+    const list = z.done && q.kind === 'fill' && q.list.length < FIVE ? [...q.list, q.bib] : q.list, hit = z.done && q.kind === 'out' ? { [q.from]: 'read' } : z.done && list !== q.list ? { [(q.from + list.length - 1) % FIVE]: 'write' } : {};
+    return fit(lab('The queue'), ring2({ cells: held(q.from, list), marks: io((q.from + list.length) % FIVE, q.from), hit }));
+  }
+  if (q.kind === 'lost') {
+    const hits = lossTimes(q), w = 3;
+    return fit(lanes({ to: 125, ticks: [[0, '0 ms'], [40, '40'], [80, '80'], [120, '120']], rows: [
+      { name: 'interrupt', kind: 'write', run: hits.filter((h, i) => !z.done || i < q.slots).map(h => [h, h + w]), broken: z.done ? hits.filter((h, i) => i >= q.slots).map(h => [h, h + 9]) : [] },
+      { name: 'result task', kind: 'read', run: [[0, q.busy, 'busy']] }] }), lab('The queue at the start'), cells({ cells: blank(q.slots) }));
+  }
+  if (q.kind === 'woken') return fit(table('when the interrupt hits', q.asleep ? [['result task', 'blocked, waiting for data'], ['its priority', q.w], ['another task', 'running'], ['its priority', q.r]] : [['result task', 'running, busy'], ['its priority', q.w], ['idle task', 'ready'], ['its priority', 0]]));
+  if (q.kind === 'next') return fit(table('when the interrupt hits', [[q.names[0], 'blocked, waiting for data'], ['its priority', q.w], [q.names[1], 'running'], ['its priority', q.r]]), lab(q.y ? 'The interrupt ends with the line below.' : 'The interrupt forgets the switch.'));
+  if (q.kind === 'call') return fit(lanes({ to: 100, rows: [{ name: 'interrupt', kind: 'write', run: [[40, 60, 'this line']] }, { name: 'a task', run: [[0, 40], [60, 100]] }] }));
+  return fit(table('bib', [['when it was sent', q.a], ['a moment later', q.b]]), lab(q.ptr ? 'In the queue: the address of bib' : 'In the queue'), cells({ cells: [z.done ? q.ptr ? '→ bib' : q.a : '?', ''] }));
+};
+const quizWhy = q => ({
+  out: () => `the oldest one, where out points: ${q.ans}. First in, first out.`,
+  fill: () => q.list.length === FIVE ? `all 5 slots were taken, so ${q.bib} is lost. There are still 5 in the queue.` : `there were ${q.list.length}, and there was room for one more: ${q.ans}.`,
+  lost: () => { const n = q.busy / q.gap, runners = n + ' runner' + (n > 1 ? 's' : ''); return q.ans ? `${runners} crossed, and ${q.slots === 1 ? 'the first one fits' : `the first ${q.slots} fit`}. So ${q.ans} ${q.ans > 1 ? 'are' : 'is'} lost.` : `${runners} crossed, and there ${q.slots === 1 ? 'is 1 slot' : `are ${q.slots} slots`}. Nothing is lost.`; },
+  woken: () => !q.asleep ? 'the task wasn’t waiting for the queue, so nobody was woken. It stays 0.' : q.w > q.r ? `the result task wakes up, and its priority ${q.w} is higher than ${q.r}.` : q.w === q.r ? `the result task wakes up, but ${q.w} isn’t higher than ${q.r}. It stays 0.` : `the result task wakes up, but its priority ${q.w} is lower than ${q.r}. It stays 0.`,
+  next: () => q.w < q.r ? `${q.names[1]} has the higher priority (${q.r} against ${q.w}), so it goes on. ${q.names[0]} is ready and has to wait.` : q.y ? `${q.names[0]} is ready now, and ${q.w} is higher than ${q.r}. The switch happens as soon as the interrupt ends.` : `nobody asked for a switch, so the CPU goes back to ${q.names[1]}. ${q.names[0]} has to wait, usually until the next tick.`,
+  call: () => q.why,
+  copy: () => q.ptr ? `the queue copied the address, not the number. The task looks there now, and finds ${q.b}.` : `the queue has its own copy, made when it was sent: ${q.a}.`
+}[q.kind]());
+
+/* ---------- your turn: the exercise, with hints ---------- */
+const path = (st, hot) => chart({ view: '0 0 340 230', h: 230, w: 128, name: 'From the interrupt to the task', nodes: [['interrupt', 80, 45], ['queue', 260, 115], ['task', 80, 185]],
+  edges: [{ d: 'M146 45H260V88', x: 206, y: 30, t: 'send', ev: true }, { d: 'M260 141V185H148', x: 206, y: 202, t: 'receive' }], st, hot });
+const TASKS = [
+  { name: '1 Create', sig: 'static QueueHandle_t\n    g_adc_queue = NULL;', what: 'TODO 1, in main: create a queue for ADC_QUEUE_LENGTH samples, and check the result.', pic: fit(lab('5 slots, each as big as one sample'), cells({ cells: blank(5) })),
+    nudge: 'A queue needs two numbers: how many items, and how big one item is. What does the function return when there is no memory?',
+    steps: ['g_adc_queue = xQueueCreate( ADC_QUEUE_LENGTH, sizeof( adc_sample_t ) );', 'configASSERT( g_adc_queue != NULL );', 'It must exist before the ISR starts. Try sending from the ISR before you create the queue: the kernel’s configASSERT stops the program and prints the file and line.'] },
+  { name: '2 Send', sig: 'adc_sample_t sample;', what: 'TODO 2, in adc_conversion_complete_isr: send the sample to the queue.', pic: path(0, -1),
+    nudge: 'In an ISR, only functions ending in FromISR. The third argument is a flag the kernel may set: what must it be before the call?',
+    steps: ['Declare BaseType_t higher_priority_task_woken = pdFALSE;', 'Send the sample with xQueueSendFromISR( queue, &item, &woken ).'] },
+  { name: '3 Count', sig: 'static volatile uint32_t\n    g_dropped_samples = 0;', what: 'TODO 3, in the interrupt: the queue may be full. Count what you lose.', pic: fit(lab('Samples 20 to 24 are waiting. Now 25 arrives.'), cells({ cells: [20, 21, 22, 23, 24], extra: { text: 25, name: 'no room', broken: true } })),
+    nudge: 'The send function tells you with its return value. You cannot wait here.',
+    steps: ['If the send returned errQUEUE_FULL, add 1 to g_dropped_samples.'] },
+  { name: '4 Switch', sig: 'void simulated_yield_from_isr\n    ( BaseType_t ... );', what: 'TODO 4: end the interrupt by asking for a task switch, if one is needed.', pic: fit(lanes({ to: 100, now: 60, rows: [{ name: 'interrupt', kind: 'write', run: [[35, 60]] }, { name: 'PROC', kind: 'read', blocked: [[0, 48]], ready: [[48, 60], [60, 100, 'me?']] }, { name: 'idle task', run: [[0, 35]], ready: [[35, 60], [60, 100, 'or me?']] }] })),
+    nudge: 'Which variable knows whether a higher-priority task was woken?',
+    steps: ['End the ISR with simulated_yield_from_isr( higher_priority_task_woken );', 'On a Cortex-M it’s portYIELD_FROM_ISR( higher_priority_task_woken );'] },
+  { name: '5 Receive', sig: 'void adc_processing_task(\n    void * parameters )', what: 'TODO 5, in the task: sleep until a sample arrives, and check that you got one.', pic: path(2, 1),
+    nudge: 'Receiving can block for as long as you like. Which constant means “forever”? Where does the sample get copied to?',
+    steps: ['Block on xQueueReceive( g_adc_queue, &sample, portMAX_DELAY ).', 'Check that it returned pdPASS.'] },
+  { name: '6 Gap', sig: 'uint32_t\nexpected_sequence_number = 0;', what: 'TODO 6, in the task: notice lost samples. Log how many are missing, and the ISR’s drop counter.', pic: fit(lab('The numbers of the samples you receive'), cells({ cells: [22, 23, 24, 28, 29], hit: { 3: 'read' } })),
+    nudge: 'Each sample has a number. Which number did you expect? After a gap, what do you expect next?',
+    steps: ['If sample.sequence_number is not expected_sequence_number, log a GAP line with the number of missing samples and the value of g_dropped_samples.', 'Then set expected_sequence_number = sample.sequence_number + 1.'] },
+  { name: '7 Log', sig: 'void log_line(\n  const char * format, ... );', what: 'TODO 7, in the task: log the sample, how long it waited in the queue, and how many more are waiting.', pic: fit(table('sample', [['sequence_number', 20], ['value', 2000], ['tick_taken', 1050]]), table('the kernel', [['tick now', 1400]])),
+    nudge: 'The sample carries the tick when it was taken. The queue can tell you its length: look for a function starting with uxQueue.',
+    steps: ['Log the number and the value.', 'How long it waited: xTaskGetTickCount() - sample.tick_taken.', 'How many more: uxQueueMessagesWaiting( g_adc_queue ).'] },
+  { name: '8 Slow job', sig: '#define SLOW_JOB_MS    400', what: 'TODO 8, in the task: every 20 samples, do a slow job that keeps the CPU for 400 ms, and log it.', pic: fit(lanes({ from: 850, to: 1500, ticks: [[900, '900'], [1200, '1200'], [1450, '1450']], rows: [{ name: 'interrupt', kind: 'write', run: [...Array(13).keys()].map(i => [850 + i * 50 + 1, 850 + i * 50 + 8]) }, { name: 'PROC', kind: 'read', run: [850, 900, 950].map(t => [t + 8, t + 18]).concat([[1000, 1400, 'slow job'], [1450, 1460]]) }] })),
+    nudge: 'Count the samples you processed and use %. This job must keep the CPU: which of the two waits from exercise 01?',
+    steps: ['Count samples_processed.', 'Every SLOW_JOB_EVERY_N_SAMPLES samples, log “slow job” and call busy_wait_ticks() for SLOW_JOB_MS.'] }
+];
+
+Kit.lesson({ parts: [
+  { id: 'see-it', name: 'See it', steps: [
+    { id: 'one', name: 'One runner',
+      init: () => ({ at: 0 }),
+      view: s => ({ pic: onePic(s), say: ONE[s.at].say, line: ONE[s.at].line, ctl: stepper(ONE)(s),
+        low: `<section><h2>The problem</h2><p>A runner crosses the finish line. A reader under the line picks up the number from a chip in the shoe, and says “now!”. That’s an interrupt: the CPU drops what it’s doing and runs a short function.</p><p>That function must be quick. While it runs, no task can run, and other interrupts may have to wait too. So it does only two things: pick up the number, and hand it over. A <b>task</b> does the slow work.</p></section>
+<section><h2>Three words for a task</h2><ul><li><b>Running</b> (solid): it has the CPU. Only one task can.</li><li><b>Ready</b> (dashed): it could run, but something more urgent has the CPU.</li><li><b>Blocked</b> (thin line): it waits for something, such as data in a queue. It uses no CPU time.</li></ul><p>Every task has a <b>priority</b>. Of all tasks that aren’t blocked, the highest one runs. The <b>idle task</b> belongs to the kernel. It has the lowest priority, 0, so it runs when nobody else wants to.</p><p>The picture is zoomed in, and not to scale: a real interrupt takes microseconds. “Paused” is our word. For the kernel, an interrupted task still counts as running.</p></section>` }),
+      on: walk },
+    { id: 'burst', name: 'A burst',
+      init: line0,
+      view: s => ({ pic: burstPic(s), say: s.say, line: s.line, ctl: row(btn('cross', 'A runner crosses', 'w'), btn('wait', 'Wait 10 ms')) + row(btn('reset', 'Start again')),
+        low: `<section><h2>You know this ring</h2><p>It’s the ring buffer of C kata 01. <b>in</b> is head and <b>out</b> is tail. The kernel adds three things:</p><ul><li><b>Sleeping and waking.</b> A task can wait for data without using the CPU.</li><li><b>Items of any size.</b> You choose the size when you create the queue, and the kernel copies that many bytes.</li><li><b>Protection.</b> Several tasks and interrupts can use the same queue.</li></ul><p>It also keeps a count, so it can fill every slot. In kata 01, one slot had to stay empty.</p></section>
+<section><h2>What the queue buys you</h2><p>Three runners can cross right behind each other, and nobody is lost. The task catches up when it’s quiet.</p><p>Now try it with ten runners, one after another. A queue helps with a burst. It doesn’t make the task faster.</p><p>Every tap is 10 ms. The interrupt is drawn wider than it is, and stripes mean that the number was lost.</p></section>` }),
+      on: { cross(s) { burst(s, true); }, wait(s) { burst(s, false); } } }
+  ] },
+
+  Kit.code({ lines: SRC, steps: STEPS, means, pic: codePic, big: 'Next switch',
+    intro: 'Four runners cross, and one task prints. Run it line by line, or tap any line to see what it means.',
+    low: `<section><h2>What’s real, and what’s simulated?</h2><p>The kernel is the real FreeRTOS, running on the laptop. The tasks and the queue are real too.</p><p>The interrupt is simulated. The kernel’s own clock interrupt, the <b>tick</b>, comes about once a millisecond, and the practice kit lets every 25th tick call <code>finish_isr</code>.</p><p>The times can differ by 1 or 2 ms from run to run. The order of the lines doesn’t. The kernel also has a timer task. It sleeps the whole time, so it isn’t in the picture. An interrupt is drawn wider than it is, and stripes mean a lost number.</p>${term(LOG, { top: true, h: 100 })}</section>
+<section><h2>The last line of the interrupt</h2><p>On a real chip with a Cortex-M, the interrupt ends with <code>portYIELD_FROM_ISR(woken)</code>. If woken is 1, the switch happens as soon as the interrupt is over.</p><p>In the simulator, the interrupt runs inside the tick, and the kernel looks for a more important task right after that anyway. So <code>simulated_yield_from_isr</code> only counts how often you asked. You write the line in the same place, with the same flag.</p></section>
+<section><h2>Play with it on the laptop</h2><p>This is <code>example.c</code> in <code>freertos/02-queue-from-isr</code>. Go to <code>practice/freertos</code>, run <code>make EX=02-queue-from-isr example</code>, then change it:</p>
+<details><summary>Give the queue 3 slots. Who is lost?</summary><p>Nobody. 4, 23 and 8 all fit while the task is busy with 17, and all four are printed, at 25, 105, 185 and 265 ms.</p></details>
+<details><summary>Go back to 2 slots, and let printing take 20 ms, not 80. What happens?</summary><p>All four are printed at once, at 25, 50, 75 and 100 ms. The task is asleep again before the next runner comes, so the queue is never full.</p></details></section>` }),
+
+  { id: 'break-it', name: 'Break it', steps: [
+    { id: 'check', name: 'No check',
+      init: () => ({ at: 0, on: 0 }),
+      view(s) {
+        const k = Math.min(4, s.at), bibs = [17, 4, 23, 8], done = s.at === 5, res = done ? [17, 4, 23] : [s.at ? 17 : '', '', ''], lost = s.on && k === 4 ? 1 : 0;
+        return { pic: fit(lab('Crossed the line'), cells({ cells: bibs.map((b, i) => i < k ? b : '') }), lab('In the results'), cells({ cells: res, extra: { text: done ? 8 : '', name: done ? 'missing' : '', broken: done } }), table('the program says', [['lost', lost, lost && k === 4]])),
+          say: ['The queue has 2 slots, and the task is slow. Nobody checks whether a number fits. Let the runners come.', 'Runner 17. The task was asleep, so the result is printed at once.', 'Runner 4 waits in the queue. The task is busy.', 'Runner 23 takes the last free slot.', s.on ? 'Runner 8 doesn’t fit. xQueueSendFromISR returns 0, the program sees it, and lost becomes 1.' : 'Runner 8 doesn’t fit. xQueueSendFromISR returned 0 to say so, but nobody looked at it.',
+            s.on ? 'Runner 8 is still missing. But now the program knows, and so do you: the queue is too short.' : 'Runner 8 ran the whole race and isn’t in the results. The program says lost = 0, so nobody looks.'][s.at],
+          line: s.on ? LOST : SEND,
+          ctl: row(done ? btn('again', 'Start again', 'go') : btn('fwd', s.at === 4 ? 'Let the task finish' : 'Next runner', s.at === 4 ? 'go' : 'w'), btn('back', 'Back', '', { off: !s.at })) + row(btn('on', 'Check deleted', '', { v: 0, pressed: !s.on }), btn('on', 'With the check', '', { v: 1, pressed: !!s.on })),
+          low: `<section><h2>The code</h2>${prog(CHECK, -1, s.on ? [] : [2, 3, 4])}<h2>What it really printed</h2>${term(['$ make EX=02-queue-from-isr example', '[    25] bib 17, lost 0', `[   105] bib 4, lost ${s.on}`, `[   185] bib 23, lost ${s.on}`], { top: true, h: 100 })}</section><section><h2>What you’d notice</h2><p>At first nothing. On your desk, runners come one by one. The queue only fills up on a busy day, and then a result is missing now and then.</p><p>Counting doesn’t bring the data back. But a counter that isn’t 0 tells you where to look, and that a longer queue or a faster task is needed.</p></section>` };
+      },
+      on: { ...walk, on(s, v) { s.on = v; }, again(s) { s.at = 0; } } },
+
+    { id: 'pointer', name: 'A pointer',
+      init: () => ({ at: 0 }),
+      view(s) {
+        const p = PTRS[s.at], used = s.at === 1;
+        return { pic: fit(lab(used ? 'The memory where bib was' : 'bib, in the interrupt’s memory'), cells({ cells: [p.bib], broken: used || s.at === 5 }).replace(/<span >0<\/span>/, ''), lab('queue'), ring2({ cells: p.q, marks: io([1, 1, 0, 1, 1, 1][s.at], [0, 1, 1, 1, 1, 1][s.at]) }), lab('printed'), cells({ cells: p.out.map(String), broken: true })),
+          say: p.say, line: p.line, ctl: stepper(PTRS)(s),
+          low: `<section><h2>The code</h2>${prog(PTR)}<p>The queue is created with <code>sizeof(int *)</code>, and the task prints <code>*bib</code>: the number at that address. The compiler gives no warning.</p><h2>What it really printed</h2>${term(['[    25] bib 0, lost 0', '[   105] bib 8, lost 1', '[   185] bib 8, lost 1'], { top: true, h: 80 })}</section>
+<section><h2>Why it’s wrong</h2><p>A queue copies what you give it. Give it a number, and the number is safe. Give it an address, and only the address is copied.</p><p>A local variable lives until its function returns. After that, the next function may use the same memory. What you find there is luck. In the simulator it was 0. On an emulated Cortex-M4 the first number came out right, and the next ones were junk. That’s worse: a quick test looks fine.</p><p>Big data is often sent as an address, to save copying. Then it needs memory that stays, and that nobody writes to until the task is done with it.</p></section>` };
+      },
+      on: walk },
+
+    { id: 'yield', name: 'No yield',
+      init: () => ({ v: 3, on: 0 }),
+      view(s) {
+        const y = yieldAt(s), end = y.run + .5, start = y.t + .05, low = s.on ? [[20.03, y.t], [end, 22]] : [[20.03, y.t], [start, 21], [end, 22]];
+        return { pic: fit(lanes({ from: 20, to: 22, h: 40, ticks: [[20, 'tick 20'], [21, 'tick 21'], [21.98, 'tick 22']], rows: [
+          { name: 'interrupt', kind: 'write', run: [[20, 20.03], [y.t, y.t + .05], [21, 21.03]] },
+          { name: 'result task', kind: 'read', blocked: [[20, y.t], [end, 22]], ready: s.on ? [] : [[y.t, 21.03]], run: [[y.run, end]] },
+          { name: 'low task', run: low, ready: [[s.on ? start : 21, end]] }] }), table('the result task has to wait', [['about', s.on ? '0 ms' : `0.${y.late} ms`, !s.on]])),
+          say: s.on ? 'The interrupt asks for the switch, so the result task runs as soon as the interrupt is over.' : `The result task is ready, but nobody asked for a switch. The low task goes on until the next tick.`,
+          line: s.on ? 'portYIELD_FROM_ISR(woken);' : '/* no portYIELD_FROM_ISR */',
+          ctl: slider('v', 1, 9) + row(btn('on', 'Line deleted', '', { v: 0, pressed: !s.on }), btn('on', 'With the line', '', { v: 1, pressed: !!s.on })),
+          sliders: { v: { value: s.v, label: `The runner crosses 0.${s.v} ms after a tick` } },
+          low: `<section><h2>This one needs a real chip</h2><p>The picture shows a Cortex-M, where an interrupt can come between two ticks. In the simulator it always comes at a tick, so deleting the line changes nothing: it prints the same three lines.</p><p>That’s dangerous. Your code works here, and is slow on the board.</p><p>We tried it with the real kernel on an emulated Cortex-M4. With an interrupt at 20.28 ms, the task ran 0.73 ms later. With the line, it took about 0.01 ms.</p></section>
+<section><h2>What you’d notice</h2><p>No crash and no missing data. The task just reacts late, by up to a whole tick, and differently each time. That hurts when you control a motor, or when more data comes in before the next tick.</p><p>The kernel doesn’t forget the task. It keeps a note, and looks at it at the next tick. If the low task blocks before that, the switch comes earlier.</p></section>` };
+      },
+      on: { v(s, v) { s.v = v; }, on(s, v) { s.on = v; } } },
+
+    { id: 'wait', name: 'Waiting',
+      init: () => ({ at: 0 }),
+      view(s) {
+        const p = WAIT[s.at], t = p.t, run = upto([t < 50 ? [25, 100] : [25, 100, 17]], t), free = gaps(run, 0, t), hits = []; for (let h = 25; h < t; h += 25) hits.push([h, h + 3]);
+        return { pic: fit(lanes({ to: 300, now: t, h: 34, ticks: [[0, '0 ms'], [100, '100'], [200, '200'], [300, '300']], rows: [{ name: 'interrupt', kind: 'write', run: hits.filter(h => h[0] !== 100), broken: t > 100 ? [[100, 109]] : [] }, { name: 'result task', kind: 'read', run, blocked: free }, { name: 'idle task', run: free, ready: run.map(r => r.slice(0, 2)) }] }),
+          two(lab('queue') + ring2({ cells: p.q, marks: io(1, 1) }), table('tasks', [['result', p.st[0], s.at === 2], ['idle', p.st[1], s.at === 2]]))),
+          say: p.say, line: p.line, ctl: stepper(WAIT)(s),
+          low: `<section><h2>The idea sounds good</h2><p>“Don’t lose anything: if the queue is full, wait until there’s room.” In a task, that’s fine. In an interrupt, it isn’t.</p>${prog(['ok = xQueueSend(finish, &bib,', '                portMAX_DELAY);'])}<h2>What it really printed</h2>${term(['[    25] bib 17, lost 0'], { top: true, h: 42 })}<p>And then nothing more. We checked with a debugger: the result task is on the queue’s list of tasks that wait for room.</p></section>
+<section><h2>Why it can’t work</h2><p>Sleeping is something a task does. An interrupt isn’t a task: it just borrows the CPU from whoever was running. So when it “sleeps”, that innocent task goes to sleep.</p><p>On a Cortex-M4 with <code>configASSERT</code> switched on, FreeRTOS stops at the very first <code>xQueueSend</code> in an interrupt, and tells you the file and line. Without it, an emulated chip hung too, once the queue was full. So keep <code>configASSERT</code> on while you develop.</p><p>The rule: in an interrupt, only call FreeRTOS functions whose name ends in <code>FromISR</code>.</p></section>` };
+      },
+      on: walk }
+  ] },
+
+  { id: 'at-work', name: 'At work',
+    init: () => ({ slots: 4, burst: 8, work: 5 }),
+    view(s) {
+      const r = dash(s), need = dash({ ...s, slots: 99 }).peak, all = s.burst * s.work, runs = merge(r.runs).map(([a, b]) => [a - 900, b - 900]), free = gaps(runs, 0, 100);
+      const msgs = `${s.burst} message${s.burst > 1 ? 's' : ''}`;
+      return { pic: fit(lanes({ to: 100, h: 38, ticks: [[0, '0 ms'], [50, '50'], [100, '100']], rows: [{ name: 'interrupt', kind: 'write', run: [[0, s.burst]] }, { name: 'dash task', kind: 'read', run: runs, blocked: free }], marks: r.last ? [{ row: 0, at: s.burst + 2, text: `${r.last} lost` }] : [] }),
+          lab(`Queue at its fullest: ${r.peak} of ${s.slots}`), cells({ cells: blank(s.slots).map((_, i) => i < r.peak ? '•' : '') }), table('in one second', [['messages', r.sent], ['lost', r.lost, r.lost > 0]])),
+        say: all > 100 ? `${msgs} need ${all} ms, and the next burst comes after 100 ms. ` + (r.lost ? 'No queue is long enough.' : 'The queue gets fuller every time.')
+          : r.lost ? `Up to ${need} have to wait at once, but there are ${s.slots} slots. ${r.lost / 10} of ${s.burst} ${r.lost === 10 ? 'is' : 'are'} lost in every burst.`
+          : !need ? `The task handles every message before the next one arrives. The queue is empty almost all the time.` : `At most ${need} wait${need > 1 ? '' : 's'} at once, and there are ${s.slots} slots. Nothing is lost.`,
+        line: `xQueueCreate(\n    ${s.slots}, sizeof(message_t));`,
+        ctl: slider('burst', 1, 12) + slider('work', 1, 12) + row(...[2, 4, 8].map(n => btn('slots', n + ' slots', '', { v: n, pressed: s.slots === n }))),
+        sliders: { burst: { value: s.burst, label: `${msgs} per burst` }, work: { value: s.work, label: `The task needs ${s.work} ms for each` } },
+        low: `<section><h2>The dashboard of a car</h2><p>The engine computer sends speed, temperature and more to the dashboard, over a pair of wires called a CAN bus. Every 100 ms there’s a burst, with one message per millisecond. The interrupt puts each one in the queue, and a task draws it on the screen.</p><p>The picture shows the last of ten bursts. It’s a calculation with whole milliseconds, compared with the real kernel. On a real bus, the timing is less regular.</p></section>
+<section><h2>Two questions for every queue</h2><ul><li><b>How long must it be?</b> As long as the biggest burst, minus what the task handles in the meantime.</li><li><b>Can the task keep up?</b> The work of one burst must fit in the time between two bursts. If not, no queue is long enough.</li></ul>
+<details><summary>8 messages, 5 ms each. How many slots does it need?</summary><p>6. The first one never waits, and the task takes a second one while the burst is still coming in. Try 4 and 8.</p></details>
+<details><summary>12 messages, 9 ms each. What can you do?</summary><p>That’s 108 ms of work every 100 ms, so a longer queue won’t help. Make the work shorter: for example, keep only the newest value of each kind, and draw once per burst.</p></details></section>` };
+    },
+    on: { burst(s, v) { s.burst = v; }, work(s, v) { s.work = v; }, slots(s, v) { s.slots = v; } } },
+
+  { id: 'your-turn', name: 'Your turn', steps: [
+    Kit.quiz({ ask: () => KINDS[rnd(KINDS.length)](), pic: quizPic, why: quizWhy,
+      ready: '<p>Then go to “Write it”, above. You already know every rule it needs.</p></section><section><h2>The rules in short</h2><ul><li>First in, first out.</li><li>The queue holds a <b>copy</b> of what you send.</li><li>A full queue refuses the new item, and the return value says so.</li><li><b>woken</b> becomes 1 only if a task was waiting <b>and</b> its priority is higher than that of the interrupted task.</li><li>In an interrupt, only FreeRTOS functions that end in FromISR.</li></ul>' }),
+    Kit.write({ tasks: TASKS, run: [['On the laptop', ['cd ~/microzed-linux/practice/freertos', 'make EX=02-queue-from-isr run']]],
+      intro: 'Write your code in <code>02-queue-from-isr/exercise.c</code>, then build and run it like this. Stop it with Ctrl-C. Nothing checks your work here, so compare it with “Expected output” in the exercise’s README. After TODO 7, every sample should have waited about 0 ms. After TODO 8, look for five samples at once with long waiting times, and then a GAP line. In the first GAP line, both numbers must be the same.',
+      first: 'Try each part on your own first, for 15 to 20 minutes. The steps are nearly the answer.',
+      after: 'Once it works, compare it with the model answer: <code>diff -u 02-queue-from-isr/exercise.c 02-queue-from-isr/solution.c</code>',
+      low: `<section><h2>What’s different from the example</h2><ul><li>The data comes from an <b>ADC</b>: hardware that turns a voltage into a number. Here it’s simulated, one sample every 50 ms.</li><li>A sample is a <b>struct</b>: its number, its value, and the tick when it was taken. The queue copies all of it.</li><li>The task finds out for itself that samples are missing, from their numbers.</li><li>It’s quick most of the time, with one slow job every 20 samples.</li></ul></section>
+<section><h2>Things you’ll see in the file</h2><ul><li><code>( void ) sample;</code> and the lines at “Placeholders” only keep the compiler quiet. Delete them when you use the variables.</li><li><code>pdMS_TO_TICKS( 50 )</code> turns milliseconds into ticks.</li><li><code>tskIDLE_PRIORITY + 2</code> is priority 2, because the idle task has 0.</li></ul><p>First time? The FreeRTOS kernel must be on your laptop: see “Setup” in <code>practice/freertos/README.md</code>.</p></section>` })
+  ] }
+] });
+}
+</script>
+</body>
+</html>
