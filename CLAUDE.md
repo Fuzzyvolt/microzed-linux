@@ -26,19 +26,20 @@ This repo has three uses:
 ## Practice kit
 
 - Four parts, each in kata format (header and README, `exercise.c` with TODOs, `solution.c`, tests or on-board checks):
-  - `practice/c-katas/` (01-14) runs on the laptop.
-  - `practice/linux/` runs on the MicroZed.
-  - `practice/freertos/` runs on the laptop in the POSIX simulator.
-  - `practice/stm32/` (01-06) is bare metal on the user's STM32H735G-DK: registers only (no HAL); checks print PASS/FAIL over the ST-LINK serial port.
-- `practice/README.md` has the overview, the suggested path and what was tested where. Read it, and the exercise's README and header, before helping with an exercise.
+  - `practice/c-katas/` (01-16) runs on the laptop.
+  - `practice/linux/` (01-06) runs on the MicroZed.
+  - `practice/freertos/` (01-06) runs on the laptop in the POSIX simulator.
+  - `practice/stm32/` (01-11) is bare metal on the user's STM32H735G-DK: registers only (no HAL); checks print PASS/FAIL over the ST-LINK serial port.
+- `practice/README.md` has the overview, the short path (18 exercises, start there), the full path and what was tested where. Read it, and the exercise's README and header, before helping with an exercise.
 - **Hints, not answers.** When the user asks about an exercise:
   - Don't open or quote `solution.c` (or `solution/`), and don't write their `exercise.c` for them.
+  - The short path's exercises (except kata 13) have a `HINTS.md`: nudges first, then the steps, which are nearly the answer. Start from a nudge. Don't quote the steps unless the nudge wasn't enough.
   - Give the smallest hint that gets them unstuck: a question, a concept, or the register or line to look at. Give a bigger hint only if they're still stuck.
   - Show or explain the solution only when the user explicitly asks for it.
   - Explaining concepts, diagrams, quizzing, and reviewing their code without rewriting it are all fine.
 - If a check fails with the model solution (`make solution`, or `make flash-solution` on the STM32), the bug is in the kit, not the user's code: fix it. The Linux, FreeRTOS and STM32 parts have not been run on real hardware or compiled everywhere: see "What was tested where" in `practice/README.md`, and update it when that changes.
 - The user's answers live on their own branch, `my-answers`. If they say they pushed, read their code from that branch. Never commit to it.
-- Kit changes (new exercises, fixes) go in `practice/` on the session branch, like project work, and keep the existing format.
+- Kit changes (new exercises, fixes) go in `practice/` on the session branch, like project work, and keep the existing format. `TODO`s say what the code must do; step-by-step instructions go in `HINTS.md`, below a nudge for each part.
 
 ## Files and git
 
