@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson design sheet</title>
+<meta name="claude:search" content="A style sheet for a set of interactive embedded C lessons. Four small working pictures, a ring buffer, a register, a state machine and an interrupt timeline, share one dark design, with three background colours to switch between and a key to what each colour means. Also called a style guide or design system preview.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Mono:wght@500;700&family=Red+Hat+Text:wght@400;600&display=swap">
+<link rel="stylesheet" href="kit.css">
+<style>
+header{padding:24px 0 16px}header p{margin:8px 0 14px}
+.looks{position:sticky;top:0;background:var(--bg);padding-block:8px 12px;z-index:2}
+.looks .row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));max-width:480px}.looks button{padding:8px 4px}
+.four{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+.low{display:grid;gap:32px 44px;grid-template-columns:minmax(0,1fr);padding-block:36px 52px}
+.bits{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px;width:100%;max-width:420px}
+.bits button{padding:0;height:64px;font:700 24px "Red Hat Mono",monospace;border-color:var(--rule)}
+.bits button.f{border-color:var(--ink)}
+.bits span{text-align:center;font-size:14px;color:var(--mute)}
+.bits b{border-top:2px solid var(--ink);padding-top:4px;text-align:center;font-weight:600;font-size:15px}
+.bits b.q{border-color:var(--rule);color:var(--mute)}
+.time{width:100%;max-width:440px;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.time div{height:58px;border-radius:7px;display:grid;place-items:center;text-align:center;font-weight:600;font-size:14px;line-height:1.15;padding:2px}
+.time em{grid-column:1/-1;font-style:normal;color:var(--mute);font-size:14px}
+.time .m{background:var(--read);color:var(--onmark)}.time .i{background:var(--write);color:var(--onmark)}
+.time .gap{border:2px dashed var(--rule)}
+.time .out{grid-column:1/-1;font:700 30px "Red Hat Mono",monospace;height:62px;margin-top:8px}
+dl{display:grid;grid-template-columns:64px minmax(0,1fr);gap:12px 14px;margin:14px 0 0;align-items:center}
+dt{height:40px;border-radius:7px}dd{margin:0}
+ol{margin:12px 0 0;padding-left:22px}li{margin-bottom:8px;max-width:56ch}
+@media(min-width:680px){.four,.low{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+</head>
+<body>
+<header class="in"><h1>Lesson design sheet</h1>
+<p>Four different topics in one style. Pick a ground, then tap around: every picture works.</p></header>
+<div class="looks"><div class="in"><div class="row" id="looks" role="group" aria-label="Background">
+<button id="graphite">Graphite</button><button id="olive">Olive</button><button id="teal">Teal</button></div></div></div>
+<main class="in">
+<div class="four">
+<section class="stage"><h2>Ring buffer</h2><div class="pic" id="p-ring"></div><p class="say" id="s-ring"></p><div class="code" id="c-ring"></div><div class="row"><button class="w" id="put">Write a byte</button><button class="r" id="get">Read a byte</button></div></section>
+<section class="stage"><h2>Register</h2><div class="pic"><div class="bits" id="p-reg"></div></div><p class="say" id="s-reg"></p><div class="code" id="c-reg"></div><div class="row"><button id="clear">Clear all bits</button></div></section>
+<section class="stage"><h2>State machine</h2><div class="pic" id="p-fsm"></div><p class="say" id="s-fsm"></p><div class="code" id="c-fsm"></div><div class="row"><button class="w" id="press">Press the button</button><button id="time">Let time pass</button></div></section>
+<section class="stage"><h2>Interrupt</h2><div class="pic"><div class="time" id="p-isr"></div></div><p class="say" id="s-isr"></p><div class="code" id="c-isr"></div><div class="row" role="group" aria-label="When the interrupt hits"><button id="i0">Before</button><button id="i1">Between</button><button id="i2">After</button></div></section>
+</div>
+<div class="low">
+<section><h2>What the colours always mean</h2>
+<dl><dt style="background:var(--write)"></dt><dd><b>Coral writes.</b> An interrupt, or the hardware.</dd>
+<dt style="background:var(--read)"></dt><dd><b>Blue reads.</b> The main loop.</dd>
+<dt style="background:var(--ink)"></dt><dd><b>Solid is data.</b> A full slot, a bit that is 1, the active state.</dd>
+<dt style="border:2px solid var(--rule);background:var(--cell)"></dt><dd><b>Outlined is empty.</b> A free slot, a bit that is 0.</dd>
+<dt class="broken"></dt><dd><b>Striped is broken.</b> Wrong or lost data.</dd></dl></section>
+<section><h2>Every lesson has the same four parts</h2>
+<ol><li><b>See it:</b> the smallest version, one line of code at a time.</li><li><b>Break it:</b> remove the important line and watch what goes wrong.</li><li><b>At work:</b> the same idea in a real device, with something to adjust.</li><li><b>Predict:</b> quick questions, until you’re ready to write it.</li></ol>
+<p style="margin-top:16px">The layout stays the same too: picture, one sentence on what just happened, the line of C that did it, then the buttons.</p></section>
+</div>
+</main>
+<script>
+{
+const $=s=>document.getElementById(s), put=(k,say,code)=>{$('s-'+k).textContent=say;$('c-'+k).textContent=code};
+let S={look:'graphite',cells:['','','H','E','L','','',''],head:5,tail:2,k:3,bits:[0,0,1,0,0,0,0,1],st:0,isr:1,
+ ring:['Three bytes are waiting.','data[head] = byte;'],fsm:['Cars have a green light.','case CARS_GO:']};
+const pt=(r,a)=>[r*Math.sin(a*Math.PI/180),-r*Math.cos(a*Math.PI/180)].map(v=>v.toFixed(1)).join(' ');
+function ring(){
+  const tag=(i,c,t,d)=>{const a=i*45+22.5+d,[x,y]=[148*Math.sin(a*Math.PI/180),-129*Math.cos(a*Math.PI/180)];return `<path transform="rotate(${a})" d="M0-101L8-116H-8Z" fill="var(--${c})"/><rect x="${x-24}" y="${y-12}" width="48" height="24" rx="6" fill="var(--${c})"/><text x="${x}" y="${y}" font-size="15" font-weight="700" fill="var(--onmark)">${t}</text>`};
+  const d=S.head===S.tail?13:0, w=(S.head-S.tail+8)%8;
+  $('p-ring').innerHTML=`<svg viewBox="-174 -144 348 288" text-anchor="middle" dominant-baseline="central" role="img" aria-label="Ring with ${w} bytes waiting">`+S.cells.map((c,i)=>{const a=i*45,b=a+45,[x,y]=pt(76,a+22.5).split(' ');return `<path d="M${pt(100,a)}A100 100 0 0 1 ${pt(100,b)}L${pt(50,b)}A50 50 0 0 0 ${pt(50,a)}Z" fill="var(--${c?'ink':'cell'})" stroke="var(--stage)" stroke-width="4"/><text x="${x}" y="${y}" font-size="${c?21:14}" font-weight="700" fill="var(--${c?'bg':'mute'})">${c||i}</text>`}).join('')
+   +`<text font-size="26" font-weight="700" fill="var(--ink)">${w}</text>`+tag(S.head,'write','head',-d)+tag(S.tail,'read','tail',d)+'</svg>';
+  put('ring',...S.ring);
+}
+function reg(){
+  const v=S.bits.reduce((a,b)=>a*2+b,0),sp=S.bits[2]*2+S.bits[3];
+  $('p-reg').innerHTML=S.bits.map((b,i)=>`<span>${7-i}</span>`).join('')+S.bits.map((b,i)=>`<button id="b${i}" aria-label="Bit ${7-i}" aria-pressed="${!!b}" class="${b?'on':'off'} ${i==2||i==3||i==7?'f':''}">${b}</button>`).join('')+'<b class="q" style="grid-column:span 2">unused</b><b style="grid-column:span 2">SPEED</b><b class="q" style="grid-column:span 3">unused</b><b>ON</b>';
+  put('reg',`The motor is ${S.bits[7]?'on':'off'}, and SPEED is ${sp}. Tap a bit to flip it.`,`MOTOR = 0x${v.toString(16).toUpperCase().padStart(2,'0')};`);
+}
+const ST=[['Cars go',0,-88],['Wait',98,66],['Walk',-98,66]];
+function fsm(){
+  const E=[['M46-62L82 28',92,-26,'button'],['M50 66H-50',0,86,'3 s'],['M-82 28L-46-62',-92,-26,'10 s']];
+  $('p-fsm').innerHTML=`<svg viewBox="-160 -136 320 256" text-anchor="middle" dominant-baseline="central" role="img" aria-label="Three states, ${ST[S.st][0]} is active"><defs><marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="var(--mute)"/></marker></defs>`+E.map(([d,x,y,t],i)=>`<path d="${d}" stroke="var(--mute)" stroke-width="2.5" fill="none" marker-end="url(#ar)"/><text x="${x}" y="${y}" font-size="14" fill="var(--${i?'ink':'write'})">${t}</text>`).join('')
+   +ST.map(([t,x,y],i)=>`<rect x="${x-48}" y="${y-28}" width="96" height="56" rx="28" fill="var(--${i===S.st?'ink':'cell'})" stroke="var(--${i===S.st?'ink':'rule'})" stroke-width="2.5"/><text x="${x}" y="${y}" font-size="16" font-weight="700" fill="var(--${i===S.st?'bg':'ink'})">${t}</text>`).join('')+'</svg>';
+  put('fsm',...S.fsm);
+}
+function isr(){
+  const g=i=>S.isr===i?'<div class="i">tick</div>':'<div class="gap"></div>', m=t=>`<div class="m">${t}</div>`, out=['08:00','07:00','07:59'][S.isr];
+  $('p-isr').innerHTML='<em>The clock turns from 07:59 to 08:00</em>'+g(0)+m('read hour')+g(1)+m('read minute')+g(2)+`<div class="out ${S.isr===1?'broken':'on'}">${out}</div>`;
+  put('isr',['The tick came first, so both parts are new. Correct.','Old hour, new minute. The screen is wrong by an hour.','Both parts are old but match. Correct a moment ago.'][S.isr],'show(clock.hour, clock.minute);');
+  for(let i=0;i<3;i++)$('i'+i).setAttribute('aria-pressed',S.isr===i);
+}
+function look(){document.documentElement.dataset.look=S.look;for(const k of['graphite','olive','teal'])$(k).setAttribute('aria-pressed',S.look===k)}
+const all=()=>{look();ring();reg();fsm();isr()};
+const DO={
+ put(){const n=(S.head+1)%8;if(n===S.tail)S.ring=['Full. The new byte is refused.','return false;'];else{const c='HELLOWORLD'[S.k++%10];S.cells[S.head]=c;S.ring=[`“${c}” goes into slot ${S.head}, and head moves on.`,'data[head] = byte;'];S.head=n}ring()},
+ get(){if(S.head===S.tail)S.ring=['Empty. There’s nothing to read.','return false;'];else{S.ring=[`“${S.cells[S.tail]}” comes out of slot ${S.tail}, and tail moves on.`,'byte = data[tail];'];S.cells[S.tail]='';S.tail=(S.tail+1)%8}ring()},
+ clear(){S.bits.fill(0);reg()},
+ press(){if(S.st===0){S.st=1;S.fsm=['Someone wants to cross. Cars get a warning.','state = WAIT;']}else S.fsm=['The button does nothing in this state.','break;'];fsm()},
+ time(){S.fsm=[['Nobody pressed the button, so cars keep going.','break;'],['3 seconds passed. People can walk.','state = WALK;'],['10 seconds passed. Cars go again.','state = CARS_GO;']][S.st];if(S.st)S.st=(S.st+1)%3;fsm()}
+};
+document.addEventListener('click',e=>{const id=e.target.closest('button')?.id;if(!id)return;
+  if(DO[id])DO[id]();else if(/^b\d$/.test(id)){S.bits[id[1]]^=1;reg();$(id).focus()}else if(/^i\d$/.test(id)){S.isr=+id[1];isr()}else{S.look=id;look()}});
+const start=d=>{if(d?.cells)S=d;all()};
+window.claude?.hot?.snapshot?.(()=>S);
+if(window.claude?.hot?.ready)window.claude.hot.ready(start);else start(window.claude?.hot?.data);
+}
+</script>
+</body>
+</html>
