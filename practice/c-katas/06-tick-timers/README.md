@@ -1,5 +1,7 @@
 # Kata 06: tick timers (every_500ms, debounce) with a fake HAL_GetTick
 
+**New to this topic?** Start with [`LESSON.md`](LESSON.md): a worked example you can run and change, then come back here.
+
 On an STM32, `HAL_GetTick()` returns a 32-bit millisecond counter that SysTick increments. Non-blocking code never waits. Instead it asks: "has enough time passed since X?" Here the test controls the clock through `fake_hal.c`, so the timing is exact and repeatable. This includes the wrap from 0xFFFFFFFF to 0, which takes 49.7 days to reach on a real board.
 
 ```

@@ -1,5 +1,7 @@
 # Kata 13: bug hunt with debugging tools
 
+**New to this topic?** Start with [`LESSON.md`](LESSON.md): a worked example you can run and change, then come back here.
+
 This kata works differently from the others. `exercise.c` is finished code that loads a small settings file (`device_cfg.h` describes it). It compiles without warnings, and it has four bugs. Each test section names a tool. Use that tool to find the line, then fix it.
 
 ```

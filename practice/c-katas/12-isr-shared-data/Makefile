@@ -6,6 +6,7 @@
 #
 #   make            both, with your exercise.c
 #   make solution   both, with the model solution.c
+#   make example    the worked example of LESSON.md, with ThreadSanitizer
 #   make diff       your exercise.c next to solution.c
 #   make SAN= TSAN= without any sanitizer (faster, hides the bugs this kata is about)
 
@@ -25,7 +26,7 @@ endif
 
 GIVEN = fake_hw.c
 
-.PHONY: test solution diff clean
+.PHONY: test solution example diff clean
 
 # Run both programs even if the first one fails; fail if either failed.
 test:
@@ -38,8 +39,12 @@ solution:
 	$(CC) $(CFLAGS) $(TSAN) -o test_queue_solution test_queue.c solution.c $(GIVEN)
 	@rc=0; $(RUN) ./test_irq_solution || rc=1; echo; $(RUN) ./test_queue_solution || rc=1; exit $$rc
 
+example:
+	$(CC) $(CFLAGS) $(TSAN) -o run_example example.c
+	$(RUN) ./run_example
+
 diff:
 	-diff -u exercise.c solution.c
 
 clean:
-	rm -f test_irq_exercise test_queue_exercise test_irq_solution test_queue_solution *.exe
+	rm -f test_irq_exercise test_queue_exercise test_irq_solution test_queue_solution run_example *.exe

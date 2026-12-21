@@ -1,5 +1,7 @@
 # Kata 12: data shared with an interrupt
 
+**New to this topic?** Start with [`LESSON.md`](LESSON.md): a worked example you can run and change, then come back here.
+
 An interrupt can stop the main loop between any two instructions, even in the middle of `x++` (load, add, store). Any data that both the ISR and the main loop touch needs a plan. This kata practises the three usual plans:
 
 ```

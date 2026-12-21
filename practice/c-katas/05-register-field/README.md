@@ -1,5 +1,7 @@
 # Kata 05: register fields (read-modify-write, and BSRR)
 
+**New to this topic?** Start with [`LESSON.md`](LESSON.md): a worked example you can run and change, then come back here.
+
 Most peripheral registers pack several settings into one 32-bit word. To change one field you read the register once, clear the field, OR in the new value, and write it back once. Every other bit must stay unchanged.
 
 ```

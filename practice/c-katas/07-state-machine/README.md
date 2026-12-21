@@ -1,5 +1,7 @@
 # Kata 07: non-blocking state machine
 
+**New to this topic?** Start with [`LESSON.md`](LESSON.md): a worked example you can run and change, then come back here.
+
 This is a gas sampling cycle, the kind a DGA monitor runs: purge the line with the pump, then open the valve and wait for the sensor, with a timeout that leads to a fault. The code must never block. `sm_step()` is called again and again from the main loop (or a FreeRTOS task). It looks at the inputs and the clock, makes at most one transition, sets the outputs and returns.
 
 ```
