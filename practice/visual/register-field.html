@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Register bits playground</title>
+<meta name="claude:search" content="An interactive lesson on changing bits in a hardware register in embedded C: masks, set, clear and flip, writing a field of several bits, and read-modify-write with an interrupt. You tap bits, run a complete C program line by line with an explanation of each line, break it on purpose, answer practice questions and get hints for writing it yourself. Dark grey page with rows of large bits, solid for 1 and outlined for 0.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Mono:wght@500;700&family=Red+Hat+Text:wght@400;600&display=swap">
+<link rel="stylesheet" href="kit.css">
+</head>
+<body>
+<header class="in"><h1>Register bits</h1><p>Goes with C kata 05</p></header>
+<nav class="in" id="nav" aria-label="Parts of the lesson"></nav>
+<main class="in" id="main"></main>
+<script src="kit.js"></script>
+<script>
+{
+const { bits, time, prog, btn, row, nums, hex, bin, rnd } = Kit;
+
+/* The motor register of example.c. Bits 7, 3 and 2 belong to something else. */
+const MOTOR = [['–', 1, 1], ['SPEED', 3], ['–', 2, 1], ['DIR', 1], ['ON', 1]], OTHER = 0x8C;
+const SPEED = 7 << 4, speedOf = v => v >> 4 & 7;
+const list = m => { const b = [7, 6, 5, 4, 3, 2, 1, 0].filter(i => m >> i & 1); return b.length > 1 ? `bits ${b.slice(0, -1).join(', ')} and ${b.at(-1)}` : `bit ${b[0]}`; };
+const cap = t => t[0].toUpperCase() + t.slice(1), one = m => (m & m - 1) === 0;
+
+/* ---------- one bit ---------- */
+const OPS = {
+  set: { name: 'Set', f: (v, m) => v | m, line: m => `motor = motor | ${hex(m)};` },
+  clear: { name: 'Clear', f: (v, m) => v & ~m & 255, line: m => `motor = motor & ~${hex(m)};` },
+  flip: { name: 'Flip', f: (v, m) => v ^ m, line: m => `motor = motor ^ ${hex(m)};` }
+};
+function oneBit(s) {
+  const res = OPS[s.op].f(s.v, s.m), ch = s.v ^ res, bad = ch & OTHER;
+  const say = !s.m ? 'The mask is empty, so nothing changes. Tap a bit in the mask.'
+    : bad ? `Careful: ${list(bad)} ${one(bad) ? 'belongs' : 'belong'} to something else, and this line changes ${one(bad) ? 'it' : 'them'}.`
+    : !ch ? `${cap(list(s.m))} ${one(s.m) ? 'is' : 'are'} already ${s.op === 'set' ? 1 : 0}, so nothing changes. That’s fine.`
+    : { set: `OR turns on ${list(ch)}. Where the mask is 0, nothing changes.`, clear: `AND turns off ${list(ch)}. The ~ flips the mask, so there’s a 1 at every bit you want to keep.`, flip: `XOR flips ${list(ch)}. Run it twice and you’re back where you started.` }[s.op];
+  const rows = [{ name: 'motor before', v: s.v }, { name: 'mask (tap the bits)', v: s.m, tap: true }];
+  if (s.op === 'clear') rows.push({ name: '~mask', v: ~s.m & 255 });
+  rows.push({ name: 'motor after', v: res, changed: ch & ~bad, broken: bad });
+  /* Fixed height: Clear has one row more, and the buttons must not jump. */
+  return { pic: `<div style="width:100%;min-height:326px;display:grid;place-items:center">${bits({ fields: MOTOR, rows })}</div>`, say, line: OPS[s.op].line(s.m) };
+}
+
+/* ---------- a whole field ---------- */
+const FIELD = ['motor = motor & ~(7u << 4);', 'motor = motor | (want << 4);', 'speed = (motor >> 4) & 7u;'];
+const field0 = () => ({ v: 0xD9, was: 0xD9, want: 2, last: -1 });
+function fieldView(s) {
+  const w = bin(s.want, 3), A = { name: 'motor before', v: s.was };
+  const rows = [
+    [{ name: 'motor', v: s.v }],
+    [A, { name: '~(7u << 4)', v: ~SPEED & 255 }, { name: 'motor after', v: s.v, changed: s.was ^ s.v }],
+    [A, { name: `${s.want}u << 4`, v: s.want << 4 }, { name: 'motor after', v: s.v, changed: s.was ^ s.v }],
+    [{ name: 'motor', v: s.v }, { name: 'motor >> 4', v: s.v >> 4 }, { name: 'speed', v: speedOf(s.v) }]
+  ][s.last + 1];
+  const say = [
+    `SPEED is ${speedOf(s.v)} (${bin(speedOf(s.v), 3)}). Run the lines one at a time to make it ${s.want} (${w}).`,
+    '7u << 4 is three 1s on top of SPEED. Flipped, it’s three 0s, and AND with 0 clears them. All the other bits stay.',
+    `The field is empty now, so OR can put ${w} in. SPEED is ${speedOf(s.v)}, and nothing else changed.`,
+    `Reading goes the other way: move the field down 4 places, then keep only three bits. speed is ${speedOf(s.v)}. Try another speed.`
+  ][s.last + 1];
+  return { pic: bits({ fields: MOTOR, rows }), say, line: s.last < 0 ? `want = ${s.want};` : FIELD[s.last] };
+}
+
+/* ---------- an interrupt in the middle ---------- */
+const PORT = [['–', 2, 1], ['LED', 1], ['–', 2, 1], ['FAN', 1], ['–', 2, 1]], LED = 1 << 5, FAN = 1 << 2;
+
+/* ---------- the whole example, line by line ---------- */
+/* Exactly example.c in c-katas/05-register-field. Change both together. */
+const SRC = String.raw`#include <stdint.h>
+#include <stdio.h>
+
+#define ON  (1u << 0)
+#define DIR (1u << 1)
+
+void set_speed(uint32_t *reg,
+               uint32_t speed)
+{
+    uint32_t v = *reg;
+    v = v & ~(7u << 4);
+    v = v | (speed << 4);
+    *reg = v;
+}
+
+uint32_t get_speed(uint32_t reg)
+{
+    return (reg >> 4) & 7u;
+}
+
+int main(void)
+{
+    uint32_t motor = 0x88u;
+
+    motor = motor | ON;
+    motor = motor | DIR;
+    motor = motor & ~DIR;
+
+    set_speed(&motor, 5u);
+    set_speed(&motor, 2u);
+
+    if ((motor & ON) != 0u) {
+        unsigned s;
+        s = get_speed(motor);
+        printf("speed %u\n", s);
+    }
+    return 0;
+}`.split('\n');
+const at = (text, from = 0) => SRC.findIndex((l, i) => i >= from && l.includes(text));
+const MEANS = {
+  '#include <stdint.h>': 'Gives you number types with a fixed size, such as uint32_t.',
+  '#include <stdio.h>': 'Gives you printf, to print text.',
+  '#define ON  (1u << 0)': 'A mask for bit 0: a 1 moved up 0 places. The name says what the bit does, so nobody has to remember its number.',
+  '#define DIR (1u << 1)': 'A mask for bit 1: a 1 moved up 1 place, 0000 0010.',
+  'void set_speed(uint32_t *reg,': 'uint32_t *reg: reg is a pointer, the address of the register. With it, the function can change the real register.',
+  'uint32_t speed)': 'The new speed, from 0 to 7. This function trusts you: it doesn’t check.',
+  'uint32_t v = *reg;': '*reg means: the register that reg points to. Read it once, and keep a copy in v.',
+  'v = v & ~(7u << 4);': '7u is 111. << 4 moves it onto SPEED. ~ flips every bit, so & keeps everything except SPEED.',
+  'v = v | (speed << 4);': 'Move the speed up to where SPEED starts, and put its 1s in with OR.',
+  '*reg = v;': 'Write the finished copy to the register, in one go.',
+  'uint32_t get_speed(uint32_t reg)': 'No star: this function gets a copy of the register’s value. That’s enough to read it.',
+  'return (reg >> 4) & 7u;': '>> 4 moves SPEED down to the right end. & 7u keeps those three bits and drops the rest.',
+  'int main(void)': 'The program starts here.',
+  'uint32_t motor = 0x88u;': 'A normal variable that plays the register. 0x means hexadecimal: each 8 is 1000, so this is 1000 1000.',
+  'motor = motor | ON;': 'Set a bit: OR with its mask. The other bits stay.',
+  'motor = motor | DIR;': 'The same, with the mask of DIR.',
+  'motor = motor & ~DIR;': 'Clear a bit: AND with the flipped mask. The other bits stay.',
+  'set_speed(&motor, 5u);': '& in front of a name means “the address of”. So the function can change motor itself, not a copy.',
+  'set_speed(&motor, 2u);': 'The same function with another speed. It clears the old one first, so 5 doesn’t get in the way.',
+  'if ((motor & ON) != 0u) {': 'Test a bit: AND keeps only ON. If the result isn’t 0, the bit is 1.',
+  'unsigned s;': 'Makes a variable s for a number that’s never negative. It has no value yet.',
+  's = get_speed(motor);': 'Calls the function and keeps its answer in s.',
+  'printf("speed %u\\n", s);': 'Prints text. %u is replaced by s, and \\n starts a new line.',
+  'return 0;': 'Tells the computer that all went well. On a microcontroller, main never returns.'
+};
+const means = i => MEANS[SRC[i].trim()] || '';
+
+/* Runs the program once and writes down every line. rows are for Kit.bits. */
+const STEPS = (() => {
+  const out = [], MAIN = at('int main'); let motor, main = true;
+  const rec = (ln, say, rows) => out.push({ ln, say, main, rows });
+  const row1 = (changed = 0) => ({ name: main ? 'motor' : 'motor (reg points here)', v: motor, changed });
+  motor = 0x88; rec(at('0x88u'), 'The motor is off. The two bits marked – that are 1 belong to something else, and must stay 1.', [row1(0x88)]);
+  const op = (ln, say, name, v, next) => { const ch = motor ^ next; motor = next; rec(ln, say, [{ name, v }, row1(ch)]); };
+  op(at('motor | ON'), 'ON is a 1 in bit 0. OR turns that bit on.', 'ON', 1, motor | 1);
+  op(at('motor | DIR'), 'Now DIR is on too: the motor would run backwards.', 'DIR', 2, motor | 2);
+  op(at('motor & ~DIR'), '~DIR is 1 everywhere except in bit 1. AND turns DIR off, and keeps the rest.', '~DIR', 0xFD, motor & 0xFD);
+  for (const sp of [5, 2]) {
+    main = true; rec(at(`set_speed(&motor, ${sp}u)`), `Call set_speed with the address of motor, and the speed ${sp}.`, [row1()]);
+    main = false; let v = motor; const three = bin(sp, 3), old = speedOf(motor);
+    rec(at('uint32_t v = *reg'), 'Take a copy of the register. From here on we work on the copy.', [row1(), { name: 'v', v }]);
+    let ch = v ^ (v & ~SPEED); v &= ~SPEED; rec(at('v = v & ~(7u'), old ? `SPEED was ${old}. Clearing makes room for the new value.` : 'SPEED was already 0, so nothing changes. Next time it will matter.', [row1(), { name: '~(7u << 4)', v: ~SPEED & 255 }, { name: 'v', v, changed: ch }]);
+    v |= sp << 4; rec(at('v = v | (speed'), `${sp} is ${three}. Moved up 4 places, it lands on SPEED.`, [row1(), { name: 'speed << 4', v: sp << 4 }, { name: 'v', v, changed: sp << 4 }]);
+    ch = motor ^ v; motor = v; rec(at('*reg = v;'), 'One write, and the register has its new value. The motor never saw a half-finished one.', [row1(ch), { name: 'v', v }]);
+  }
+  main = true; rec(at('if ((motor & ON)'), 'AND keeps only bit 0. It’s 1, so the motor is on.', [row1(), { name: 'motor & ON', v: motor & 1 }]);
+  rec(at('s = get_speed'), 'Call get_speed. It gets a copy of motor.', [row1()]);
+  main = false; const reg = { name: 'reg (a copy of motor)', v: motor };
+  rec(at('return (reg >> 4)'), `Move the field down, keep three bits: ${speedOf(motor)}. That goes back to main, into s.`, [reg, { name: 'reg >> 4', v: motor >> 4 }, { name: '(reg >> 4) & 7u', v: speedOf(motor) }]);
+  main = true; rec(at('printf('), `This prints “speed ${speedOf(motor)}”.`, [row1()]);
+  rec(at('return 0;', MAIN), 'The end. Speed and ON changed, and the bits marked – are still as they were.', [row1()]);
+  return out;
+})();
+const codePic = (p, start) => `<div style="width:100%;min-height:250px">${bits({ fields: MOTOR, rows: start ? [{ name: 'motor', v: 0 }] : p.rows })}</div>`;
+
+/* ---------- your turn: the kata, with hints ---------- */
+const MODER = [['pin 3', 2], ['pin 2', 2], ['pin 1', 2], ['pin 0', 2]];
+const TASKS = [
+  { name: 'ones', sig: 'uint32_t ones(uint32_t width)', what: 'Return a number with that many 1s at the right end. Write it first: the next two need it.', pic: bits({ rows: [{ name: 'ones(1)', v: 1 }, { name: 'ones(3)', v: 7 }, { name: 'ones(5)', v: 31 }] }),
+    nudge: 'How do you get 111 from 1000? Then try your idea for width 32: what does C say about shifting a 32-bit value by 32?', steps: ['A 1 moved up by width, minus 1, gives width ones.', 'Shifting by 32 isn’t allowed in C, and the test stops if you do it. Handle width 32 with an if.'] },
+  { name: 'reg_field_write', sig: 'void reg_field_write(\n    volatile uint32_t *reg,\n    uint32_t shift,\n    uint32_t width,\n    uint32_t value)', what: 'Put value in the field that starts at bit shift. Every other bit stays, even if value is too big.', pic: bits({ fields: [['–', 3, 1], ['field', 3], ['–', 2, 1]], rows: [{ name: 'shift 2, width 3', v: 0x1C }] }),
+    nudge: 'On paper, write three numbers: the mask, the register with the field cleared, and the new value in place. Work on a copy, as set_speed does.', steps: ['Make the mask: ones(width), moved up by shift.', 'Move value up by shift, then AND with the mask, so a value that’s too big can’t spill over.', 'Read *reg once.', 'Clear the field in the copy, and OR in the new bits.', 'Write *reg once.'] },
+  { name: 'reg_field_read', sig: 'uint32_t reg_field_read(\n    uint32_t reg, uint32_t shift,\n    uint32_t width)', what: 'Return the field, moved down to the right end.', pic: bits({ fields: [['–', 3, 1], ['field', 3], ['–', 2, 1]], rows: [{ name: 'reg', v: 0xB6 }, { name: 'the answer', v: 5 }] }),
+    nudge: 'Two operations: one moves the field, the other drops everything else. You already have a helper for the second.', steps: ['Shift the register right by shift.', 'Keep only width bits.'] },
+  { name: 'gpio_set_mode', sig: 'void gpio_set_mode(\n    volatile uint32_t *moder,\n    uint32_t pin, uint32_t mode)', what: 'Set the mode of one pin. In the register MODER, every pin has a field of two bits.', pic: bits({ fields: MODER, rows: [{ name: 'the lowest 8 bits of MODER', v: 0x10 }] }),
+    nudge: 'Where does the field of pin 2 start? And pin 3? So where does the field of pin 5 start?', steps: ['The field starts at 2 * pin, and it’s 2 bits wide.', 'Let reg_field_write do the work.'] },
+  { name: 'gpio_get_mode', sig: 'uint32_t gpio_get_mode(\n    uint32_t moder, uint32_t pin)', what: 'Return the mode of one pin, from 0 to 3.', pic: bits({ fields: MODER, rows: [{ name: 'the lowest 8 bits of MODER', v: 0x10 }] }),
+    nudge: 'The field is in the same place as in gpio_set_mode.', steps: ['Let reg_field_read do the work, with the same two numbers.'] },
+  { name: 'gpio_write_bsrr', sig: 'void gpio_write_bsrr(\n    volatile uint32_t *bsrr,\n    uint32_t pin, bool high)', what: 'Switch one pin on or off with a single write to BSRR.', pic: '<div class="vars" style="width:100%;max-width:340px"><b>BSRR, 32 bits</b><span><span>bits 31 to 16</span><span>1 = pin off</span></span><span><span>bits 15 to 0</span><span>1 = pin on</span></span></div>',
+    nudge: 'BSRR ignores every 0 you write. So what do you need to know about the other pins? And what would |= do first?', steps: ['For high, write a 1 in bit pin.', 'For low, write a 1 in bit pin + 16.', 'Use a plain =, because BSRR can only be written, not read.'] }
+];
+
+Kit.lesson({ parts: [
+  { id: 'see-it', name: 'See it', steps: [
+    { id: 'bit', name: 'One bit',
+      init: () => ({ v: 0x88, m: 1, op: 'set' }),
+      view(s) {
+        const o = oneBit(s);
+        return { ...o,
+          ctl: row(...Object.entries(OPS).map(([k, p]) => btn('op', p.name, '', { v: k, pressed: s.op === k }))) + row(btn('run', 'Run the line', 'w'), btn('reset', 'Start again')),
+          low: '<section><h2>One register, several settings</h2><p>This made-up motor register holds three settings in one number: ON, DIR (direction) and SPEED. The bits marked – belong to something else, so your code must leave them alone.</p><p>You can’t write just one bit. You always write the whole number, and that’s why you need masks.</p></section><section><h2>Three rules</h2><ul><li><b>Set:</b> <code>|</code> with the mask. OR with 0 changes nothing.</li><li><b>Clear:</b> <code>&amp;</code> with the flipped mask. AND with 1 changes nothing, AND with 0 gives 0.</li><li><b>Flip:</b> <code>^</code> with the mask.</li></ul></section>' };
+      },
+      tap(s, b) { s.m ^= 1 << b; },
+      on: { op(s, k) { s.op = k; }, run(s) { s.v = OPS[s.op].f(s.v, s.m); } } },
+    { id: 'field', name: 'A whole field',
+      init: field0,
+      view: s => ({ ...fieldView(s),
+        ctl: nums('want', 'New speed', 0, 7, s.want) + row(btn('line', 'Run one line', 'w'), btn('reset', 'Start again')),
+        low: `<section><h2>The code</h2>${prog(FIELD, s.last)}<p>First clear the field, then put the new value in. The last line reads it back.</p></section><section><h2>Where do 7 and 4 come from?</h2><p>SPEED is three bits wide, and 7 is <code>111</code>: three 1s. Its lowest bit is bit 4, so everything moves up 4 places.</p><p>What would the two numbers be for a field that’s two bits wide and starts at bit 1? That’s the question kata 05 asks, for any field.</p></section>` }),
+      on: {
+        want(s, v) { s.want = v; s.last = -1; },
+        line(s) { s.last = (s.last + 1) % 3; if (s.last === 2) return; s.was = s.v; s.v = s.last ? s.v | s.want << 4 : s.v & ~SPEED; }
+      } }
+  ] },
+
+  Kit.code({ lines: SRC, steps: STEPS, means, pic: codePic,
+    intro: 'A complete program that controls the motor register. Run it line by line, or tap any line to see what it means.',
+    low: `<section><h2>Read, change, write</h2><p>set_speed has three stages: read the register into a copy, change the copy, write it back. The hardware sees only the finished value.</p><p>On a real chip, <code>motor</code> would be a register at a fixed address. The code stays the same.</p></section>
+<section><h2>Play with it on the laptop</h2><p>This is <code>example.c</code> in <code>c-katas/05-register-field</code>. Run it there with <code>make example</code>, then change it:</p>
+<details><summary>Delete the line with ~(7u &lt;&lt; 4). Which speed does it print?</summary><p>7. The old speed 5 (101) is still there, and 101 | 010 is 111.</p></details>
+<details><summary>Set the last speed to 9 instead of 2. What does it print?</summary><p>1. 9 is 1001, and only the lower three bits fit in SPEED. The fourth lands in bit 7. That bit was already 1, so here you can’t even see the damage.</p></details></section>` }),
+
+  { id: 'break-it', name: 'Break it', steps: [
+    { id: 'clear', name: 'Forget to clear',
+      init: () => ({ old: 5, want: 2 }),
+      view(s) {
+        const v = 0x89 | s.old << 4, r = v | s.want << 4, got = speedOf(r), ok = got === s.want;
+        return { pic: bits({ fields: MOTOR, rows: [{ name: 'motor before', v }, { name: `${s.want}u << 4`, v: s.want << 4 }, { name: 'motor after', v: r, broken: (got ^ s.want) << 4, changed: v ^ r }] }),
+          say: ok ? `This time it works: ${s.old === s.want ? 'the speed was already right' : `every 1 in ${bin(s.old, 3)} is also in ${bin(s.want, 3)}`}. That’s how this bug gets through your tests.` : `You asked for speed ${s.want} and got ${got}. ${bin(s.old, 3)} | ${bin(s.want, 3)} is ${bin(got, 3)}: OR can turn bits on, but never off.`,
+          line: `motor = motor | (${s.want}u << 4);`, ctl: nums('old', 'Old speed', 0, 7, s.old) + nums('want', 'New speed', 0, 7, s.want),
+          low: '<section><h2>Find the pattern</h2><p>Set the old speed to 0. Which new speeds work now? Then try the old speed 7.</p><p>A test that starts from a freshly reset register often starts from 0, so it never sees this bug.</p></section><section><h2>The fix</h2><p>Clear the whole field first, then OR in the new value.</p></section>' };
+      },
+      on: { old(s, v) { s.old = v; }, want(s, v) { s.want = v; } } },
+    { id: 'big', name: 'Too big a value',
+      init: () => ({ want: 9 }),
+      view(s) {
+        const v = 0x09, r = v | s.want << 4, spill = r & 0x80;
+        return { pic: bits({ fields: MOTOR, rows: [{ name: 'motor, SPEED cleared', v }, { name: `${s.want}u << 4`, v: s.want << 4 }, { name: 'motor after', v: r, broken: spill, changed: (v ^ r) & ~spill }] }),
+          say: spill ? `${s.want} is ${bin(s.want, 4)}, and that’s four bits. SPEED reads back as ${speedOf(r)}, and the extra 1 landed in bit 7, which isn’t yours.` : `${s.want} is ${bin(s.want, 3)}. It fits in three bits, so only SPEED changes.`,
+          line: `motor = motor | (${s.want}u << 4);`, ctl: nums('want', 'New speed', 0, 15, s.want),
+          low: '<section><h2>Two things go wrong</h2><p>The motor runs at the wrong speed, and some other setting switches on by itself. The second one is much harder to find.</p></section><section><h2>Think about the fix</h2><p>The value has to be cut down to three bits before it goes in. You’ve already seen an operator that keeps some bits and drops the rest. Kata 05 tests this.</p></section>' };
+      },
+      on: { want(s, v) { s.want = v; } } }
+  ] },
+
+  { id: 'at-work', name: 'At work',
+    init: () => ({ how: 'odr', when: 1 }),
+    view(s) {
+      const odr = s.how === 'odr', lost = odr && s.when === 1, v = 0x80 | LED | (lost ? 0 : FAN);
+      return { pic: `<div style="width:100%;display:grid;justify-items:center">${time({ main: odr ? ['read', 'write'] : ['write'], at: odr ? s.when : s.when ? 1 : 0, tick: 'fan on' })}${bits({ fields: PORT, rows: [{ name: 'the pins afterwards', v, broken: lost ? FAN : 0 }] })}</div>`,
+        say: lost ? 'The main loop read the register before the fan went on, then wrote that old copy back. The fan is off again, and nobody notices until it gets hot.'
+          : odr ? ['The interrupt was finished before the main loop read the register, so both pins are on. Lucky timing.', '', 'The main loop had already written, so the interrupt starts from the new value. Both pins are on. Lucky timing.'][s.when]
+          : 'There’s only one write and no read, so the interrupt can’t get in between. Both pins are always on.',
+        line: odr ? 'ODR = ODR | 0x20;' : 'BSRR = 0x20;',
+        ctl: `<span class="lab">When does the interrupt hit?</span>` + row(...['Before', 'Between', 'After'].map((t, i) => btn('when', t, '', { v: i, pressed: s.when === i, off: !odr && i === 1 })))
+          + '<span class="lab">How does the main loop switch on the LED?</span>' + row(btn('how', 'Read, then write', '', { v: 'odr', pressed: odr }), btn('how', 'One write', '', { v: 'bsrr', pressed: !odr })),
+        low: '<section><h2>One line of C, two steps</h2><p>The main loop switches on an LED (pin 5). When it gets too warm, an interrupt switches on a fan (pin 2). Both pins are in the same register, <code>ODR</code>.</p><p><code>ODR = ODR | 0x20;</code> looks like one step. The chip reads the register, changes its copy, and writes the copy back. An interrupt can hit in between.</p></section><section><h2>BSRR: a register made for this</h2><p>On an STM32, writing a 1 to a bit in <code>BSRR</code> switches on only that pin. Writing a 0 does nothing, so you don’t need to know the other pins.</p><p>Its upper 16 bits switch pins off in the same way.</p></section>' };
+    },
+    on: { when(s, v) { s.when = v; }, how(s, v) { s.how = v; if (v === 'bsrr' && s.when === 1) s.when = 2; } } },
+
+  { id: 'your-turn', name: 'Your turn', steps: [
+    Kit.quiz({
+        ask() {
+          const kind = rnd(5), v = rnd(256), m = 1 << rnd(8) | 1 << rnd(8), sh = 1 + rnd(5), x = rnd(4), bit = 1 + rnd(6);
+          const tapText = 'What is in reg afterwards? Tap the bits to change them, then check.';
+          if (kind === 0) return { kind, v, m, start: v, ans: v | m, line: `reg = reg | ${hex(m)};`, text: tapText };
+          if (kind === 1) return { kind, v, m, start: v, ans: v & ~m, line: `reg = reg & ~${hex(m)};`, text: tapText };
+          if (kind === 2) return { kind, v, sh, x, start: v, ans: v & ~(3 << sh) | x << sh, line: `reg = reg & ~(3u << ${sh});\nreg = reg | (${x}u << ${sh});`, text: tapText };
+          if (kind === 3) return { kind, v, sh, ans: v >> sh & 3, line: `x = (reg >> ${sh}) & 3u;`, choices: [0, 1, 2, 3].map(i => [i, i]), text: 'What is x?' };
+          const set = [...new Set([1 << bit, bit, 1 << bit + 1, 1 << bit - 1])].sort((a, b) => a - b);
+          return { kind, v: 0, bit, ans: 1 << bit, choices: set.map(i => [i, hex(i)]), text: `Which mask selects bit ${bit}, and nothing else?` };
+        },
+        pic(q, z) {
+          if (q.kind === 4) return bits({ rows: [{ name: z.done ? `1u << ${q.bit}` : 'the mask', v: z.done ? q.ans : 0 }] });
+          const rows = [{ name: 'reg', v: q.v }];
+          if (q.kind < 3) {
+            const g = z.guess ?? q.v;
+            rows.push({ name: z.done ? 'your answer' : 'reg afterwards (tap)', v: g, tap: !z.done, broken: z.done ? g ^ q.ans : 0 });
+            if (z.done) rows.push({ name: 'correct', v: q.ans, changed: q.v ^ q.ans });
+          } else if (z.done) rows.push({ name: `reg >> ${q.sh}`, v: q.v >> q.sh }, { name: 'x', v: q.ans });
+          return bits({ rows });
+        },
+        why(q) {
+          const b4 = v => bin(v, 8).replace(/(....)/, '$1 ');
+          return [() => `${hex(q.m)} is ${b4(q.m)}. OR turns on ${list(q.m)}, and the rest stays.`,
+            () => `${hex(q.m)} is ${b4(q.m)}. This turns off ${list(q.m)}, and the rest stays.`,
+            () => `the first line clears bits ${q.sh + 1} and ${q.sh}, the second puts ${q.x} (${bin(q.x, 2)}) there.`,
+            () => `bits ${q.sh + 1} and ${q.sh} of reg are ${bin(q.ans, 2)}, and that’s ${q.ans}.`,
+            () => `a 1 moved up ${q.bit} places is ${b4(q.ans)}, or ${hex(q.ans)}.`][q.kind]();
+        },
+        ready: '<p>Then go to “Write it”, above.</p></section><section><h2>Reading hexadecimal</h2><p>Each digit is four bits, so you can translate them one by one:</p><ul class="mono"><li>1 = 0001</li><li>2 = 0010</li><li>4 = 0100</li><li>8 = 1000</li></ul><p>So 0x24 is 0010 0100: bits 5 and 2.</p>'
+      }),
+    Kit.write({ tasks: TASKS, folder: '05-register-field',
+      low: `<section><h2>What’s different from the example</h2><ul><li>The field can start at <b>any</b> bit and have <b>any</b> width, so 7 and 4 become numbers you calculate.</li><li>A value that’s too big must be <b>cut off</b>. The example lets it spill over.</li><li>The last three functions use real registers of an STM32: MODER and BSRR.</li></ul><h2>New word in the header</h2><p><code>volatile</code> tells the compiler that the hardware may change the register at any moment. So every read and write in your code must really happen.</p></section>` })
+  ] }
+] });
+}
+</script>
+</body>
+</html>

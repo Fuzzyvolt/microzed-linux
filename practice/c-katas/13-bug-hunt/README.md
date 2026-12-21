@@ -1,5 +1,7 @@
 # Kata 13: bug hunt with debugging tools
 
+**Start here:** [`visual/bug-hunt.html`](../../visual/bug-hunt.html). One page with the picture, a gdb session you can tap through, the example program explained line by line, practice questions, and hints for each tool in this kata. Open it in a browser, on the laptop or the phone.
+
 This kata works differently from the others. `exercise.c` is finished code that loads a small settings file (`device_cfg.h` describes it). It compiles without warnings, and it has four bugs. Each test section names a tool. Use that tool to find the line, then fix it.
 
 ```

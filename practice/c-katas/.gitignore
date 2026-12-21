@@ -1,5 +1,6 @@
 # Test programs built by make
 test_exercise
+run_example
 test_solution
 *.exe
 test_*_exercise

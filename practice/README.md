@@ -11,10 +11,24 @@ Write real code, run it against tests, then compare it with a model solution. Th
 
 Each exercise folder holds:
 - a header or README with the concept and a small diagram
+- a lesson, for six C katas so far: the topic explained from zero, with a complete program (`example.c`) to run and change. Each lesson is one interactive page in [`visual/`](visual/README.md): picture, code, questions and hints.
 - `exercise.c` (or a starter file) with `TODO`s. It compiles as it is, and the tests fail until you fill it in.
-- `HINTS.md` (the short path's exercises, except kata 13): a nudge for each part, then the detailed steps. There, the `TODO`s only say what the code must do. In the other exercises the `TODO`s still list the steps.
+- hints, for the short path's exercises: on the lesson page for the C katas, under "Your turn", and in `HINTS.md` for the others. First a nudge for each part, then the detailed steps. There, the `TODO`s only say what the code must do. In the other exercises the `TODO`s still list the steps.
 - the tests, or an expected-output section for the Linux and FreeRTOS parts. The STM32 projects run their checks on the board and print `PASS`/`FAIL` over the serial port.
 - `solution.c` (or `solution/`), the model answer, in the same folder. Don't open it until you are done or stuck.
+
+## New to a topic? See it first, then write it
+
+You can't write code for something you've never seen. Go up these steps, one topic at a time:
+
+1. **See it.** Open the kata's lesson page (its `README.md` has the link), and go through the tabs from left to right. It explains the problem and walks through a small, complete program (`example.c`) that uses the same idea for something else.
+2. **Predict it.** Say what the program will print, then run it with `make example`. A wrong guess shows you exactly what to reread.
+3. **Change it.** Do the lesson's small edits. Break it on purpose.
+4. **Write it.** Close the example and do the kata. Stuck? Take one hint at a time, from the page or from `HINTS.md`.
+5. **Still stuck?** Read `solution.c`, understand every line, close it, and write your own version from an empty starter. That's learning too, as long as you don't copy.
+6. **Again after a week**, from the starter, without looking.
+
+Lessons exist for the six C katas of the short path: 01, 05, 06, 07, 12 and 13. For any other exercise, ask Claude: "Teach me STM32 03 first, I've never seen this." You get the same thing in chat: the idea, a different example to read and change, and then the exercise.
 
 ## Short path: 18 exercises
 
@@ -71,10 +85,10 @@ cd ~/microzed-linux/practice/c-katas/01-ring-buffer && make
 
 ## How to work one exercise
 
-1. Read the header (`ring_buffer.h` and so on) and the folder's `README.md`.
+1. New topic? Do the lesson page first. Then read the header (`ring_buffer.h` and so on) and the folder's `README.md`.
 2. Write `exercise.c`, then run `make`. Each check prints `PASS` or `FAIL` with what was expected and what came back, for example `FAIL  rb_get after wrap: expected 0x42, got 0x00`.
 3. Fix the code until it prints `all good`. Don't edit the test.
-   Stuck for more than 15 to 20 minutes? Read one nudge in `HINTS.md`, then go back to your code. Open the steps only if that isn't enough.
+   Stuck for more than 15 to 20 minutes? Read one hint (on the lesson page or in `HINTS.md`), then go back to your code. Open the steps only if that isn't enough.
 4. Do the "Check yourself" questions out loud, as if in an interview.
 5. Compare with the model answer: run `make diff`, or `diff -u exercise.c solution.c`. Your code doesn't have to match. Look for edge cases you missed.
 6. Commit your answer on `my-answers`.
@@ -90,6 +104,7 @@ git restore --source=main exercise.c
 | Command | Where | Does |
 |---|---|---|
 | `make` | a kata folder | build your `exercise.c` with the tests and run them |
+| `make example` | a kata folder with an `example.c` | build and run the lesson's worked example |
 | `make solution` | a kata folder | the same with the model `solution.c` |
 | `make diff` | a kata folder | show your code next to the model solution |
 | `make` | `c-katas/` | run all katas against your code |
@@ -126,7 +141,9 @@ Go through this before you run `make diff`, and again in an interview before you
 ## What was tested where
 
 - **C katas**: every model solution passes its tests with `-Wall -Wextra -Wconversion` and no warnings. This was checked with gcc 16 (MSYS2, Windows) and with gcc 9 on Ubuntu 20.04 (WSL) with ASan and UBSan. 56 deliberately injected classic bugs were each caught by the tests with a clear message: 24 in katas 01–07 and 32 in katas 08–11. They include a forgotten `rb->tail = next`, cast before shift, `len - 2` underflow, `now >= start + period`, a Modbus CRC in the wrong byte order, a 32-bit overflow in calibration, and a partial write that doesn't advance the buffer.
-- **Hints split** (2026-12-21): in 17 starters the detailed `TODO` steps moved to `HINTS.md`. Only comments changed in the starters: the code is the same as before with the comments removed.
+- **Lessons** (added 2026-12-21, katas 01, 05, 06, 07, 12, 13): gcc 13.3 on Ubuntu 24.04. The examples build without warnings, and the outputs, the answers to the "change it" questions and kata 13's gdb steps were run.
+- **Visual lessons** (added 2026-12-21, katas 01, 05, 06, 07, 12, 13): each code walkthrough was compared with the compiled `example.c` stepped in gdb: the same lines in the same order (kata 01's loop lines were left out) and the same values. The pages were run in Chromium at phone and laptop width, the results were computed a second time outside the page, and at least 60 Predict questions per page were answered by a script. The tool output on kata 13's page was recorded from the real tools on Ubuntu 24.04. Not tried in Safari, in Firefox or on a real phone. The remarks about real microcontrollers were not tried on a board.
+- **Hints split** (2026-12-21): in 17 starters the detailed `TODO` steps moved to `HINTS.md` (later to the lesson page for the C katas). Only comments changed in the starters: the code is the same as before with the comments removed.
 - **Katas 12–14** (added 2026-12-05): checked with gcc 13.3 on Ubuntu 24.04 (x86_64) with the sanitizers. 27 more injected bugs (13, 5 and 9) were each caught, for example a critical section with `irq_enable()` that breaks nesting, a 64-bit timer read without the retry, publishing the queue index before the data (reported by ThreadSanitizer), and `<=` on the linker's end symbols. Kata 13's tool steps (strace, the gdb watchpoint, valgrind, addr2line) were run as written in its README. Its "on the board" notes were not tested: strace, gdb and valgrind are not in the board's Buildroot config yet.
 - **STM32 track** (added 2026-12-07): all six projects, exercise and solution, build with `arm-none-eabi-gcc` 13.2 (`-Wall -Wextra -Wconversion`) and no warnings, against ST's CMSIS headers. The vector table, the fault handler entry and the trigger functions were checked in the disassembly. The pure-logic checks of projects 01, 02, 03 and 05 (timers, debounce, presses, ring buffer, line editor, fault names: 70 checks) also pass when compiled for the laptop. **Nothing has run on the board yet**: if a check fails with `make flash-solution`, it's a bug in the kit, so paste the output.
 - **Katas 15–16** (added 2026-12-07): gcc 13.3 on Ubuntu 24.04 (x86_64) with the sanitizers, no warnings: 83 and 140 checks. 26 injected bugs (12 and 14) were each caught, for example `memcpy` of a struct onto the wire, a dispatch bounds check with `>` instead of `>=`, choosing the newest record by position instead of sequence number, and erasing the sector that holds the last good record. Kata 16's fake flash fails the test on any flash rule break (a 1 written over a 0, a flash word programmed twice) and cuts the power mid-write.

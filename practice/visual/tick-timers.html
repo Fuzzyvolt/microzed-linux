@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tick timers playground</title>
+<meta name="claude:search" content="An interactive lesson on time without waiting in embedded C: a millisecond tick, now minus start, why subtraction survives the counter's wrap and an end time doesn't, blocking delays, and debouncing a button. You move the clock, run a complete C program line by line with an explanation of each line, break it on purpose, answer practice questions and get hints for writing it yourself. Dark grey page with a round counter dial and straight timelines, coral for the clock and blue for the program.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Mono:wght@500;700&family=Red+Hat+Text:wght@400;600&display=swap">
+<link rel="stylesheet" href="kit.css">
+<style>
+/* Room for four lines, so the buttons stay put when the sentence gets longer. */
+.stage:not(.coding) .say{min-height:5.6em}
+</style>
+</head>
+<body>
+<header class="in"><h1>Tick timers</h1><p>Goes with C kata 06</p></header>
+<nav class="in" id="nav" aria-label="Parts of the lesson"></nav>
+<main class="in" id="main"></main>
+<script src="kit.js"></script>
+<script>
+{
+const { btn, row, slider, esc, rnd, vars: table } = Kit;
+const LAP = 256, lap = v => v & 255;                 // the small counter: 0 to 255
+
+/* ---------- drawings of this lesson: each returns HTML ---------- */
+
+const svg = (box, label, inner, style = '') => `<svg viewBox="${box}" text-anchor="middle" dominant-baseline="central" role="img" aria-label="${esc(label)}" style="${style}"><defs><pattern id="stripes" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="9" height="9" fill="var(--cell)"/><rect width="3" height="9" fill="var(--rule)"/></pattern></defs>${inner}</svg>`;
+const text = (x, y, t, size = 14, more = '') => `<text x="${x}" y="${y}" font-size="${size}" fill="var(--ink)" ${more}>${esc(t)}</text>`;
+/* A name with its value under it, on a coloured plate. */
+const plate = (x, y, name, v, kind) => `<rect x="${x - 23}" y="${y - 17}" width="46" height="34" rx="6" fill="var(--${kind})"/>` + `<text x="${x}" y="${y - 7}" font-size="13" font-weight="700" fill="var(--onmark)">${name}</text><text x="${x}" y="${y + 8}" font-size="14" font-weight="700" fill="var(--onmark)">${v}</text>`;
+
+/* The small counter as a dial. Coral: the tick. Blue: what the program remembers.
+   Outlined: the period. Solid: the time that has passed, with a dark line where the period ends. bad: striped. */
+function dial({ start, now, period = 0, end, elapsed, mid, sub = 'passed', bad = false }) {
+  const pt = (r, v) => { const a = v / LAP * 2 * Math.PI; return `${(r * Math.sin(a)).toFixed(1)} ${(-r * Math.cos(a)).toFixed(1)}`; };
+  const band = (a, n, more) => n > 0 ? `<path d="M${pt(104, a)}A104 104 0 ${n > 128 ? 1 : 0} 1 ${pt(104, a + n)}L${pt(82, a + n)}A82 82 0 ${n > 128 ? 1 : 0} 0 ${pt(82, a)}Z" ${more}/>` : '';
+  const scale = [0, 64, 128, 192].map(v => { const [x, y] = pt(93, v).split(' ').map(Number), w = String(v).length * 7.5 + 6; return `<rect x="${x - w / 2}" y="${y - 8}" width="${w}" height="16" rx="4" fill="var(--stage)"/>` + text(x, y, v, 12); }).join('');
+  const inner = (name, v) => { const [x, y] = pt(56, v).split(' ').map(Number), [a, b] = [pt(66, v), pt(105, v)]; return `<path d="M${a}L${b}" stroke="var(--read)" stroke-width="4"/>` + plate(x, y, name, v, 'read'); };
+  return svg('-188 -148 376 296', `Dial from 0 to 255. start is ${start}, now is ${now}.`,
+    `<circle r="93" fill="none" stroke="var(--cell)" stroke-width="22"/>` + band(start, elapsed ?? 0, `fill="${bad ? 'url(#stripes)' : 'var(--ink)'}"`)
+    + band(start, period, 'fill="none" stroke="var(--ink)" stroke-width="2"')
+    + (period && elapsed > period ? `<path d="M${pt(83, start + period)}L${pt(103, start + period)}" stroke="var(--bg)" stroke-width="3"/>` : '') + scale
+    + (end === undefined ? '' : inner('end', end)) + inner('start', start)
+    + text(0, sub ? -6 : 0, mid, mid.length > 3 ? 16 : 21, 'font-weight="700"') + (sub ? text(0, 12, sub, 12) : '')
+    + `<g data-mark="now" data-angle="${now / LAP * 360}"><path d="M0-105L8-120H-8Z" fill="var(--write)"/><g><rect x="-36" y="-13" width="72" height="26" rx="6" fill="var(--write)"/><text font-size="15" font-weight="700" fill="var(--onmark)">now ${now}</text></g></g>`);
+}
+
+/* The same as a straight line, from tick a to tick b. lamp: [text, on] at the top. */
+function line({ a, b, start, now, period = 0, elapsed = 0, lamp, scale = [] }) {
+  const x = v => -160 + 320 * (v - a) / (b - a);
+  const lab = scale.map(v => `<path d="M${x(v)} 14V20" stroke="var(--rule)" stroke-width="2"/>`).join('');
+  return svg('-188 -112 376 180', `Line from ${a} to ${b}. now is ${now}${start === null ? '' : `, start is ${start}`}.`,
+    `<rect x="-160" y="-14" width="320" height="28" rx="5" fill="var(--cell)"/>` + lab
+    + (elapsed > 0 ? `<rect x="${x(start)}" y="-14" width="${x(start + elapsed) - x(start)}" height="28" fill="var(--ink)"/>` : '')
+    + (period ? `<rect x="${x(start)}" y="-14" width="${x(start + period) - x(start)}" height="28" fill="none" stroke="var(--ink)" stroke-width="2"/>` + (elapsed > period ? `<path d="M${x(start + period)}-13V13" stroke="var(--bg)" stroke-width="3"/>` : '') : '')
+    + (start === null ? '' : `<path d="M${x(start)}-15V30" stroke="var(--read)" stroke-width="4"/>` + plate(x(start), 45, 'start', start, 'read'))
+    + (now === null ? '' : `<path d="M${x(now)} 15V-26" stroke="var(--write)" stroke-width="4"/>` + plate(x(now), -41, 'now', now, 'write'))
+    + (lamp ? `<rect x="-62" y="-110" width="124" height="30" rx="6" fill="${lamp[1] ? 'var(--ink)' : 'var(--cell)'}" stroke="${lamp[1] ? 'var(--ink)' : 'var(--rule)'}" stroke-width="2"/><text y="-95" font-size="15" font-weight="700" fill="${lamp[1] ? 'var(--bg)' : 'var(--ink)'}">${lamp[0]}</text>` : ''));
+}
+
+/* An on/off signal as a line that goes up and down. edges: the times it changes, starting from off. */
+function trace(edges, from, to, x, y, kind, h = 30) {
+  let d = `M${x(from)} ${y}`, up = false;
+  for (const e of edges) { if (e > to) break; d += `H${x(e).toFixed(1)}V${up ? y : y - h}`; up = !up; }
+  return `<path d="${d}H${x(to)}" fill="none" stroke="var(--${kind})" stroke-width="4" stroke-linejoin="round"/>`;
+}
+/* The pin (coral) above what the program believes (blue), and the wait between them. */
+function bounce({ edges, clean, to, wait, label, names = ['the pin', 'the program'], ends = ['0 ms', to + ' ms'] }) {
+  const x = v => -170 + 340 * v / to;
+  return svg('-188 -108 376 216', 'The pin above, what the program believes below',
+    text(-170, -96, names[0], 14, 'text-anchor="start"') + trace(edges, 0, to, x, -40, 'write')
+    + (wait ? `<path d="M${x(wait[0])}-32V6M${x(wait[0])} 29V34M${x(wait[1])}-32V6M${x(wait[1])} 29V34" stroke="var(--rule)" stroke-width="2" stroke-dasharray="4 4"/><path d="M${x(wait[0])}-14H${x(wait[1])}" stroke="var(--ink)" stroke-width="6"/>` + text(Math.min(130, x(wait[1]) + 8), -14, label, 14, 'text-anchor="start" font-weight="700"') : '')
+    + text(-170, 18, names[1], 14, 'text-anchor="start"') + trace(clean, 0, to, x, 76, 'read')
+    + `<path d="M-170 88H170" stroke="var(--rule)" stroke-width="2"/>` + text(-170, 100, ends[0], 12, 'text-anchor="start"') + text(170, 100, ends[1], 12, 'text-anchor="end"'));
+}
+
+/* ---------- see it ---------- */
+const beep0 = () => ({ now: 20, start: null, on: false, last: 0, line: 'start = now;', say: 'A device must beep for 100 ms. The program doesn’t wait for that. Start the beep, let time pass, and ask now and then.' });
+
+/* ---------- a loop that waits ---------- */
+const PRESS = 150, SPAN = 1200;
+/* The program looks at the button once every 2 * d ms: LED on, wait, LED off, wait, look. */
+const looks = d => Array.from({ length: Math.floor(SPAN / (2 * d)) + 1 }, (_, i) => i * 2 * d);
+function waiting(s) {
+  const x = v => -170 + 340 * v / SPAN, seen = !s.d || looks(s.d).some(t => t >= s.at && t < s.at + PRESS);
+  const wait = s.d ? looks(s.d).filter(t => t < SPAN).map(t => `<rect x="${x(t) + 4}" y="30" width="${x(Math.min(SPAN, t + 2 * s.d)) - x(t) - 6}" height="34" fill="url(#stripes)"/>`).join('') + looks(s.d).map(t => `<rect x="${x(t) - 3}" y="22" width="7" height="50" rx="2" fill="var(--read)"/>`).join('')
+    : '<rect x="-170" y="22" width="340" height="50" rx="4" fill="var(--read)"/>';
+  return svg('-188 -108 376 216', seen ? 'The program sees the press' : 'The program misses the press',
+    text(-170, -92, 'the button', 14, 'text-anchor="start"')
+    + `<rect x="-170" y="-76" width="340" height="50" rx="4" fill="var(--cell)"/><rect x="${x(s.at)}" y="-76" width="${340 * PRESS / SPAN}" height="50" rx="4" ${seen ? 'fill="var(--write)"' : 'fill="url(#stripes)" stroke="var(--write)" stroke-width="3"'}/>`
+    + `<path d="M${x(s.at)}-26V-5M${x(s.at)} 17V72M${x(s.at + PRESS)}-26V-5M${x(s.at + PRESS)} 17V72" stroke="var(--write)" stroke-width="2" stroke-dasharray="4 4"/>`
+    + text(-170, 6, 'the program looks', 14, 'text-anchor="start"') + wait + text(-170, 92, '0 ms', 12, 'text-anchor="start"') + text(170, 92, SPAN + ' ms', 12, 'text-anchor="end"'));
+}
+
+/* ---------- a bouncing button ---------- */
+/* When the pin changes, in ms, starting from off. real: how many presses there really were. */
+const BUTTONS = [
+  { name: 'New button', edges: [10, 11, 13, 80, 81, 83], real: 1 },
+  { name: 'Worn button', edges: [10, 14, 17, 19, 27, 90, 96, 101], real: 1 },
+  { name: 'Quick tap', edges: [10, 12, 14, 54, 55, 57], real: 1 },
+  { name: 'Noise', edges: [60, 63], real: 0 }
+];
+/* When the program changes its mind: a value counts once it has held for d ms. Asked every ms. */
+function believed(edges, d) {
+  const out = []; let on = false;
+  edges.forEach((t, i) => { const hold = (edges[i + 1] ?? Infinity) - t, v = i % 2 === 0; if (hold > d && v !== on) { on = v; out.push({ at: t + d, from: t }); } });
+  return out;
+}
+
+/* ---------- the whole example, line by line ---------- */
+/* Exactly example.c in c-katas/06-tick-timers. Change both together. */
+const SRC = String.raw`#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include "fake_hal.h"
+
+#define SCREEN_OFF_MS 10000u
+
+typedef struct {
+    uint32_t last_key_ms;
+} screen_t;
+
+void key_pressed(screen_t *s)
+{
+    s->last_key_ms = HAL_GetTick();
+}
+
+bool screen_is_on(const screen_t *s)
+{
+    uint32_t now = HAL_GetTick();
+    uint32_t elapsed;
+    elapsed = now - s->last_key_ms;
+    return elapsed < SCREEN_OFF_MS;
+}
+
+void show(const screen_t *s)
+{
+    unsigned t = HAL_GetTick();
+    printf("tick %u: ", t);
+    if (screen_is_on(s)) {
+        printf("on\n");
+    } else {
+        printf("off\n");
+    }
+}
+
+int main(void)
+{
+    screen_t screen;
+
+    fake_tick_set(1000u);
+    key_pressed(&screen);
+    fake_tick_advance(9000u);
+    show(&screen);
+    fake_tick_advance(1000u);
+    show(&screen);
+
+    fake_tick_set(4294962296u);
+    key_pressed(&screen);
+    show(&screen);
+    fake_tick_advance(9000u);
+    show(&screen);
+    fake_tick_advance(1000u);
+    show(&screen);
+    return 0;
+}`.split('\n');
+const at = (t, from = 0) => SRC.findIndex((l, i) => i >= from && l.includes(t));
+const MEANS = {
+  '#include <stdbool.h>': 'Gives you bool, with the values true and false.',
+  '#include <stdint.h>': 'Gives you number types with a fixed size, such as uint32_t.',
+  '#include <stdio.h>': 'Gives you printf, to print text.',
+  '#include "fake_hal.h"': 'Gives you HAL_GetTick, and a pretend clock that the program can move by hand. So 49 days later takes no time.',
+  '#define SCREEN_OFF_MS 10000u': 'A name for 10000 ms, which is 10 seconds. The u means unsigned: never negative.',
+  'typedef struct {': 'A struct groups variables that belong together. typedef gives it a short name, screen_t, on its last line.',
+  'uint32_t last_key_ms;': 'The only thing to remember: the tick at the last key press. uint32_t is an unsigned number of 32 bits.',
+  '} screen_t;': 'The name of the new type. You can now make variables of it.',
+  'void key_pressed(screen_t *s)': 'screen_t *s: s is a pointer, the address of a screen_t that lives somewhere else.',
+  's->last_key_ms = HAL_GetTick();': 's->last_key_ms is the field of the struct that s points to. HAL_GetTick gives the number of ms since power-on.',
+  'bool screen_is_on(const screen_t *s)': 'bool: it answers true or false. const: this function promises not to change the screen.',
+  'uint32_t now = HAL_GetTick();': 'Read the clock once, and keep the answer in now.',
+  'uint32_t elapsed;': 'Elapsed means passed. This will be the time since the last key press. It has no value yet.',
+  'elapsed = now - s->last_key_ms;': 'The most important line. Unsigned subtraction goes around the circle, so it’s also right after the counter has wrapped.',
+  'return elapsed < SCREEN_OFF_MS;': 'The comparison is itself true or false, and that’s the answer: true while the 10 seconds aren’t over.',
+  'void show(const screen_t *s)': 'Prints the tick, and whether the screen is on.',
+  'unsigned t = HAL_GetTick();': 'unsigned is a number that’s never negative. It’s the type that %u in the next line expects.',
+  'printf("tick %u: ", t);': 'Prints text. %u is replaced by t.',
+  'if (screen_is_on(s)) {': 'Ask the question. s is already an address, so it needs no & here.',
+  'printf("on\\n");': 'Runs when the answer was true. \\n starts a new line.',
+  '} else {': 'Otherwise: when the answer was false.',
+  'printf("off\\n");': 'Runs when the answer was false.',
+  'int main(void)': 'The program starts here.',
+  'screen_t screen;': 'Makes one screen. Until a key is pressed, its field holds whatever was in that memory before.',
+  'fake_tick_set(1000u);': 'Set the pretend clock to 1000. On a real chip nobody does this: the clock runs by itself.',
+  'fake_tick_set(4294962296u);': 'Jump ahead 49.7 days, to 5000 ms before the counter goes back to 0.',
+  'key_pressed(&screen);': 'A key is pressed. & means “the address of”, so the function can change screen itself.',
+  'fake_tick_advance(9000u);': 'Move the pretend clock 9000 ms ahead.',
+  'fake_tick_advance(1000u);': 'Move the pretend clock 1000 ms ahead.',
+  'show(&screen);': 'Print the tick and the state of the screen.',
+  'return 0;': 'Tells the computer that all went well. On a microcontroller, main never returns.'
+};
+const means = i => MEANS[SRC[i].trim()] || '';
+
+/* Runs the program once and writes down every line. */
+const STEPS = (() => {
+  const out = [], MAX = 2 ** 32, OFF = 10000, MAIN = at('int main'); let ln = MAIN, tick = 0, key = null, fn = null, since = null;
+  const rec = (l, say, chg = []) => out.push({ ln: l, say, main: !fn, chg, tick, key, since, fn: fn && { name: fn.name, vars: { ...fn.vars } } });
+  const next = t => ln = at(t, ln + 1);
+  const set = (t, say) => { tick = t; since = null; rec(next(`fake_tick_set(${t}u)`), say, ['tick']); };
+  const pass = ms => {
+    const old = tick; tick = (tick + ms) % MAX; since += ms;
+    rec(next(`fake_tick_advance(${ms}u)`), tick < old ? `${ms / 1000} s pass. The counter went past its end, so the tick is only ${tick}.` : `${ms / 1000} s pass. The tick is ${tick}.`, ['tick']);
+  };
+  const press = () => {
+    rec(next('key_pressed(&screen)'), 'A key is pressed. Call key_pressed with the address of screen.');
+    fn = { name: 'key_pressed', vars: { s: '→ screen' } }; key = tick; since = 0;
+    rec(at('s->last_key_ms = HAL'), `Remember when it happened: last_key_ms is ${key}. That’s all this function does.`, ['last_key_ms']); fn = null;
+  };
+  const show = why => {
+    rec(next('show(&screen)'), 'Call show, to see what the screen does.');
+    const mine = fn = { name: 'show', vars: { t: tick } }; rec(at('unsigned t ='), `Read the clock: t is ${tick}.`, ['t']);
+    rec(at('printf("tick'), `This prints “tick ${tick}: ”.`);
+    rec(at('if (screen_is_on'), 'Is the screen on? Call screen_is_on to find out.');
+    fn = { name: 'screen_is_on', vars: { now: tick } }; rec(at('uint32_t now ='), `Read the clock: now is ${tick}.`, ['now']);
+    const e = fn.vars.elapsed = (tick - key + MAX) % MAX; rec(at('elapsed = now'), why(e), ['elapsed']);
+    const on = e < OFF; rec(at('return elapsed'), `Is ${e} less than 10000? ${on ? 'Yes, so the answer is true.' : 'No, so the answer is false.'}`);
+    fn = mine; rec(at(on ? 'printf("on' : 'printf("off'), on ? 'It was true, so this prints “on”.' : 'It was false, so this prints “off”. The screen is dark.'); fn = null;
+  };
+  set(1000, 'The pretend clock says 1000: the device started one second ago.');
+  press(); pass(9000); show(e => `10000 - 1000 is ${e}. So many ms have passed since the key press.`);
+  pass(1000); show(e => `11000 - 1000 is ${e}. Exactly 10 seconds.`);
+  set(4294962296, 'Now 49.7 days later. In 5 seconds the counter runs out, and goes back to 0.');
+  press(); show(e => `The two numbers are the same, so ${e} ms have passed.`);
+  pass(9000); show(e => `4000 minus that huge number would be below 0. It goes around the circle, and gives ${e}. Right!`);
+  pass(1000); show(e => `And now it gives ${e}. The wrap made no difference.`);
+  rec(at('return 0;', MAIN), 'The end. The same subtraction worked on a normal day and across the wrap.');
+  return out;
+})();
+const codePic = (p, start) => {
+  const x = ms => -160 + 320 * Math.min(ms, 11000) / 11000, on = !start && p.since !== null, wraps = on && p.key > 11000, c = n => p.chg.includes(n);
+  const strip = svg('-188 -46 376 86', on ? `${p.since} ms since the key press` : 'No key press yet',
+    `<rect x="-160" y="-14" width="320" height="26" rx="5" fill="var(--cell)"/>` + (on ? `<rect x="-160" y="-14" width="${x(p.since) + 160}" height="26" fill="var(--ink)"/>` : '')
+    + `<rect x="-160" y="-14" width="${x(10000) + 160}" height="26" fill="none" stroke="var(--ink)" stroke-width="2"/>`
+    + (wraps ? `<path d="M${x(5000)}-14V20" stroke="var(--write)" stroke-width="3"/>` + text(x(5000), 30, 'back to 0', 13) : '')
+    + (on ? `<path d="M-160-15V20" stroke="var(--read)" stroke-width="4"/><path d="M${x(p.since)} 13V-24" stroke="var(--write)" stroke-width="4"/><rect x="${x(p.since) - 23}" y="-45" width="46" height="23" rx="6" fill="var(--write)"/><text x="${x(p.since)}" y="-33" font-size="14" font-weight="700" fill="var(--onmark)">now</text>` : '')
+    + text(-160, 30, 'key') + text(x(10000), 30, '10 s'), 'height:86px;min-height:0');
+  const list = o => Object.entries(o).map(([n, v]) => [n, v, c(n)]);
+  return `<div style="width:100%;min-height:252px">${strip}` + (start ? '' : table('main', [['tick', p.tick, c('tick')], ['last_key_ms', p.key ?? '?', c('last_key_ms')]]) + (p.fn ? table(p.fn.name, list(p.fn.vars)) : '')) + '</div>';
+};
+
+/* ---------- your turn: the kata, with hints ---------- */
+const FIELDS = [['stable', 'believed value'], ['last_raw', 'input last time'], ['changed_ms', 'when it changed']];
+const TASKS = [
+  { name: 'every_init', sig: 'void every_init(\n    every_t *timer)', what: 'Start the schedule now. The first 500 ms begin at this moment.', pic: line({ a: 0, b: 1600, start: 100, now: 100, period: 500 }),
+    nudge: 'The struct has one field. What does its comment in timers.h say it holds?', steps: ['Remember the current tick as the start of the first period.'] },
+  { name: 'every_500ms', sig: 'bool every_500ms(\n    every_t *timer)', what: 'Return true once every 500 ms, and false the rest of the time. It must still be right after the counter wraps.', pic: line({ a: 0, b: 1600, start: 100, now: 630, period: 500, elapsed: 530 }),
+    nudge: 'Two decisions. How do you get the elapsed time so that the wrap doesn’t matter? And in the picture you’re asked 530 ms after the start: where should the next period begin, at +500 or at +530?', steps: ['Read the tick once, and subtract start_ms. Use uint32_t.', 'If at least EVERY_PERIOD_MS has passed, move start_ms forward by EVERY_PERIOD_MS. Store it!', 'Return true in that case, and false otherwise.'] },
+  { name: 'debounce_init', sig: 'void debounce_init(\n    debounce_t *db, bool initial)', what: 'Start with initial as the value the program believes.', pic: `<div style="width:100%;max-width:340px">${table('debounce_t', FIELDS)}</div>`,
+    nudge: 'There are three fields. What would debounce_update do on its first call if you left changed_ms at 0?', steps: ['stable and last_raw both get initial.', 'changed_ms gets the current tick.'] },
+  { name: 'debounce_update', sig: 'bool debounce_update(\n    debounce_t *db, bool raw)', what: 'You get the input as it is now. Return the value the program should believe.', pic: bounce({ edges: [30, 40, 50], clean: [90], to: 160, wait: [50, 90], label: '20 ms', names: ['raw', 'stable'], ends: ['time', ''] }),
+    nudge: 'There are two different questions: “is raw different from last time?” and “is raw different from stable?” Which one restarts the wait, and which one can end it? Follow the picture with your finger, one call at a time.', steps: ['Read the tick once.', 'If raw differs from last_raw, it just changed or bounced: remember raw, and restart the wait by setting changed_ms to now.', 'Otherwise, if raw differs from stable and has held for at least DEBOUNCE_MS: believe it, so stable becomes raw.', 'Return stable.'] }
+];
+
+/* ---------- predict ---------- */
+const mix = (ans, others) => [...new Set([ans, ...others.filter(v => v >= 0)])].slice(0, 4).sort((a, b) => a - b).map(v => [v, String(v)]);
+const yes = [[1, 'True'], [0, 'False']];
+const FACTS = (rows, title = 'what happened') => `<div style="width:100%;max-width:340px">${table(title, rows)}</div>`;
+
+Kit.lesson({ parts: [
+  { id: 'see-it', name: 'See it', steps: [
+    { id: 'ask', name: 'Ask, don’t wait',
+      init: beep0,
+      view: s => ({
+        pic: line({ a: 0, b: 240, start: s.start, now: s.now, period: s.start === null ? 0 : Math.min(100, 240 - s.start), elapsed: s.start === null ? 0 : (s.on ? s.now : s.last) - s.start, lamp: [s.on ? 'beep on' : 'beep off', s.on] }),
+        say: s.say, line: s.line,
+        ctl: row(btn('ms', '30 ms pass', 'w', { off: s.now >= 230 }), btn('ask', '100 ms yet?', 'r', { off: !s.on })) + row(btn('go', 'Start the beep', 'r', { off: s.on }), btn('reset', 'Start again')),
+        low: '<section><h2>Why not just wait?</h2><p>While a program waits, it can’t do anything else: no buttons, no messages. So real firmware has a loop that runs thousands of times a second. Every time round it asks: has enough time passed? If not, it goes on with other work.</p><p>You don’t count the time yourself. You remember when something started, and subtract.</p></section><section><h2>Where does now come from?</h2><p>The <b>tick</b> is a counter of milliseconds since power-on. An <b>interrupt</b> adds 1 to it every millisecond. That’s a short function the hardware starts by itself, whatever the program is doing. On an STM32 you read the tick with <code>HAL_GetTick()</code>.</p><h2>Why &gt;= and not ==</h2><p>The program asks now and then. Here you can ask at 90 ms and again at 120 ms, but never at exactly 100. With <code>==</code> the beep would never stop.</p></section>' }),
+      on: {
+        go(s) { s.start = s.now; s.on = true; s.line = 'start = now;'; s.say = `The beep starts, and the program remembers when: start is ${s.now}. Now it can do other work.`; },
+        ms(s) {
+          s.now += 30; s.line = 'tick = tick + 1;'; const e = s.now - s.start;
+          s.say = `The interrupt added 1 to the tick, 30 times. now is ${s.now}.` + (!s.on ? '' : e >= 100 ? ' The 100 ms are over, but the program hasn’t asked yet.' : ' The program hasn’t looked yet.') + (s.now >= 230 ? ' This is the end of the line.' : '');
+        },
+        ask(s) {
+          const e = s.now - s.start; s.line = 'if (now - start >= 100)';
+          if (e < 100) s.say = `${s.now} - ${s.start} is ${e}. That’s less than 100, so the beep stays on, and the program goes on with other work.`;
+          else { s.on = false; s.last = s.now; s.say = `${s.now} - ${s.start} is ${e}. That’s at least 100, so the beep stops.` + (e > 100 ? ` It’s ${e - 100} ms late, because you asked late.` : ''); }
+        }
+      } },
+    { id: 'wrap', name: 'When it wraps',
+      init: () => ({ start: 200, now: 200, gone: 0 }),
+      view(s) {
+        const e = lap(s.now - s.start), bad = s.gone >= LAP;
+        const say = bad ? `${s.gone} ms have passed, and that’s more than one lap. The counter can’t show that: ${s.now} - ${s.start} gives ${e}.`
+          : !s.gone ? `start and now are both ${s.now}. This small counter goes up to 255, and then it’s back at 0. Let time pass.`
+          : (s.now >= s.start ? `${s.now} - ${s.start} is ${e}.` : `After 255 came 0, so now is only ${s.now}. But ${s.now} - ${s.start} goes around the circle too, and gives ${e}. Correct!`) + (e >= 100 ? ' The 100 ms are over.' : ' Not 100 yet.');
+        return { pic: dial({ start: s.start, now: s.now, period: 100, elapsed: e, mid: String(e), bad }), say, line: 'elapsed = now - start;',
+          ctl: row(btn('ms', '20 ms pass', 'w'), btn('mark', 'start = now', 'r')) + row(btn('reset', 'Start again')),
+          low: '<section><h2>Like a clock</h2><p>From 11 o’clock to 2 o’clock is 3 hours, although 2 is less than 11. You go past 12 without thinking about it.</p><p>Unsigned numbers in C do the same. After the largest number comes 0, and that’s called <b>wrapping</b>. Subtraction wraps too: below 0 it goes on from the top. So the two wraps cancel out.</p></section><section><h2>The real counter</h2><p>This dial has 8 bits, so you can see the wrap. The real tick has 32 bits, a <code>uint32_t</code>. It counts to 4294967295, and one lap takes 49.7 days.</p><p>There’s one limit: what you measure must be shorter than one lap. Go past 255 ms here to see why.</p><p>With small types such as <code>uint8_t</code>, C calculates in a larger type first. The result only wraps when you store it in a <code>uint8_t</code> again. With <code>uint32_t</code> on an STM32 you don’t have to think about that.</p></section>' };
+      },
+      on: { ms(s) { s.now = lap(s.now + 20); s.gone += 20; }, mark(s) { s.start = s.now; s.gone = 0; } } }
+  ] },
+
+  Kit.code({ lines: SRC, steps: STEPS, means, pic: codePic,
+    intro: 'A complete program: a screen that goes dark 10 s after the last key press. Run it line by line, or tap any line.',
+    low: `<section><h2>One variable is enough</h2><p>The program remembers only when the last key press happened. Every key press stores the new tick, so the 10 seconds start again.</p><p>In a real device, the main loop calls <code>screen_is_on</code> every time round, and never waits.</p></section>
+<section><h2>Play with it on the laptop</h2><p>This is <code>example.c</code> in <code>c-katas/06-tick-timers</code>. Run it there with <code>make example</code>, then change it:</p>
+<details><summary>Set SCREEN_OFF_MS to 3000u. Which lines of the output change?</summary><p>“tick 10000” and “tick 4000” become off. Both are 9 s after a key press.</p></details>
+<details><summary>Write &lt;= instead of &lt; in screen_is_on. What changes?</summary><p>“tick 11000” and “tick 5000” become on. The screen stays on 1 ms longer, so at exactly 10 s it’s still on.</p></details>
+<details><summary>Write screen_ms_left(): how many ms until the screen goes dark, and 0 when it’s dark. Which check comes first?</summary><p>First check whether elapsed is 10000 or more, and return 0. Otherwise 10000 - elapsed could go below 0, and an unsigned number then wraps to a huge one.</p></details></section>` }),
+
+  { id: 'break-it', name: 'Break it', steps: [
+    { id: 'end', name: 'Compute the end',
+      init: () => ({ start: 200, later: 5 }),
+      view(s) {
+        const now = lap(s.start + s.later), sum = s.start + 100, end = lap(sum), over = now >= end, right = s.later >= 100;
+        const first = sum > 255 ? `${s.start} + 100 is ${sum}. That doesn’t fit, so end is ${end}. ` : `end is ${end}. `;
+        const say = first + (over && !right ? `now is ${now}, already past that. The beep stops after ${s.later} ms instead of 100.`
+          : !over && right ? `now has wrapped to ${now}, and that’s below ${end}. The beep goes on, although ${s.later} ms have passed.`
+          : over ? `now is ${now}, so the beep stops. This time that’s right.` : `now is ${now}, so the beep goes on. This time that’s right.`);
+        return { pic: dial({ start: s.start, now, end, period: 100, elapsed: s.later, mid: over ? 'stop' : 'go on', sub: over === right ? 'right' : 'wrong', bad: over !== right }), say, line: 'end = start + 100;\nif (now >= end)',
+          ctl: slider('start', 0, 255) + slider('later', 0, 200), sliders: { start: { value: s.start, label: `The beep starts at tick ${s.start}` }, later: { value: s.later, label: `The program asks ${s.later} ms later` } },
+          low: '<section><h2>It looks just as good</h2><p>“Is now past the end time?” Almost everyone writes this first. But the end time is an addition, and near the wrap it becomes a small number. Then you compare two numbers from different laps.</p><p>Set the start to 50. Whatever you do with the second slider, it works. So the bug gets through your tests.</p><p>It can go wrong the other way too. Try start 150, and ask 120 ms later.</p></section><section><h2>What you’d notice</h2><p>On the real counter, a screen with this bug goes dark at the moment you press a key. But only if you press it in the last 10 seconds before the wrap, once every 49.7 days. After switching it off and on, everything works again.</p><p>So it shows up at the customer’s, not on your desk.</p><h2>The fix</h2><p>Don’t compute an end. Subtract, then compare: <code>now - start &gt;= 100</code>.</p></section>' };
+      },
+      on: { start(s, v) { s.start = v; }, later(s, v) { s.later = v; } } },
+    { id: 'delay', name: 'Just wait',
+      init: () => ({ d: 500, at: 300 }),
+      view(s) {
+        const L = s.d ? looks(s.d) : [], hit = L.find(t => t >= s.at && t < s.at + PRESS), before = L.filter(t => t < s.at).at(-1), next = L.find(t => t >= s.at + PRESS);
+        const down = `The button is down from ${s.at} to ${s.at + PRESS} ms. `;
+        return { pic: waiting(s),
+          say: down + (!s.d ? 'The program never waits, so it looks thousands of times a second. It sees the press at once.'
+            : hit !== undefined ? `The program looks at ${hit} ms, so it sees the press. Lucky timing.` : `The program looks at ${before} ms and at ${next} ms, so it never sees the press.`),
+          line: s.d ? `HAL_Delay(${s.d});` : 'if (now - start >= 500)',
+          ctl: slider('at', 0, 100) + '<span class="lab">How does the program time its LED?</span>' + row(...[[500, 'Wait 500'], [250, 'Wait 250'], [100, 'Wait 100'], [0, 'Ask']].map(([v, t]) => btn('d', t, '', { v, pressed: s.d === v }))),
+          sliders: { at: { value: s.at / 10, label: `You press the button at ${s.at} ms` } },
+          low: '<section><h2>What the program does</h2><p>LED on, wait, LED off, wait, look at the button. Then the same again. <code>HAL_Delay(500)</code> does nothing for about 500 ms, and that’s called <b>blocking</b>. So the program looks at the button only once in two waits.</p><p>The striped blocks are the waiting. To keep the picture simple, everything else takes no time.</p></section><section><h2>What you’d notice</h2><p>The button works only sometimes. People learn to hold it down longer, and say the device is slow.</p><p>A shorter wait makes it happen less often, but it doesn’t go away. Try every one, and look for a moment where the press gets lost.</p></section>' };
+      },
+      on: { at(s, v) { s.at = v * 10; }, d(s, v) { s.d = v; } } }
+  ] },
+
+  { id: 'at-work', name: 'At work',
+    init: () => ({ b: 1, d: 0 }),
+    view(s) {
+      const B = BUTTONS[s.b], c = believed(B.edges, s.d), n = Math.ceil(c.length / 2), many = `${n} press${n === 1 ? '' : 'es'}`;
+      const say = B.real === 0 ? (n ? `Nobody touched the button. A bit of electrical noise lasted 3 ms, and the program counts a press.` : `The noise lasted only 3 ms, so the program ignores it. Nobody touched the button, and it counts 0 presses.`)
+        : n > 1 ? `You pressed once, and the program counts ${many}. ${s.d ? `Some bounces last longer than ${s.d} ms.` : 'It believes every bounce.'}`
+        : n === 1 ? `One press, and the program counts one. It believes it at ${c[0].at} ms, which is ${c[0].at - B.edges[0]} ms after the first contact.`
+        : `You pressed, but let go before the pin had been steady for ${s.d} ms. The program counts 0 presses.`;
+      return { pic: bounce({ edges: B.edges, clean: c.map(x => x.at), to: 170, wait: n && s.d ? [c[0].from, c[0].at] : null, label: s.d + ' ms' }), say, line: `#define DEBOUNCE_MS ${s.d}u`,
+        ctl: slider('d', 0, 60) + row(...BUTTONS.map((x, i) => btn('b', x.name, '', { v: i, pressed: s.b === i }))),
+        sliders: { d: { value: s.d, label: `Believe a value after ${s.d} ms without a change` } },
+        low: `<section><h2>Counted: ${many}. Really: ${B.real}.</h2><p>The + button of a coffee machine: one press is one more cup. But when metal contacts close, they <b>bounce</b>. For a few ms they open and close again, and one press looks like several.</p><p>So the program believes a new value only after it hasn’t changed for a while. That’s called <b>debouncing</b>. It’s the screen’s idea again: every change restarts the time.</p></section><section><h2>Find a good time</h2><p>Too short, and you get too many cups. Too long, and the button feels slow, or misses a quick tap. Try all four.</p><details><summary>Which times work for all four?</summary><p>From 5 to 39 ms. The worn button needs at least 5 ms here, and the quick tap is steady for only 40 ms. Kata 06 uses 20 ms.</p></details><p>These four are made up. Every kind of button bounces differently, so on a real device you measure it.</p></section>` };
+    },
+    on: { d(s, v) { s.d = v; }, b(s, v) { s.b = v; } } },
+
+  { id: 'your-turn', name: 'Your turn', steps: [
+    Kit.quiz({
+        /* The kit uses q.start for bits you tap, so the start tick is q.from here. */
+        ask() {
+          const kind = rnd(6), start = rnd(2) ? 160 + rnd(96) : rnd(256), e = 10 + rnd(190), now = lap(start + e), P = [50, 80, 100][rnd(3)];
+          if (kind === 0) return { kind, from: start, now, e, ans: e, line: 'elapsed = now - start;', text: `now is ${now}, start is ${start}, and the counter goes from 0 to 255. What is elapsed?`, choices: mix(e, [now, Math.abs(now - start), lap(now + start), LAP - e]) };
+          if (kind === 1) return { kind, from: start, now, e, P, ans: +(e >= P), line: `if (now - start >= ${P})`, text: `now is ${now} and start is ${start}. Is this true or false?`, choices: yes };
+          if (kind === 2) { const end = lap(start + P); return { kind, from: start, now, e, P, end, ans: +(now >= end), line: `end = start + ${P};\nif (now >= end)`, text: `The version with the bug. now is ${now}, start is ${start}, and end also stops at 255. True or false?`, choices: yes }; }
+          if (kind === 3) { const k1 = 1000 * (1 + rnd(20)), gap = 1000 * (2 + rnd(7)), k2 = k1 + gap; return { kind, k1, k2, ans: k2 + 10000, line: 'return elapsed < 10000;', text: `A key is pressed at tick ${k1}, and again at ${k2}. At which tick does the screen of the example go dark?`, choices: mix(k2 + 10000, [k1 + 10000, k2, k1 + 20000]) }; }
+          if (kind === 4) { const t1 = 10 * (1 + rnd(20)), t2 = t1 + 2 + rnd(6), t3 = t2 + 2 + rnd(6); return { kind, t1, t2, t3, ans: t3 + 20, line: '#define DEBOUNCE_MS 20u', text: `The pin goes on at ${t1} ms, off at ${t2}, on at ${t3}, and stays on. When does the program believe it?`, choices: mix(t3 + 20, [t1 + 20, t2 + 20, t3]) }; }
+          const s0 = 100 * (1 + rnd(20)), a = s0 + 40 + rnd(50), b = s0 + 101 + rnd(40), c = b + 40 + rnd(40); return { kind, s0, a, b, c, ans: b, line: 'if (now - start >= 100)', text: `start is ${s0}. The program asks at tick ${a}, at ${b} and at ${c}. When is this true for the first time?`, choices: mix(b, [a, s0 + 100, c]) };
+        },
+        pic(q, z) {
+          if (q.kind < 3) return dial({ start: q.from, now: q.now, mid: z.done ? String(q.e) : '?', sub: 'passed', ...(z.done ? { elapsed: q.e, period: q.P || 0, end: q.end, bad: q.kind === 2 && q.ans !== +(q.e >= q.P) } : {}) });
+          if (q.kind === 3) return FACTS([['key press', q.k1], ['key press', q.k2], ['screen off after', 10000], ['screen dark at', z.done ? q.ans : '?', z.done]], 'ticks, in ms');
+          if (q.kind === 4) { const x = v => v - q.t1 + 8; return bounce({ edges: [q.t1, q.t2, q.t3].map(x), clean: z.done ? [x(q.ans)] : [], to: 50, wait: z.done ? [x(q.t3), x(q.ans)] : null, label: '20 ms', ends: [q.t1 - 8 + ' ms', q.t1 + 42 + ' ms'] }); }
+          return FACTS([['start', q.s0], ...[q.a, q.b, q.c].map(t => ['asks at ' + t, z.done ? t - q.s0 + ' ms passed' : '?', z.done && t === q.ans])], 'the program');
+        },
+        why(q) {
+          const sub = q.from > q.now ? `from ${q.from} up to 256 is ${LAP - q.from}, and ${q.now} more makes ${q.e}` : `${q.now} - ${q.from} is ${q.e}`;
+          return [() => sub + '.',
+            () => `${sub}, and that’s ${q.ans ? 'at least' : 'less than'} ${q.P}. So it’s ${q.ans ? 'true' : 'false'}.`,
+            () => `end is ${q.end}${q.from + q.P > 255 ? `, because ${q.from + q.P} doesn’t fit` : ''}. ${q.now} >= ${q.end} is ${q.ans ? 'true' : 'false'}.` + (q.ans !== +(q.e >= q.P) ? ` That’s the bug: ${q.e} ms have passed.` : ' Here the bug doesn’t show.'),
+            () => `the second key press starts the 10 seconds again. ${q.k2} + 10000 is ${q.ans}.`,
+            () => `every change restarts the wait. The last one was at ${q.t3}, and 20 ms later it’s ${q.ans}.`,
+            () => `at ${q.a} only ${q.a - q.s0} ms have passed. At ${q.b} it’s ${q.b - q.s0}, so that’s the first time the program can notice.`][q.kind]();
+        },
+        ready: '<p>Then go to “Write it”, above.</p></section><section><h2>Two small tricks</h2><ul><li><b>Now is less than start?</b> Count from start up to 256, then add now. From 250 to 14 is 6 + 14 = 20.</li><li><b>Something changed?</b> Then the time starts again from that moment.</li></ul>'
+      }),
+    Kit.write({ tasks: TASKS, folder: '06-tick-timers',
+      low: `<section><h2>What’s different from the example</h2><ul><li>In <b>every_500ms</b> the time runs out <b>again and again</b>, so after 500 ms you need a new start. If the loop was late, the later periods must not be late too.</li><li>In <b>debounce</b> a <b>change of the input</b> restarts the time. In the example, a key press did.</li><li>The loop asks at irregular times, not every ms. You may assume that it asks at least once per 500 ms.</li></ul><h2>New words in timers.h</h2><ul><li><b>raw</b> is the input as it is right now, bounces included.</li><li><b>stable</b> is the value the program believes.</li><li><b>drift</b> means that small delays add up, so a schedule gets later and later.</li></ul></section>` })
+  ] }
+] });
+}
+</script>
+</body>
+</html>

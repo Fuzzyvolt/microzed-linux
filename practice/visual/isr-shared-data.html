@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Interrupt data playground</title>
+<meta name="claude:search" content="An interactive lesson on data shared between an interrupt and the main loop in embedded C: torn reads, critical sections, saving and restoring interrupts, and handing over data with an atomic flag (release and acquire). You choose the moment the interrupt hits, run a complete C program line by line with an explanation of each line, break it on purpose, answer practice questions and get hints for writing it yourself. Dark grey page with coral for the interrupt and blue for the main loop.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Mono:wght@500;700&family=Red+Hat+Text:wght@400;600&display=swap">
+<link rel="stylesheet" href="kit.css">
+<style>
+/* Only layout: every colour is one of the kit's. */
+.fit{width:100%;max-width:460px;display:grid;gap:8px;align-content:center}
+.fit .time,.fit .vars{margin:0}
+.out{height:50px;border-radius:7px;border:2px solid;display:grid;place-items:center;font:700 22px "Red Hat Mono",monospace}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}
+.two .out{height:38px;font-size:17px}.two span{font-size:14px;color:var(--mute)}
+/* the main loop from top to bottom, with the gaps the interrupt can hit */
+.lane{display:grid;gap:4px}
+.lane>*{height:28px;min-height:0;padding:0 10px;border-radius:6px;display:flex;align-items:center;font:600 14px/1.2 "Red Hat Text",sans-serif;border:0;width:100%;text-align:left}
+.lane .m{background:var(--read);color:var(--onmark);font-family:"Red Hat Mono",monospace}
+.lane .sub{margin-left:22px;width:calc(100% - 22px)}
+.lane .g,.lane .wait,.lane .i{height:32px}
+.lane .g{border:2px dashed var(--rule);color:var(--mute);background:none}
+.lane .wait{border:2px dashed var(--write);color:var(--ink)}
+.lane .i{border:2px solid var(--write);background:var(--write);color:var(--onmark)}
+.who{grid-column:1/-1;height:28px;border-radius:6px;display:grid;place-items:center;font-weight:600;font-size:14px;margin-bottom:6px;background:var(--read);color:var(--onmark)}
+.who.i{background:var(--write)}
+</style>
+</head>
+<body>
+<header class="in"><h1>Sharing data with an interrupt</h1><p>Goes with C kata 12</p></header>
+<nav class="in" id="nav" aria-label="Parts of the lesson"></nav>
+<main class="in" id="main"></main>
+<script src="kit.js"></script>
+<script>
+{
+const { time, prog, vars: table, btn, row, slider, ring, rnd, esc } = Kit;
+const two = n => String(n).padStart(2, '0'), clock = t => two(Math.floor(t / 60)) + ':' + two(t % 60);
+const fit = html => `<div class="fit">${html}</div>`;
+const out = (text, bad) => `<div class="out ${bad ? 'broken' : '–?'.includes(text) ? 'off' : 'on'}">${esc(text)}</div>`;
+const pair = (a, x, b, y, badX) => `<div class="two"><span>${esc(a)}</span><span>${esc(b)}</span>${out(x, badX)}${out(y)}</div>`;
+const pick = (id, labels, now) => row(...labels.map((t, i) => btn(id, t, '', { v: i, pressed: i === now })));
+
+/* ---------- a list of steps, and the gap in which the tick arrives ---------- */
+/* steps: [{t: text, on: are interrupts on after it, sub: indented}]. gaps: which gaps can be tapped.
+   A tick that arrives while interrupts are off runs in the first gap where they're on again. */
+const isOn = (steps, gap, start) => gap ? steps[gap - 1].on : start;
+const runsIn = (steps, at, start = true) => { for (let i = at; i <= steps.length; i++) if (isOn(steps, i, start)) return i; return -1; };
+function lane({ steps, at, gaps, tap = true, start = true, hide = false }) {
+  const run = runsIn(steps, at, start), last = steps.length;
+  const gap = i => {
+    if (!gaps.includes(i) && i !== run && i !== last) return '';
+    const text = i === at ? hide ? 'the tick arrives here' : i === run ? 'the tick runs' : 'the tick arrives, and has to wait' : i === run && !hide ? 'the waiting tick runs' : `interrupts ${isOn(steps, i, start) ? 'on' : 'off'}`;
+    const cls = i === at ? !hide && i === run ? 'i' : 'wait' : i === run && !hide ? 'i' : 'g';
+    return tap && gaps.includes(i) ? `<button class="${cls}" data-tap="${i}" aria-pressed="false" aria-label="Gap ${i + 1}: ${text}">${text}</button>` : `<div class="${cls}">${text}</div>`;
+  };
+  return `<div class="lane">${gap(0)}${steps.map((s, i) => `<div class="m ${s.sub ? 'sub' : ''}">${esc(s.t)}</div>` + gap(i + 1)).join('')}</div>`;
+}
+
+/* The same strip as Kit.time, but here the interrupt's two steps are cut by the main loop. */
+const strip = (writer, at, reader) => {
+  const gap = i => i === at ? `<div class="m">${esc(reader)}</div>` : '<div class="g"></div>';
+  return `<div class="time" style="grid-template-columns:repeat(5,minmax(0,1fr))">${gap(0)}<div class="i">${esc(writer[0])}</div>${gap(1)}<div class="i">${esc(writer[1])}</div>${gap(2)}</div>`;
+};
+
+/* ---------- see it ---------- */
+/* Two reads, a tick in gap 0, 1 or 2. Returns what was read, as seconds. */
+const readClock = (t, at, minFirst = true) => {
+  const seen = i => at <= i ? t + 1 : t, m = seen(minFirst ? 0 : 1), s = seen(minFirst ? 1 : 0);
+  return Math.floor(m / 60) * 60 + s % 60;
+};
+const T0 = 7 * 60 + 59, SAFE = [{ t: 'was_on = irq_save();', on: false }, { t: 'm = min;', on: false }, { t: 's = sec;', on: false }, { t: 'irq_restore(was_on);', on: true }];
+const WHEN = ['Before', 'Between', 'After'];
+
+/* ---------- break it: a function inside a function ---------- */
+const nested = bad => [{ t: 'was_on = irq_save();', on: false }, { t: 'm = min;', on: false }, { t: 'a = irq_save();', on: false, sub: 1 }, bad ? { t: 'irq_enable();', on: true, sub: 1 } : { t: 'irq_restore(a);', on: false, sub: 1 }, { t: 's = sec;', on: bad }, { t: 'irq_restore(was_on);', on: true }];
+
+/* ---------- at work: a water meter ---------- */
+const OFF = 20, SPAN = 100, FIRST = 2.5;
+function meter({ gap, show, inside }) {
+  const pulses = []; let held = false;
+  for (let t = FIRST; t < SPAN; t += gap) {
+    const off = inside && t > OFF && t < OFF + show;
+    pulses.push({ t, is: !off ? 'now' : held ? 'lost' : 'waits' }); if (off) held = true;
+  }
+  const lost = pulses.filter(p => p.is === 'lost').length;
+  return { pulses, lost, total: pulses.length, off: pulses.filter(p => p.is !== 'now').length };
+}
+function meterPic(s) {
+  const r = meter(s), x = t => 6 + t * 3.28, end = x(OFF + s.show), w = s.show * 3.28;
+  const bars = r.pulses.map(p => `<rect x="${x(p.t) - 3}" y="118" width="6" height="42" rx="2" fill="${p.is === 'now' ? 'var(--write)' : p.is === 'lost' ? 'url(#lost)' : 'var(--cell)'}" stroke="var(--${p.is === 'lost' ? 'ink' : 'write'})" stroke-width="1.5"/>${p.is === 'lost' ? `<text x="${x(p.t)}" y="174" font-size="14" font-weight="700" fill="var(--ink)">×</text>` : ''}`).join('');
+  return `<svg viewBox="0 0 340 250" text-anchor="middle" dominant-baseline="central" role="img" aria-label="${r.total} pulses in 100 ms, ${r.lost} lost"><defs><pattern id="lost" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="4" height="4" fill="var(--cell)"/><rect width="1.6" height="4" fill="var(--rule)"/></pattern></defs>`
+    + (s.inside ? `<rect x="${x(OFF)}" y="26" width="${w}" height="142" rx="6" fill="var(--cell)" stroke="var(--rule)" stroke-width="2" stroke-dasharray="5 4"/><text x="${Math.max(62, x(OFF) + w / 2)}" y="13" font-size="13" fill="var(--ink)">interrupts off</text>` : `<rect x="${x(OFF) - 4}" y="26" width="4" height="142" fill="var(--rule)"/><text x="${x(OFF)}" y="13" font-size="13" fill="var(--ink)">off, very short</text>`)
+    + `<rect x="${x(OFF)}" y="44" width="${w}" height="46" rx="6" fill="var(--read)"/><text x="${x(OFF) + w / 2}" y="67" font-size="${s.show < 15 ? 11 : 14}" font-weight="700" fill="var(--onmark)">show</text>${bars}`
+    + `<text x="6" y="196" font-size="13" text-anchor="start" fill="var(--mute)">0</text><text x="334" y="196" font-size="13" text-anchor="end" fill="var(--mute)">100 ms</text>`
+    + `<text x="170" y="228" font-size="19" font-weight="700" fill="var(--ink)">counted ${r.total - r.lost} of ${r.total}</text></svg>`;
+}
+const METER = inside => ['was_on = irq_save();', 'l = litre;', 'm = ml;', ...(inside ? ['show(l, m);', 'irq_restore(was_on);'] : ['irq_restore(was_on);', 'show(l, m);'])];
+
+/* ---------- the whole example, line by line ---------- */
+/* Exactly example.c in c-katas/12-isr-shared-data. Change both together. */
+const SRC = String.raw`#include <stdatomic.h>
+#include <stdbool.h>
+#include <stdio.h>
+
+volatile int min = 7, sec = 59;
+int letter = 7;
+atomic_bool up = false;
+bool irq_on = true, waiting = false;
+
+void clock_isr(void)
+{
+    sec = sec + 1;
+    if (sec == 60) {
+        sec = 0;
+        min = min + 1;
+        letter = min;
+        atomic_store_explicit(
+            &up, true,
+            memory_order_release);
+    }
+}
+
+void run_waiting(void)
+{
+    if (irq_on && waiting) {
+        waiting = false;
+        clock_isr();
+    }
+}
+
+void tick(void)
+{
+    waiting = true;
+    run_waiting();
+}
+
+bool irq_save(void)
+{
+    bool was_on = irq_on;
+    irq_on = false;
+    return was_on;
+}
+
+void irq_restore(bool was_on)
+{
+    irq_on = was_on;
+    run_waiting();
+}
+
+int main(void)
+{
+    bool was_on = irq_save();
+    int m = min;
+    tick();
+    int s = sec;
+    irq_restore(was_on);
+    printf("%02d:%02d\n", m, s);
+
+    if (atomic_load_explicit(&up,
+            memory_order_acquire)) {
+        printf("new: %d\n", letter);
+        up = false;
+    }
+    return 0;
+}`.split('\n');
+const at = (text, from = 0) => SRC.findIndex((l, i) => i >= from && l.includes(text));
+const MEANS = {
+  '#include <stdatomic.h>': 'Gives you atomic types, such as atomic_bool, and the functions that go with them.',
+  '#include <stdbool.h>': 'Gives you bool, with the values true and false.',
+  '#include <stdio.h>': 'Gives you printf, to print text.',
+  'volatile int min = 7, sec = 59;': 'The clock. volatile: an interrupt can change these at any moment, so the compiler must really read them every time.',
+  'int letter = 7;': 'The letter in the mailbox: the newest minute. It’s a plain variable, so the flag has to protect it.',
+  'atomic_bool up = false;': 'The flag on the mailbox. atomic: no one ever sees it half written, and it can put the accesses around it in order.',
+  'bool irq_on = true, waiting = false;': 'A pretend CPU: the switch for interrupts, and a note that one is waiting. A real chip has both in hardware.',
+  'void clock_isr(void)': 'The interrupt function. ISR means interrupt service routine. It runs once a second.',
+  'sec = sec + 1;': 'One second has passed.',
+  'if (sec == 60) {': 'There is no second 60. That’s when the minute changes too.',
+  'sec = 0;': 'The seconds start again.',
+  'min = min + 1;': 'And a new minute begins.',
+  'letter = min;': 'First put the letter in: the data.',
+  'atomic_store_explicit(': 'Writes an atomic variable, and lets you choose the order. The next two lines say what to write, and which order.',
+  '&up, true,': 'Which variable (its address), and the new value: raise the flag.',
+  'memory_order_release);': 'Release: everything written before this line must be visible to whoever sees the flag with acquire. So the letter comes first.',
+  'void run_waiting(void)': 'Part of the pretend CPU: if an interrupt is waiting and interrupts are on, run it.',
+  'if (irq_on && waiting) {': '&& means and: both must be true.',
+  'waiting = false;': 'It’s about to run, so it isn’t waiting any more.',
+  'clock_isr();': 'The CPU leaves the main loop and runs the interrupt. On a real chip the hardware makes this jump.',
+  'void tick(void)': 'Plays the hardware timer, which says “one second has passed”. On a real chip you can’t choose when.',
+  'waiting = true;': 'The hardware asks for an interrupt. The chip remembers it until it can run.',
+  'run_waiting();': 'If interrupts are on, it runs now. If not, it keeps waiting.',
+  'bool irq_save(void)': 'Switches interrupts off, and returns how it was before.',
+  'bool was_on = irq_on;': 'Remember how it was.',
+  'irq_on = false;': 'From here on, no interrupt can get in between.',
+  'return was_on;': 'The caller keeps this, and gives it back to irq_restore.',
+  'void irq_restore(bool was_on)': 'Puts the switch back the way irq_save found it.',
+  'irq_on = was_on;': 'Not simply true: if interrupts were already off before, they must stay off.',
+  'int main(void)': 'The program starts here.',
+  'bool was_on = irq_save();': 'The critical section starts: from here to irq_restore, no interrupt can run.',
+  'int m = min;': 'The first of two reads that belong together.',
+  'tick();': 'The simulated interrupt, at the worst moment: exactly between the two reads.',
+  'int s = sec;': 'The second read. It must match the first.',
+  'irq_restore(was_on);': 'The critical section ends. An interrupt that had to wait runs now.',
+  'printf("%02d:%02d\\n", m, s);': '%02d prints a number with at least two digits, so 7 becomes 07. \\n starts a new line.',
+  'if (atomic_load_explicit(&up,': 'Reads the flag. The next line says in which order.',
+  'memory_order_acquire)) {': 'Acquire: nothing below this line may be read before the flag. It’s the partner of release.',
+  'printf("new: %d\\n", letter);': 'Safe: the flag was up, so the letter is complete.',
+  'up = false;': 'Take the flag down: the letter is out. A plain = on an atomic variable asks for the strictest order, so it’s safe here.',
+  'return 0;': 'Tells the computer that all went well. On a microcontroller, main never returns.'
+};
+const means = i => (i >= at('bool irq_save') && i < at('int main') && SRC[i].includes('was_on = irq_on') ? MEANS['bool was_on = irq_on;'] : MEANS[SRC[i].trim()]) || '';
+
+/* Runs the program once and writes down every line. */
+const STEPS = (() => {
+  const steps = [], v = { min: 7, sec: 59, letter: 7, up: false, irq_on: true, waiting: false, was_on: '?', m: '?', s: '?' }; let fn = 'main';
+  const MAIN = at('int main'), RUN = at('void run_waiting'), TICK = at('void tick'), SAVE = at('bool irq_save'), REST = at('void irq_restore');
+  const rec = (ln, say, chg = []) => steps.push({ ln, say, main: fn === 'main', fn, chg, v: { ...v } });
+  const set = (ln, say, o) => { Object.assign(v, o); rec(ln, say, Object.keys(o)); };
+  const isr = () => {
+    fn = 'clock_isr'; set(at('sec = sec + 1'), 'The interrupt runs. sec goes from 59 to 60.', { sec: v.sec + 1 });
+    rec(at('if (sec == 60)'), 'Is sec 60? Yes, so the minute is over.');
+    set(at('sec = 0'), 'sec is 0. At this moment the clock says 07:00! Nobody may look now.', { sec: 0 });
+    set(at('min = min + 1'), 'min is 8. The clock is right again: 08:00.', { min: v.min + 1 });
+    set(at('letter = min'), 'Put the new minute, 8, in the mailbox. The flag is still down.', { letter: v.min });
+    set(at('atomic_store'), 'Now raise the flag. Release makes sure the letter goes first.', { up: true });
+  };
+  const run = say => { fn = 'run_waiting'; const go = v.irq_on && v.waiting; rec(at('if (irq_on', RUN), say); if (go) { set(at('waiting = false', RUN), 'It’s going to run, so it’s no longer waiting.', { waiting: false }); rec(at('clock_isr()', RUN), 'Call the interrupt function.'); isr(); } };
+
+  rec(at('was_on = irq_save', MAIN), 'Call irq_save, to switch interrupts off.');
+  fn = 'irq_save'; const was = v.irq_on; rec(at('was_on = irq_on', SAVE), 'Remember how it was: interrupts were on.');
+  set(at('irq_on = false', SAVE), 'Interrupts are off now.', { irq_on: false });
+  v.was_on = was; rec(at('return was_on', SAVE), 'Return true. main keeps it in was_on, for later.', ['was_on']);
+  fn = 'main'; set(at('int m = min', MAIN), 'The first read: m is 7.', { m: v.min });
+  rec(at('tick();', MAIN), 'And now, right between the two reads, a second has passed.');
+  fn = 'tick'; set(at('waiting = true', TICK), 'The hardware asks for an interrupt.', { waiting: true });
+  rec(at('run_waiting()', TICK), 'Can it run now?');
+  run('Are interrupts on? No. So clock_isr doesn’t run, and the tick has to wait.');
+  fn = 'main'; set(at('int s = sec', MAIN), 'The second read: s is 59. It still matches m.', { s: v.sec });
+  rec(at('irq_restore(was_on);', MAIN), 'Both reads are done. Put interrupts back.');
+  fn = 'irq_restore'; set(at('irq_on = was_on', REST), 'was_on is true, so interrupts are on again.', { irq_on: v.was_on });
+  rec(at('run_waiting()', REST), 'Is something waiting?');
+  run('Interrupts are on, and a tick is waiting. Both true, so it runs.');
+  fn = 'main'; rec(at('printf("%02d', MAIN), `Prints “${two(v.m)}:${two(v.s)}”. That was the time when you read it, and the clock has moved on to 08:00.`);
+  rec(at('if (atomic_load', MAIN), 'Is the flag up? Yes, so there’s a new letter.');
+  rec(at('printf("new', MAIN), `Prints “new: ${v.letter}”. The letter was in before the flag went up, so it’s complete.`);
+  set(at('up = false', MAIN), 'Take the flag down. The next letter comes in a minute.', { up: false });
+  rec(at('return 0', MAIN), 'The end. Both reads matched, and the tick wasn’t lost.');
+  return steps;
+})();
+const HARDWARE = { clock_isr: 'interrupt', tick: 'simulated hardware', run_waiting: 'simulated hardware' };
+const codePic = (p, start) => {
+  const col = (title, names) => table(title, names.map(n => [n, start && names.includes('m') ? '' : String(p.v[n]), !start && p.chg.includes(n)]));
+  return `<div class="split" style="align-content:start"><div class="who ${!start && HARDWARE[p.fn] ? 'i' : ''}">${start ? 'main loop' : p.fn === 'main' ? 'main loop' : `${HARDWARE[p.fn] || 'main loop'}: ${p.fn}`}</div>`
+    + col('clock', ['min', 'sec']) + col('interrupts', ['irq_on', 'waiting']) + col('mailbox', ['letter', 'up']) + col('main', ['was_on', 'm', 's']) + '</div>';
+};
+
+/* ---------- your turn: the kata, with hints ---------- */
+const slots = (tail, n) => ring({ cells: [...Array(16).keys()].map(i => (i - tail + 16) % 16 < n ? '•' : ''), marks: [{ name: 'head', kind: 'write', at: (tail + n) % 16 }, { name: 'tail', kind: 'read', at: tail }] });
+const TASKS = [
+  { name: 'stats_take', sig: 'void stats_take(stats_t *out)', what: 'Copy the three numbers in g_stats to *out, and set g_stats back to 0. No interrupt may get in between.',
+    pic: fit(`<div class="lane"><div class="m">copy g_stats</div><div class="i">interrupt: count goes up by 1</div><div class="m">reset g_stats to 0</div></div>${out('that 1 is lost', true)}`),
+    nudge: 'Look at the picture: where would an interrupt do damage? Everything from the first to the last of those points goes inside. Then: what would irq_disable and irq_enable do to a caller that already had interrupts off?',
+    steps: ['Call irq_save, and keep what it returns.', 'Copy count, sum and max from g_stats to *out.', 'Set all three in g_stats to 0.', 'Call irq_restore with what you kept. Nothing else goes inside: no printf, no waiting.'] },
+  { name: 'timer_read64', sig: 'uint64_t timer_read64(void)', what: 'Read a 64-bit counter as two halves, HI and LO. It never stops, not even with interrupts off.',
+    pic: fit(table('one tick between the two reads', [['counter', '0x00000001_FFFFFFFF'], ['read HI', '0x00000001'], ['counter', '0x00000002_00000000'], ['read LO', '0x00000000']]) + out('0x00000001_00000000', true)),
+    nudge: 'It’s a digital clock that you can’t stop. You read 7, then 00. How could you notice that HI changed while you read LO, and what do you do then? Also: what type is hi when you shift it by 32?',
+    steps: ['Read HI, then LO, then HI again.', 'If the two HI values differ, do all three reads again: a do … while loop.', 'Turn hi into a uint64_t first, then shift it up by 32, and OR in lo.'] },
+  { name: 'spsc_init', sig: 'void spsc_init(spsc_t *q)', what: 'Make the queue empty. It’s the ring buffer of kata 01, with 16 slots.', pic: ring({ cells: Array(16).fill(''), mid: 'Empty', sub: 'head = tail' }),
+    nudge: 'Both sides start after this call, so the memory order hardly matters here.', steps: ['Set head and tail to 0, with atomic_init or atomic_store_explicit.'] },
+  { name: 'spsc_put', sig: 'bool spsc_put(spsc_t *q,\n              uint32_t value)', what: 'Store one value and return true. If the queue is full, return false and change nothing.', pic: slots(3, 15),
+    nudge: 'You touch an index three times: load your own, load the other side’s, store your own. Only you write your own index, so what can go wrong when you read it? And which store tells the reader “the data is there”?',
+    steps: ['Load head, your own index: memory_order_relaxed is enough. Relaxed asks for no order at all.', 'The next slot is (head + 1) & (SPSC_SIZE - 1).', 'Load tail, the other index, with acquire: then the reader is really done with that slot.', 'If next equals tail, it’s full: return false.', 'First store the value at head.', 'Then store next in head, with release. That raises the flag.'] },
+  { name: 'spsc_get', sig: 'bool spsc_get(spsc_t *q,\n              uint32_t *out)', what: 'Take the oldest value and return true. If the queue is empty, return false and leave *out alone.', pic: slots(5, 4),
+    nudge: 'It mirrors spsc_put. Storing the new tail gives the slot back to the writer. What must be finished before that?',
+    steps: ['Load tail, your own index: relaxed.', 'Load head, the other index, with acquire: then the data is visible too.', 'If they’re equal, it’s empty: return false.', 'Copy the value at tail to *out.', 'Then store (tail + 1) & (SPSC_SIZE - 1) in tail, with release.'] }
+];
+
+Kit.lesson({ parts: [
+  { id: 'see-it', name: 'See it', steps: [
+    { id: 'torn', name: 'Two reads',
+      init: () => ({ at: 1, t: T0 }),
+      view(s) {
+        const got = readClock(s.t, s.at), roll = s.t % 60 === 59, torn = got !== s.t && got !== s.t + 1;
+        return { pic: fit(time({ main: ['read min', 'read sec'], at: s.at, tick: 'tick' }) + pair('the clock before', clock(s.t), 'and after the tick', clock(s.t + 1)) + '<span class="lab" style="margin:4px 0 -4px">The main loop reads</span>' + out(clock(got), torn)),
+          say: s.at === 0 ? `The tick came first, so both reads get the new time: ${clock(got)}. Correct.`
+            : s.at === 2 ? `Both reads were done before the tick: ${clock(got)}. It was true a moment ago, and that’s fine.`
+            : torn ? `min was read before the tick (7), sec after it (0). Together that’s ${clock(got)}, a time that never was.`
+            : `min is 7 and sec is ${got % 60}. That’s right, but only because the minute didn’t change this time.`,
+          line: 'm = min;  s = sec;',
+          ctl: '<span class="lab">When does the interrupt hit?</span>' + pick('when', WHEN, s.at) + '<span class="lab">The clock says</span>' + pick('from', ['07:59', '07:30'], roll ? 0 : 1),
+          low: '<section><h2>What’s an interrupt?</h2><p>The hardware says “now!”. The chip stops your main loop, runs a short function, and then goes on where it was. Your main loop doesn’t notice.</p><p>Here a timer does that once a second, and the function moves the clock on. That’s the tick.</p></section><section><h2>A torn read</h2><p>Each read was correct. Together they’re nonsense, because the time changed in between. That’s called a <b>torn read</b>.</p><p>It can happen whenever you need more than one step for something the interrupt also touches. Even <code>x = x + 1</code> is three steps on most chips: load, add, store.</p></section>' };
+      },
+      on: { when(s, v) { s.at = v; }, from(s, v) { s.t = v ? 7 * 60 + 30 : T0; } } },
+
+    { id: 'off', name: 'Interrupts off',
+      init: () => ({ at: 2 }),
+      view(s) {
+        const got = s.at === 0 ? T0 + 1 : T0;
+        return { pic: fit(lane({ steps: SAFE, at: s.at, gaps: [0, 1, 2, 3, 4] }) + pair('the main loop reads', clock(got), 'the clock afterwards', clock(T0 + 1))),
+          say: s.at === 0 ? 'Interrupts are still on, so the tick runs at once. Both reads get the new time: 08:00.'
+            : s.at === 4 ? 'Both reads were already done: 07:59. Interrupts are on again, so the tick runs at once.'
+            : 'The tick has to wait, so both reads match: 07:59. After irq_restore it runs, and the clock says 08:00.',
+          line: ['was_on = irq_save();', 'irq_restore(was_on);', 'irq_restore(was_on);', 'irq_restore(was_on);', 'irq_restore(was_on);'][s.at],
+          ctl: '<p class="lab">Tap a gap in the picture. That’s when the tick arrives.</p>',
+          low: '<section><h2>A critical section</h2><p>That’s the name for a short piece of code that no interrupt may cut in two. It always has these steps:</p><ol><li><b>Save</b> how the switch for interrupts is now, and switch them off.</li><li><b>Copy</b> what you need.</li><li><b>Restore</b> the switch to how it was.</li></ol><p>The interrupt isn’t lost. It waits, and runs a moment later.</p></section><section><h2>Why “restore”, and not “on”?</h2><p>Whoever called you may already have interrupts off, and may still need that. “Break it” shows what happens otherwise.</p><p>On a Cortex-M chip, saving is <code>__get_PRIMASK()</code> followed by <code>__disable_irq()</code>, and restoring is <code>__set_PRIMASK()</code>.</p></section>' };
+      },
+      tap(s, i) { s.at = i; }, on: {} },
+
+    { id: 'mail', name: 'A mailbox',
+      init: () => ({ at: 0 }),
+      view(s) {
+        const up = s.at === 0;
+        return { pic: fit(time({ main: ['flag up?', 'take letter'], at: s.at, tick: 'letter, flag' }) + table('when the main loop looks at the flag', [['up', String(up)], ['letter', up ? 8 : 7]]) + '<span class="lab" style="margin:4px 0 -4px">The main loop takes</span>' + out(up ? '8' : '–')),
+          say: up ? 'The interrupt put the 8 in and raised the flag. The main loop sees the flag, so it takes the 8.'
+            : s.at === 1 ? 'The main loop looked just too early: the flag was down. It takes nothing, and gets the 8 next time round.'
+            : 'The flag was down, so there was nothing to take. The letter comes later, and waits for the next time round.',
+          line: 'if (up) { got = letter; }',
+          ctl: '<span class="lab">When does the interrupt hit?</span>' + pick('when', WHEN, s.at),
+          low: '<section><h2>A flag instead of a switch</h2><p>The interrupt has something for the main loop: the new minute. It puts it in a mailbox, <code>letter</code>, and raises a flag, <code>up</code>. The 7 is an old letter that was already taken.</p><p>Whatever gap you choose, the main loop never takes a wrong letter. And interrupts stay on the whole time.</p></section><section><h2>The order is everything</h2><ul><li><b>The writer:</b> first the letter, then the flag.</li><li><b>The reader:</b> first the flag, then the letter.</li></ul><p>But the compiler may move your lines around to make the program faster, and so may some chips. Two words forbid that:</p><ul><li><b>Release</b>, when you raise the flag: everything I wrote before must be visible first.</li><li><b>Acquire</b>, when you look at it: read nothing after this until I’ve seen the flag.</li></ul><p>In C, the flag has to be <b>atomic</b> for this. The next part shows how to write it.</p></section>' };
+      },
+      on: { when(s, v) { s.at = v; } } }
+  ] },
+
+  Kit.code({ lines: SRC, steps: STEPS, means, pic: codePic,
+    intro: 'A clock, a critical section and a mailbox. The interrupt is simulated: tick() plays the hardware. Run it, or tap a line.',
+    low: `<section><h2>What’s simulated?</h2><p>A real interrupt hits when it likes. Here <code>tick()</code> calls it between the two reads, so you see the worst case every time.</p><p><code>irq_on</code>, <code>waiting</code> and <code>run_waiting</code> play the part of the chip. In the kata, <code>irq_save</code> and <code>irq_restore</code> are given.</p></section>
+<section><h2>Two tools in one program</h2><ul><li><b>min and sec</b> are read inside a critical section.</li><li><b>letter</b> is protected by the flag. It works without switching anything off.</li></ul><p>This interrupt doesn’t check whether the old letter was taken. Here that’s fine: the next one comes a minute later. The queue in the kata does check.</p></section>
+<section><h2>Play with it on the laptop</h2><p>This is <code>example.c</code> in <code>c-katas/12-isr-shared-data</code>. Run it there with <code>make example</code>, then change it:</p>
+<details><summary>Delete the line irq_on = false; in irq_save. What does it print?</summary><p>07:00, and then new: 8. Nothing holds the tick back, so it runs between the two reads.</p></details>
+<details><summary>Leave that line out, and start with sec = 30. What now?</summary><p>07:31, which is correct. The bug is still there, but it only shows when a minute ends at the wrong moment. You can test for a week and never see it.</p></details>
+<details><summary>Put everything back, then delete irq_restore(was_on); in main. What happens?</summary><p>It prints 07:59 and nothing else. The compiler warns that was_on isn’t used. The tick waits forever, because nothing switches interrupts on again. In a real device, everything that needs an interrupt would stop.</p></details></section>` }),
+
+  { id: 'break-it', name: 'Break it', steps: [
+    { id: 'nest', name: 'Just enable',
+      init: () => ({ at: 2, bad: 1 }),
+      view(s) {
+        const steps = nested(!!s.bad), torn = runsIn(steps, s.at) < 5;
+        return { pic: fit(lane({ steps, at: s.at, gaps: [2, 3, 4] }) + out('reads ' + (torn ? '07:00' : '07:59'), torn)),
+          say: !s.bad ? 'set_led found interrupts off, so it leaves them off. The tick waits for your own irq_restore. The time is right: 07:59.'
+            : s.at === 4 ? 'set_led switched interrupts on. So the tick runs at once, between your two reads: 07:00.'
+            : 'The tick has to wait, but only until set_led switches interrupts on. That’s between your two reads: 07:00.',
+          line: s.bad ? 'irq_enable();' : 'irq_restore(a);',
+          ctl: '<span class="lab">How does set_led end?</span>' + row(btn('bad', 'irq_enable', '', { v: 1, pressed: !!s.bad }), btn('bad', 'irq_restore', '', { v: 0, pressed: !s.bad })) + '<p class="lab">Tap a gap to move the tick.</p>',
+          low: '<section><h2>One critical section inside another</h2><p>You read the clock with interrupts off. In the middle you call <code>set_led</code>, which has a short critical section of its own: the two lines that are moved to the right.</p><p><code>irq_enable</code> switches interrupts on, whatever they were before. So your critical section ends too early, and you can’t see that in your own code.</p></section><section><h2>What you’d notice</h2><p>The clock worked for months. Then someone adds a harmless call, and once in a while the display jumps back a minute.</p></section><section><h2>The fix</h2><p>Always save and restore. Then a function works both ways: called with interrupts on, or with interrupts off.</p></section>' };
+      },
+      tap(s, i) { s.at = i; }, on: { bad(s, v) { s.bad = v; } } },
+
+    { id: 'flag', name: 'Flag first',
+      init: () => ({ at: 1, bad: 1 }),
+      view(s) {
+        const [first, second] = s.bad ? ['raise flag', 'write letter'] : ['write letter', 'raise flag'];
+        const up = s.at > (s.bad ? 0 : 1), letter = s.at > (s.bad ? 1 : 0) ? 8 : 7, wrong = up && letter === 7;
+        return { pic: fit(strip([first, second], s.at, 'main looks') + table('what the main loop finds', [['up', String(up)], ['letter', letter]]) + '<span class="lab" style="margin:4px 0 -4px">The main loop takes</span>' + out(up ? String(letter) : '–', wrong)),
+          say: wrong ? 'The flag is up, but the letter isn’t in yet. The main loop takes the old 7 and believes it’s new.'
+            : s.at === 0 ? 'The flag is still down, so the main loop takes nothing and looks again later. That’s fine.'
+            : s.at === 1 ? 'The letter is in, but the flag is still down. The main loop takes nothing, and gets the 8 next time.'
+            : 'Both writes are done, so the main loop takes the 8.' + (s.bad ? ' Lucky timing.' : ' With this order, a raised flag always means a new letter.'),
+          line: s.bad ? 'up = true;\nletter = 8;' : 'letter = 8;\nup = true;',
+          ctl: '<span class="lab">When does the main loop look?</span>' + pick('when', WHEN, s.at) + '<span class="lab">What does the writer do first?</span>' + row(btn('bad', 'Flag first', '', { v: 1, pressed: !!s.bad }), btn('bad', 'Letter first', '', { v: 0, pressed: !s.bad })),
+          low: '<section><h2>Who can look in the middle?</h2><p>With one core, the main loop stands still while the interrupt runs. It can’t look in the middle, so this bug stays hidden.</p><p>A chip with <b>two cores</b>, like the Zynq on your MicroZed, can run the interrupt on one core and the main loop on the other. That’s the picture above.</p><p>With one core you’d see it the other way round: the main loop writes, and an interrupt that reads hits in the middle.</p></section><section><h2>What you’d notice</h2><p>Now and then the device uses the previous value: an old command, an old measurement. And if the main loop takes the flag down before the 8 is in, the 8 is never read.</p></section><section><h2>Is the right order in C enough?</h2><ul><li><b>Plain variables:</b> no. The compiler may swap the two writes.</li><li><b>Only the flag volatile:</b> no. The compiler may still move the plain letter past it.</li><li><b>Both volatile:</b> the compiler keeps their order. In practice that’s enough between an interrupt and the main loop on one core. With two cores it isn’t, because volatile doesn’t give orders to the chip.</li><li><b>An atomic flag with release and acquire:</b> right in all these cases.</li></ul></section>' };
+      },
+      on: { when(s, v) { s.at = v; }, bad(s, v) { s.bad = v; } } },
+
+    { id: 'early', name: 'Early read',
+      init: () => ({ at: 1 }),
+      view(s) {
+        const letter = s.at === 0 ? 8 : 7, up = s.at < 2, wrong = up && letter === 7;
+        return { pic: fit(time({ main: ['take letter', 'flag up?'], at: s.at, tick: 'letter, flag' }) + table('what the main loop gets', [['letter', letter], ['up', String(up)]]) + '<span class="lab" style="margin:4px 0 -4px">The main loop uses</span>' + out(up ? String(letter) : '–', wrong)),
+          say: wrong ? 'It took the old 7, and then the interrupt raised the flag. The flag says “new”, so it uses the 7.'
+            : s.at === 0 ? 'The interrupt was finished before the main loop started. It uses the 8. Lucky timing.'
+            : 'It took the old 7, but the flag was down, so it doesn’t use it. It gets the 8 next time round.',
+          line: 'got = letter;\nif (up) { use(got); }',
+          ctl: '<span class="lab">When does the interrupt hit?</span>' + pick('when', WHEN, s.at),
+          low: '<section><h2>Who would write it like that?</h2><p>Maybe not you, but the compiler may do it for you. If <code>letter</code> is a plain variable, and the flag is plain or just volatile, it may read the letter before the flag.</p><p>You see the right order in your C code, and the chip does something else. This one can happen on a chip with a single core too.</p></section><section><h2>What you’d notice</h2><p>It works in the debug build and fails in the release build, where the compiler works harder. Or it starts to fail after a change somewhere else.</p></section><section><h2>The fix</h2><p>Read the flag with <code>memory_order_acquire</code>. Then nothing after it can be read earlier. Acquire on the reader’s side and release on the writer’s side: you need both.</p></section>' };
+      },
+      on: { when(s, v) { s.at = v; } } }
+  ] },
+
+  { id: 'at-work', name: 'At work',
+    init: () => ({ gap: 5, show: 20, inside: 1 }),
+    view(s) {
+      const r = meter(s), flow = 60 / s.gap, pct = Math.round(r.lost / r.total * 100), n = r.off === 1 ? '1 pulse arrives' : `${r.off} pulses arrive`;
+      return { pic: meterPic(s),
+        say: !s.inside ? `Interrupts are off only for the copy, so every pulse is counted: ${r.total} of ${r.total}. Showing it takes as long as before.`
+          : r.lost ? `${n} while interrupts are off. The chip remembers one, so ${r.lost} ${r.lost > 1 ? 'are' : 'is'} lost. The meter shows ${pct}% too little.`
+          : r.off ? '1 pulse arrives while interrupts are off. It waits and is counted a bit later, so nothing is lost.' : 'No pulse arrives while interrupts are off, so nothing is lost this time.',
+        line: s.inside ? 'show(l, m);  // still off' : 'show(l, m);  // on again',
+        ctl: slider('gap', 3, 30) + '<span class="lab">The display needs</span>' + row(...[10, 20, 40].map(v => btn('show', v + ' ms', '', { v, pressed: s.show === v }))) + '<span class="lab">Where do you call show?</span>' + row(btn('inside', 'Interrupts off', '', { v: 1, pressed: !!s.inside }), btn('inside', 'After restore', '', { v: 0, pressed: !s.inside })),
+        sliders: { gap: { value: s.gap, label: `A pulse every ${s.gap} ms (${flow % 1 ? flow.toFixed(1) : flow} litres a minute)` } },
+        low: `<section><h2>A water meter</h2><p>A small wheel turns in the water, and gives one pulse for every millilitre. Each pulse is an interrupt that adds 1 to <code>ml</code>. At 1000 it adds 1 to <code>litre</code>, and <code>ml</code> starts again at 0.</p><p>Two values that belong together, so the main loop reads them in a critical section. Then it shows them on a slow display.</p></section><section><h2>The code</h2>${prog(METER(s.inside), s.inside ? 3 : 4)}<p><b>Copy inside, work outside.</b> The critical section should hold the few instructions that need it, and nothing else.</p></section><section><h2>What the chip remembers</h2><p>On a Cortex-M chip, every interrupt has one bit that says “waiting”. A second pulse finds that bit already set, and leaves no trace. In the picture, × marks those pulses.</p><p>Move the slider: from which pulse gap on can you be sure that nothing is lost? How does that depend on the display?</p><details><summary>Check your answer</summary><p>From the time the display needs. With 20 ms between pulses and a display that needs 20 ms, at most one pulse can arrive while interrupts are off, and the chip remembers one. A faster display allows faster pulses. But “After restore” solves it for every speed here.</p></details></section>` };
+    },
+    on: { gap(s, v) { s.gap = v; }, show(s, v) { s.show = v; }, inside(s, v) { s.inside = v; } } },
+
+  { id: 'your-turn', name: 'Your turn', steps: [
+    Kit.quiz({
+      ask() {
+        const kind = rnd(5);
+        if (kind === 0) {
+          const roll = rnd(3) > 0, m = 1 + rnd(20), t = m * 60 + (roll ? 59 : 10 + rnd(45)), minFirst = rnd(2) === 1, gap = rnd(4) % 3 === 0 ? 1 : rnd(3);
+          const set = roll ? [t, t + 1, m * 60, (m + 1) * 60 + 59] : [t, t + 1, t + 60, t + 61];
+          return { kind, t, minFirst, at: gap, ans: readClock(t, gap, minFirst), choices: set.sort((a, b) => a - b).map(v => [v, clock(v)]), line: minFirst ? 'm = min;  s = sec;' : 's = sec;  m = min;', text: `The clock says ${clock(t)}, and then the tick hits. What does the main loop read?` };
+        }
+        if (kind === 1) {
+          const gap = rnd(5), start = rnd(3) > 0, run = runsIn(SAFE.map((x, i) => i === 3 ? { ...x, on: start } : x), gap, start);
+          return { kind, at: gap, before: start, ans: run < 0 ? 'later' : run === gap ? 'now' : 'wait', choices: [['now', 'Right away'], ['wait', 'It waits for this irq_restore'], ['later', 'Even later than that']], line: 'irq_restore(was_on);', text: `Interrupts were ${start ? 'on' : 'already off'} before this code. When does the tick run?` };
+        }
+        if (kind === 2) {
+          const start = rnd(2) === 1, restore = rnd(2) === 1;
+          return { kind, before: start, restore, ans: restore && !start ? 'off' : 'on', choices: [['on', 'On'], ['off', 'Off']], line: restore ? 'irq_restore(a);' : 'irq_enable();', text: `Interrupts were ${start ? 'on' : 'off'} before these lines. Are they on or off afterwards?` };
+        }
+        if (kind === 3) {
+          const old = 1 + rnd(40), now = old + 1 + rnd(9), flagFirst = rnd(2) === 1, gap = rnd(3), up = gap > (flagFirst ? 0 : 1), isNew = gap > (flagFirst ? 1 : 0);
+          return { kind, old, now, flagFirst, at: gap, ans: up ? isNew ? 'new' : 'old' : 'none', choices: [['old', `The old ${old}`], ['new', `The new ${now}`], ['none', 'Nothing yet']], line: flagFirst ? `up = true;\nletter = ${now};` : `letter = ${now};\nup = true;`, text: `The other core writes ${now} over the old ${old}. What does the main loop take?` };
+        }
+        const n = rnd(5);
+        return { kind, n, ans: Math.min(n, 1), choices: [0, 1, 2, 3, 4].map(v => [v, v]), line: 'irq_restore(was_on);', text: `${n === 0 ? 'No tick arrives' : n === 1 ? 'One tick arrives' : n + ' ticks arrive'} while interrupts are off. How often does the interrupt run after irq_restore?` };
+      },
+      pic(q, z) {
+        if (q.kind === 0) return fit(time({ main: q.minFirst ? ['read min', 'read sec'] : ['read sec', 'read min'], at: q.at, tick: 'tick' }) + out(z.done ? clock(q.ans) : '?', z.done && q.ans !== q.t && q.ans !== q.t + 1));
+        if (q.kind === 1) return fit(lane({ steps: SAFE.map((x, i) => i === 3 ? { ...x, on: q.before } : x), at: q.at, start: q.before, gaps: [0, 1, 2, 3, 4], tap: false, hide: !z.done }));
+        if (q.kind === 2) return fit(`<div class="two"><span>before</span><span>afterwards</span>${out(q.before ? 'on' : 'off')}${out(z.done ? q.ans : '?')}</div>` + prog(['a = irq_save();', 'led = 1;', q.line]));
+        if (q.kind === 3) return fit(strip(q.flagFirst ? ['raise flag', 'write letter'] : ['write letter', 'raise flag'], q.at, 'main looks') + out(!z.done ? '?' : q.ans === 'none' ? '–' : String(q[{ old: 'old', new: 'now' }[q.ans]]), z.done && q.ans === 'old'));
+        return fit(`<div class="lane"><div class="m">was_on = irq_save();</div>${[0, 1, 2, 3].map(i => i < q.n ? `<div class="wait">a tick arrives</div>` : '<div class="g"></div>').join('')}<div class="m">irq_restore(was_on);</div></div>`);
+      },
+      why(q) {
+        return [
+          () => { const [a, b] = q.minFirst ? ['min', 'sec'] : ['sec', 'min'];
+            return q.at === 0 ? `the tick came first, so both reads get the new time, ${clock(q.ans)}.` : q.at === 2 ? `both reads were done before the tick, so they get the old time, ${clock(q.ans)}.`
+              : `${a} is from before the tick, ${b} from after it: ${clock(q.ans)}.` + (q.ans === q.t || q.ans === q.t + 1 ? ' Correct by luck, because the minute didn’t change.' : ' A torn read.'); },
+          () => q.ans === 'now' ? 'interrupts are on in that gap, so nothing holds the tick back.' : q.ans === 'wait' ? 'interrupts are off in that gap. irq_restore switches them on again, and then the tick runs.' : 'was_on is false, so irq_restore leaves interrupts off. The tick waits for the caller’s own irq_restore.',
+          () => !q.restore ? 'irq_enable always switches them on' + (q.before ? '. Here that’s right, because they were on before.' : ', even though the caller had them off. That’s the bug.') : `irq_restore puts back what irq_save found, and that was ${q.before ? 'on' : 'off'}.`,
+          () => q.ans === 'none' ? 'the flag is still down, so the main loop leaves the letter alone.' : q.ans === 'old' ? `the flag is up, but ${q.now} isn’t in yet. The main loop takes the old ${q.old} for a new one.` : `both writes are done: the flag is up, and ${q.now} is in.`,
+          () => q.n === 0 ? 'nothing is waiting, so nothing runs.' : q.n === 1 ? 'the tick waited, and now it runs. Nothing is lost.' : `the chip only remembers that one is waiting, not how many. The other ${q.n > 2 ? q.n - 1 + ' are' : 'one is'} lost.`
+        ][q.kind]();
+      },
+      ready: '<p>Then go to “Write it”, above. The kata has three separate parts, so you can do it in three sittings.</p></section><section><h2>How to think about it</h2><ul><li>For every gap, ask: are interrupts on or off here?</li><li>Then ask: what has the main loop already read, and what not yet?</li></ul>'
+    }),
+    Kit.write({ tasks: TASKS, folder: '12-isr-shared-data',
+      low: '<section><h2>What’s different from the example</h2><ul><li><b>stats_take</b> copies <b>and resets</b>. Both must be inside the critical section.</li><li><b>timer_read64</b> is the 07:59 problem again, but the hardware does the counting. You can’t switch that off.</li><li><b>The spsc functions</b> are the mailbox with 16 slots. head and tail play the part of the flag. SPSC means one writer (single producer) and one reader (single consumer).</li></ul></section><section><h2>New in the kata</h2><ul><li><code>uint64_t</code> is an unsigned number of 64 bits.</li><li><code>_Atomic size_t</code> is an atomic number for positions, like <code>atomic_bool</code> for a flag.</li><li><b>ThreadSanitizer</b> checks the queue with two threads. A thread is a second function that runs at the same time, here in place of a second core. The tool reports a <b>data race</b> when two sides touch the same memory, at least one of them writes, and nothing puts them in order. It does so even if the result happened to be right. The README shows how to read its report.</li></ul></section>' })
+  ] }
+] });
+}
+</script>
+</body>
+</html>

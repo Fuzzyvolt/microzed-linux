@@ -1,5 +1,7 @@
 # Kata 05: register fields (read-modify-write, and BSRR)
 
+**Start here:** [`visual/register-field.html`](../../visual/register-field.html). One page with the picture, the example program explained line by line, practice questions, and hints for writing it yourself. Open it in a browser, on the laptop or the phone.
+
 Most peripheral registers pack several settings into one 32-bit word. To change one field you read the register once, clear the field, OR in the new value, and write it back once. Every other bit must stay unchanged.
 
 ```
@@ -16,7 +18,7 @@ The tests use plain variables as fake registers. On a chip the same functions ta
 ## What to write
 `ones`, `reg_field_write`, `reg_field_read`, `gpio_set_mode`, `gpio_get_mode` and `gpio_write_bsrr` in `exercise.c`.
 
-Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
+Stuck? The page has a hint for each function, then the steps: "Your turn", then "Write it".
 
 ## Run
 ```bash

@@ -31,15 +31,20 @@ This repo has three uses:
   - `practice/freertos/` (01-06) runs on the laptop in the POSIX simulator.
   - `practice/stm32/` (01-11) is bare metal on the user's STM32H735G-DK: registers only (no HAL); checks print PASS/FAIL over the ST-LINK serial port.
 - `practice/README.md` has the overview, the short path (18 exercises, start there), the full path and what was tested where. Read it, and the exercise's README and header, before helping with an exercise.
+- **Teach first when the topic is new.** The user often hasn't seen a topic before and can't start from an empty file. Then, before any hints:
+  - The user wants **one page per topic**: picture, code example and explanation together, nothing to write on the phone. The short path's six C katas (01, 05, 06, 07, 12, 13) have it, in `practice/visual/`; each kata's README links to its page. Send them there and help with it. To make or change one, follow `practice/visual/README.md`.
+  - `example.c` may be shown and explained freely.
+  - No page for the topic? Teach it in chat in the same order: the problem with a small diagram, the C or API they need, a short complete example that uses the same idea for a **different** problem, something to predict, something to change, then what is new in the exercise. Say if the example wasn't compiled or run.
+  - Assume basic C only: explain pointers, structs, `volatile` and so on when they come up.
 - **Hints, not answers.** When the user asks about an exercise:
   - Don't open or quote `solution.c` (or `solution/`), and don't write their `exercise.c` for them.
-  - The short path's exercises (except kata 13) have a `HINTS.md`: nudges first, then the steps, which are nearly the answer. Start from a nudge. Don't quote the steps unless the nudge wasn't enough.
+  - The short path's exercises have hints: the C katas on their visual page, under "Your turn", the others in `HINTS.md`. Nudges first, then the steps, which are nearly the answer. Start from a nudge. Don't quote the steps unless the nudge wasn't enough.
   - Give the smallest hint that gets them unstuck: a question, a concept, or the register or line to look at. Give a bigger hint only if they're still stuck.
   - Show or explain the solution only when the user explicitly asks for it.
   - Explaining concepts, diagrams, quizzing, and reviewing their code without rewriting it are all fine.
 - If a check fails with the model solution (`make solution`, or `make flash-solution` on the STM32), the bug is in the kit, not the user's code: fix it. The Linux, FreeRTOS and STM32 parts have not been run on real hardware or compiled everywhere: see "What was tested where" in `practice/README.md`, and update it when that changes.
 - The user's answers live on their own branch, `my-answers`. If they say they pushed, read their code from that branch. Never commit to it.
-- Kit changes (new exercises, fixes) go in `practice/` on the session branch, like project work, and keep the existing format. `TODO`s say what the code must do; step-by-step instructions go in `HINTS.md`, below a nudge for each part.
+- Kit changes (new exercises, fixes) go in `practice/` on the session branch, like project work, and keep the existing format. `TODO`s say what the code must do; step-by-step instructions go on the lesson page or in `HINTS.md`, below a nudge for each part. New lessons follow the existing pages in `practice/visual/`: run every example and check every answer that can be run.
 
 ## Files and git
 

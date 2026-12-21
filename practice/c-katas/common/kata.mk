@@ -3,6 +3,7 @@
 #
 #   make            build test.c + exercise.c (your code) and run the tests
 #   make solution   build test.c + solution.c (the model answer) and run them
+#   make example    build and run the lesson's worked example (if there is one)
 #   make diff       show the difference between your exercise.c and solution.c
 #   make clean
 #
@@ -28,7 +29,7 @@ SAN ?= -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-fr
 RUN ?= setarch $(shell uname -m) -R
 endif
 
-.PHONY: test solution diff clean
+.PHONY: test solution example diff clean
 
 test:
 	$(CC) $(CFLAGS) $(SAN) -o test_exercise test.c exercise.c $(SRCS_EXTRA)
@@ -38,8 +39,12 @@ solution:
 	$(CC) $(CFLAGS) $(SAN) -o test_solution test.c solution.c $(SRCS_EXTRA)
 	$(RUN) ./test_solution
 
+example:
+	$(CC) $(CFLAGS) $(SAN) -o run_example example.c $(SRCS_EXTRA)
+	$(RUN) ./run_example
+
 diff:
 	-diff -u exercise.c solution.c
 
 clean:
-	rm -f test_exercise test_solution test_exercise.exe test_solution.exe
+	rm -f test_exercise test_solution run_example test_exercise.exe test_solution.exe run_example.exe
