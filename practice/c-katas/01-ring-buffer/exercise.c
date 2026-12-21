@@ -5,7 +5,7 @@
  * Build and run the tests:   make
  * Compare with the answer:   make diff   (only after you are done!)
  *
- * Stuck? HINTS.md: a nudge for each part, then the steps.
+ * Stuck? Hints for each function: practice/visual/ring-buffer.html, "Your turn".
  */
 #include "ring_buffer.h"
 

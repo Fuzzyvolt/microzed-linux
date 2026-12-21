@@ -8,12 +8,17 @@ Interactive pages that show an idea before you write it. Open one in a browser, 
 | `register-field.html` | C kata 05 |
 | `design.html` | the design sheet: four small pictures in the shared style |
 
-## Every lesson has the same four parts
+## One page per topic
+
+The page is the whole lesson. The only other thing to open is the kata's `exercise.c`, on the laptop. Nothing has to be typed on the phone. Five parts, in this order:
 
 1. **See it:** the smallest version of the idea, one line of C at a time.
-2. **Break it:** remove the important line, and watch what goes wrong.
-3. **At work:** the same idea in a real device, with something to adjust.
-4. **Predict:** quick questions. After five in a row, you're ready for the kata.
+2. **Code:** the complete `example.c` beside its picture. "Next line" runs it, and tapping a line explains what it means.
+3. **Break it:** remove the important line, and watch what goes wrong.
+4. **At work:** the same idea in a real device, with something to adjust.
+5. **Your turn:** *Predict* (quick questions, five in a row), then *Write it* (what each function must do, a hint, then the steps).
+
+`ring-buffer.html` is the model. `register-field.html` has no Code or Write it part yet. A finished page replaces the kata's `LESSON.md` and `HINTS.md`: move everything useful onto the page, then delete them and fix the links.
 
 A part can have two steps, shown as tabs (`steps`).
 
@@ -27,19 +32,19 @@ A part can have two steps, shown as tabs (`steps`).
 
 **Content**
 - Assume basic C only. Explain a word the first time it's used.
-- Use the same example as the kata's `LESSON.md`, which is a *different* problem from the kata.
+- The example is the kata's `example.c`, a *different* problem from the kata. The page shows the file exactly, so keep its lines to 35 characters and change both together.
 - Don't show the kata's answer. Read its `exercise.c`, header and `HINTS.md` first, and never copy from `solution.c`. A question that points at the next step is fine.
 - The sentence says what changed and why, with the actual numbers.
 - Every "Break it" shows a bug that really happens in firmware, and what you'd notice.
 
 **Check before you commit**
-- Compute every result a second time in a test, not with the page's own code.
+- Compute every result a second time in a test, not with the page's own code. For the Code part, step the compiled `example.c` in gdb and compare the lines and values.
 - Answer at least 50 Predict questions with a script. Give some wrong answers too.
 - Look at every part and step at 390 px and 760 px wide.
 
 ## How a page is built
 
-Copy the head and body of `register-field.html`, then describe the parts:
+Copy the head and body of `ring-buffer.html`, then describe the parts:
 
 ```js
 Kit.lesson({ parts: [
@@ -53,8 +58,9 @@ Kit.lesson({ parts: [
       low: '<section><h2>More</h2><p>Text below the picture.</p></section>'
     }),
     on: { flip(s) { s.on ^= 1; } } },              // one function per button
+  Kit.code({ lines, steps, means, pic, intro, low }),
   // ... break-it, at-work ...
-  Kit.quiz({ ask, pic, why, ready })
+  { id: 'your-turn', name: 'Your turn', steps: [Kit.quiz({ ask, pic, why, ready }), write] }
 ] });
 ```
 
@@ -69,6 +75,7 @@ Kit.lesson({ parts: [
 | `Kit.cells` | the same slots as they are in memory |
 | `Kit.bits` | rows of bits, with field names |
 | `Kit.time` | the main loop's steps, and where the interrupt hits |
-| `Kit.prog` | a code listing with the current line |
+| `Kit.vars` | variables and their values |
+| `Kit.prog` | a short code listing with the current line |
 
 Controls: `Kit.btn`, `Kit.row`, `Kit.nums`, `Kit.slider`. Each function has a comment in `kit.js`.

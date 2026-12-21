@@ -1,8 +1,6 @@
 # Kata 01: ring buffer
 
-**New to this topic?** Start with [`LESSON.md`](LESSON.md): a worked example you can run and change, then come back here.
-
-**Prefer to see it move?** Open [`visual/ring-buffer.html`](../../visual/ring-buffer.html) in a browser: tap to write and read, run the code line by line, break it, then practise predicting.
+**Start here:** [`visual/ring-buffer.html`](../../visual/ring-buffer.html). One page with the picture, the example program explained line by line, practice questions, and hints for writing it yourself. Open it in a browser, on the laptop or the phone.
 
 The UART receive interrupt puts bytes in, and the main loop takes them out. A ring buffer lets the two run at their own pace without a lock, as long as each index has only one writer.
 
@@ -17,7 +15,7 @@ The UART receive interrupt puts bytes in, and the main loop takes them out. A ri
 ## What to write
 In `exercise.c`: `rb_next`, `rb_init`, `rb_put`, `rb_get`, `rb_count`. The rules are in `ring_buffer.h`.
 
-Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
+Stuck? The page has a hint for each function, then the steps: "Your turn", then "Write it".
 
 ## Run
 ```bash

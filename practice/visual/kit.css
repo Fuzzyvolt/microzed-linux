@@ -17,8 +17,8 @@ code,pre,.mono,svg text{font-family:"Red Hat Mono",ui-monospace,Menlo,monospace}
 header{padding-top:22px}header p{margin:4px 0 0;color:var(--mute)}
 :focus-visible{outline:3px solid var(--read);outline-offset:2px}
 
-nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding-block:14px}
-nav a{display:grid;place-items:center;min-height:44px;border-radius:8px;border:2px solid var(--rule);color:var(--ink);text-decoration:none;font-weight:600;font-size:15px}
+nav{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:5px;padding-block:14px}
+nav a{display:grid;place-items:center;min-height:44px;border-radius:8px;border:2px solid var(--rule);color:var(--ink);text-decoration:none;font-weight:600;font-size:15px;text-align:center;line-height:1.1}
 nav a[aria-current]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
 
 .stage{background:var(--stage);border-radius:12px;padding:16px;display:grid;grid-template-columns:minmax(0,1fr);gap:0 32px}
@@ -50,6 +50,20 @@ button:disabled{cursor:default}button:disabled:not(.go,.broken){opacity:.45}
 .broken{background:repeating-linear-gradient(135deg,var(--cell) 0 7px,var(--rule) 7px 10px);color:var(--ink);border-color:var(--ink)}
 .new{box-shadow:0 0 0 3px var(--write)}
 
+/* a whole program next to its picture: the line that ran is solid, a tapped line is outlined */
+.code{margin:0 0 10px;background:var(--cell);border-radius:8px;padding:8px 0;height:250px;overflow:auto;font-size:13px;line-height:1.7;position:relative}
+.code span{display:block;padding:0 7px;white-space:pre;min-width:max-content;border-radius:3px;cursor:pointer}
+.code span:not([data-ln]){cursor:default}
+.code .now{background:var(--ink);color:var(--bg)}.code .ask{box-shadow:inset 0 0 0 2px var(--ink)}
+.coding .pic{min-height:211px;margin:4px 0}.coding .pic svg{min-height:0;height:211px}
+.split{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px;width:100%;align-content:start;min-height:211px}
+.split .cells{grid-column:1/-1;min-height:86px;margin:0;align-content:start}.pic .split .cells div{height:42px;font-size:18px}
+.hit-write{box-shadow:0 0 0 3px var(--write)}.hit-read{box-shadow:0 0 0 3px var(--read)}
+.vars{font:500 14px/1.6 "Red Hat Mono",monospace;margin:0 0 8px}
+.vars b{display:block;font-weight:700;color:var(--mute);font-size:13px;border-bottom:2px solid var(--rule);margin-bottom:3px}
+.vars span{display:flex;justify-content:space-between;gap:6px;padding:0 4px;border-radius:4px}
+.hint{background:var(--cell);border-radius:8px;padding:10px 14px;margin:0 0 10px}.hint ol{margin:0}
+details{margin:0 0 12px;max-width:62ch}summary{cursor:pointer;font-weight:600;min-height:32px}
 /* a row of memory slots */
 .cells{display:grid;gap:3px;width:100%;margin-bottom:10px}
 .cells div{border-width:2px;border-style:solid;border-radius:5px;height:44px;display:grid;place-items:center;font:700 16px "Red Hat Mono",monospace;overflow:hidden}
@@ -74,4 +88,4 @@ button:disabled{cursor:default}button:disabled:not(.go,.broken){opacity:.45}
 .streak{display:grid;grid-template-columns:repeat(5,28px) minmax(0,1fr);gap:5px;align-items:center;font-size:15px;color:var(--mute)}
 .streak i{height:10px;border-radius:5px;border:2px solid var(--rule)}.streak i.on{border-color:var(--ink)}
 g[data-tap]{cursor:pointer}g[data-tap]:focus{outline:none}g[data-tap]:focus-visible path,g[data-tap]:hover path{stroke:var(--read)}
-@media(min-width:680px){.stage{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);padding:18px 22px}.steps{grid-column:1/-1}.low{grid-template-columns:repeat(2,minmax(0,1fr))}.pic,.pic svg{min-height:330px}}
+@media(min-width:680px){.stage{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);padding:18px 22px}.steps{grid-column:1/-1}.low{grid-template-columns:repeat(2,minmax(0,1fr))}.pic,.pic svg{min-height:330px}.stage.coding{grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);column-gap:20px}.coding .code{height:440px}.coding .pic{min-height:300px}}

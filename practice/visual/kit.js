@@ -31,12 +31,13 @@ const Kit = (() => {
       + `<text y="${sub ? -7 : 0}" font-size="${mid.length > 5 ? 15 : 21}" font-weight="700" fill="var(--ink)">${esc(mid)}</text>${sub ? `<text y="13" font-size="12" fill="var(--ink)">${esc(sub)}</text>` : ''}${tags}</svg>`;
   }
 
-  /* The same slots as a straight row. extra: {text, name, broken} is what sits behind the array. */
-  function cells({ cells, marks = [], extra, broken = false }) {
+  /* The same slots as a straight row. extra: {text, name, broken} is what sits behind the array.
+     hit: {slot: 'write'|'read'} outlines a slot. */
+  function cells({ cells, marks = [], extra, broken = false, hit = {} }) {
     const n = cells.length;
     const under = i => marks.filter(m => m.at === i);
     return `<div class="cells" style="grid-template-columns:repeat(${n},minmax(0,1fr))${extra ? ' 6px minmax(0,1.35fr)' : ''}">`
-      + cells.map(c => `<div class="${c === '' ? 'off' : broken ? 'broken' : 'on'}">${esc(c)}</div>`).join('')
+      + cells.map((c, i) => `<div class="${c === '' ? 'off' : broken ? 'broken' : 'on'} ${hit[i] ? 'hit-' + hit[i] : ''}">${esc(c)}</div>`).join('')
       + (extra ? `<i></i><div class="${extra.broken ? 'broken' : 'off'}">${esc(extra.text)}</div>` : '')
       + cells.map((c, i) => `<span ${n > 8 && under(i).length ? `style="color:var(--${under(i)[0].kind});font-weight:700"` : ''}>${i}${n > 8 ? '' : under(i).map(m => `<b style="background:var(--${m.kind})">${m.name}</b>`).join('')}</span>`).join('')
       + (extra ? `<i></i><span>${esc(extra.name)}</span>` : '') + '</div>';
@@ -63,6 +64,9 @@ const Kit = (() => {
 
   /* A listing. now: the line that just ran. gone: lines that were deleted. */
   const prog = (lines, now = -1, gone = []) => `<pre class="prog">${lines.map((l, i) => `<span class="${i === now ? 'now' : gone.includes(i) ? 'gone' : ''}">${esc(l) || ' '}</span>`).join('')}</pre>`;
+
+  /* Variables and their values. list: [[name, value, changed]] */
+  const vars = (title, list) => `<div class="vars"><b>${esc(title)}</b>${list.map(([n, v, c]) => `<span class="${c ? 'new' : ''}"><span>${esc(n)}</span><span>${esc(v)}</span></span>`).join('')}</div>`;
 
   /* ---------- controls: each returns HTML ---------- */
 
@@ -107,6 +111,31 @@ const Kit = (() => {
     };
   }
 
+  /* ---------- the Code part ---------- */
+
+  /* Walks through a whole program beside its picture.
+     lines: the program. steps: [{ln, say, main, ...what pic needs}], every line in the order it runs;
+     main: true when that line is in main(). means(i): what line i means, or '' if it can't be tapped. */
+  function code({ lines, steps, means, pic, intro, low }) {
+    const end = steps.length - 1;
+    return {
+      id: 'code', name: 'Code',
+      init: () => ({ at: -1, ask: -1 }),
+      view: s => ({
+        pic: pic(steps[Math.max(0, s.at)], s.at < 0),
+        say: s.ask >= 0 ? means(s.ask) : s.at < 0 ? intro : steps[s.at].say,
+        code: { lines, means, now: s.at < 0 ? -1 : steps[s.at].ln, ask: s.ask },
+        ctl: row(s.at === end ? btn('reset', 'Start again', 'go') : btn('line', 'Next line', 'go'), btn('call', 'Whole call', '', { off: s.at === end }), btn('back', 'Back', '', { off: s.at < 0 })), low
+      }),
+      ask(s, i) { s.ask = s.ask === i ? -1 : i; },
+      on: {
+        line(s) { s.ask = -1; s.at = Math.min(end, s.at + 1); },
+        call(s) { s.ask = -1; do s.at++; while (s.at < end && !steps[s.at].main); },
+        back(s) { s.ask = -1; s.at--; }
+      }
+    };
+  }
+
   /* ---------- the page ---------- */
 
   let L, S = { part: '', step: {}, st: {} }, timer = 0, was = {}, angles = {};
@@ -122,10 +151,19 @@ const Kit = (() => {
     const again = f.do ? `[data-do="${f.do}"]${f.v === undefined ? '' : `[data-v="${f.v}"]`}` : f.tap ? `[data-tap="${f.tap}"]` : '';
     fill('steps', p.steps ? p.steps.map(q => `<button data-step="${q.id}" aria-pressed="${q === n}">${esc(q.name)}</button>`).join('') : '');
     fill('pic', v.pic); fill('say', esc(v.say)); fill('line', esc(v.line || '')); $('line').hidden = !v.line;
-    fill('ctl', v.ctl); fill('low', v.low || '');
+    listing(v.code); fill('ctl', v.ctl); fill('low', v.low || '');
     for (const [id, o] of Object.entries(v.sliders || {})) { $('in-' + id).value = o.value; $('lab-' + id).textContent = o.label; }
     if (again && !document.activeElement?.matches(again)) document.querySelector(again + ':not(:disabled)')?.focus({ preventScroll: true });
     marks();
+  }
+
+  /* Drawn once, then only the classes change, so the scroll position stays. */
+  function listing(c) {
+    const box = $('listing'); box.hidden = !c; box.closest('.stage').classList.toggle('coding', !!c); if (!c) return;
+    fill('listing', c.lines.map((l, i) => `<span ${c.means(i) ? `data-ln="${i}" role="button" tabindex="0"` : ''}>${esc(l) || ' '}</span>`).join(''));
+    [...box.children].forEach((e, i) => { e.className = (i === c.now ? 'now ' : '') + (i === c.ask ? 'ask' : ''); });
+    const id = key() + c.now; if (box.dataset.at === id) return; box.dataset.at = id;
+    const e = box.children[Math.max(0, c.now)]; box.scrollTop = c.now < 0 ? 0 : e.offsetTop - box.clientHeight / 2;
   }
 
   function marks() {
@@ -162,17 +200,18 @@ const Kit = (() => {
   function lesson(def) {
     L = def;
     $('nav').innerHTML = L.parts.map(p => `<a href="#${p.id}">${esc(p.name)}</a>`).join('');
-    $('main').innerHTML = '<div class="stage"><div class="steps" id="steps"></div><div class="pic" id="pic"></div><div class="side"><p class="say" id="say" aria-live="polite"></p><pre class="line" id="line"></pre><div id="ctl"></div></div></div><div class="low" id="low"></div>';
+    $('main').innerHTML = '<div class="stage"><div class="steps" id="steps"></div><div class="pic" id="pic"></div><div class="side"><p class="say" id="say" aria-live="polite"></p><pre class="line" id="line"></pre><pre class="code" id="listing" hidden aria-label="The program. Tap a line to see what it means."></pre><div id="ctl"></div></div></div><div class="low" id="low"></div>';
     const act = t => {
       const n = node(), s = state(), num = v => v === undefined || v === '' || isNaN(v) ? v : +v;
-      if (t.dataset.step) { if (s.run) s.run = false; S.step[part().id] = t.dataset.step; }
+      if (t.dataset.ln) n.ask(s, +t.dataset.ln);
+      else if (t.dataset.step) { if (s.run) s.run = false; S.step[part().id] = t.dataset.step; }
       else if (t.dataset.tap !== undefined) n.tap?.(s, +t.dataset.tap);
       else if (t.dataset.do === 'reset' && !n.on?.reset) S.st[key()] = n.init();
       else n.on[t.dataset.do](s, num(t.dataset.v));
       draw(); play();
     };
-    $('main').addEventListener('click', e => { const t = e.target.closest('[data-do],[data-tap],[data-step]'); if (t && !t.disabled) act(t); });
-    $('main').addEventListener('keydown', e => { const t = e.target.closest('g[data-tap]'); if (t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); act(t); } });
+    $('main').addEventListener('click', e => { const t = e.target.closest('[data-do],[data-tap],[data-step],[data-ln]'); if (t && !t.disabled) act(t); });
+    $('main').addEventListener('keydown', e => { const t = e.target.closest('g[data-tap],[data-ln]'); if (t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); act(t); } });
     $('main').addEventListener('input', e => { const id = e.target.dataset.in; if (id) { node().on[id](state(), +e.target.value); draw(); } });
     addEventListener('hashchange', go);
     const start = d => { if (d?.st) { S = d; for (const s of Object.values(S.st)) if (s.run) s.run = false; if (!location.hash && S.part && S.part !== L.parts[0].id) history.replaceState(null, '', '#' + S.part); } go(); };
@@ -181,5 +220,5 @@ const Kit = (() => {
     if (hot?.ready) hot.ready(start); else start(hot?.data);
   }
 
-  return { lesson, quiz, ring, cells, bits, time, prog, btn, row, nums, slider, esc, hex, bin, rnd };
+  return { lesson, quiz, code, ring, cells, bits, time, prog, vars, btn, row, nums, slider, esc, hex, bin, rnd };
 })();

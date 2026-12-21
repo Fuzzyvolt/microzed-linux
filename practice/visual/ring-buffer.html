@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ring buffer playground</title>
-<meta name="claude:search" content="An interactive lesson on the ring buffer (circular buffer, FIFO queue) used in embedded C. You tap to write and read bytes on a large ring, run a small C function line by line, break it on purpose, watch a busy main loop lose data, and answer practice questions by tapping slots. Dark grey page with coral and blue pointers.">
+<meta name="claude:search" content="An interactive lesson on the ring buffer (circular buffer, FIFO queue) used in embedded C. You tap to write and read bytes on a large ring, run a complete C program line by line with an explanation of each line, break it on purpose, watch a busy main loop lose data, and answer practice questions by tapping slots, and get hints for writing it yourself. Dark grey page with coral and blue pointers.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Mono:wght@500;700&family=Red+Hat+Text:wght@400;600&display=swap">
 <link rel="stylesheet" href="kit.css">
 </head>
@@ -15,7 +15,7 @@
 <script src="kit.js"></script>
 <script>
 {
-const { ring, cells, prog, btn, row, slider, rnd } = Kit;
+const { ring, cells, prog, vars: table, btn, row, slider, esc, rnd } = Kit;
 const TEMPS = [20, 22, 24, 26, 30, 32, 31, 28, 25, 23], LETTERS = 'HELLOWORLDRINGBUFFER';
 const letter = k => LETTERS[k % LETTERS.length], blank = n => Array(n).fill('');
 const after = (i, n) => (i + 1) % n, waiting = s => (s.head - s.tail + s.cells.length) % s.cells.length;
@@ -78,6 +78,174 @@ function moment(s) {
   return s.drain ? 260 : 520;
 }
 
+/* ---------- the whole example, line by line ---------- */
+/* Exactly example.c in c-katas/01-ring-buffer. Change both together. */
+const SRC = String.raw`#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+
+#define SIZE 4u
+
+typedef struct {
+    int temps[SIZE];
+    uint32_t next;
+    uint32_t count;
+} log_t;
+
+void log_init(log_t *log)
+{
+    log->next = 0;
+    log->count = 0;
+}
+
+void log_add(log_t *log, int temp)
+{
+    log->temps[log->next] = temp;
+
+    log->next = log->next + 1u;
+    if (log->next == SIZE) {
+        log->next = 0;
+    }
+
+    if (log->count < SIZE) {
+        log->count++;
+    }
+}
+
+bool log_average(const log_t *log,
+                 int *out)
+{
+    if (log->count == 0) {
+        return false;
+    }
+
+    int sum = 0;
+    for (uint32_t i = 0;
+         i < log->count; i++) {
+        sum = sum + log->temps[i];
+    }
+    *out = sum / (int)log->count;
+    return true;
+}
+
+int main(void)
+{
+    log_t room;
+    int avg = 0;
+
+    log_init(&room);
+    log_add(&room, 20);
+    log_add(&room, 22);
+    log_add(&room, 24);
+    log_add(&room, 26);
+    log_add(&room, 30);
+
+    if (log_average(&room, &avg)) {
+        printf("average %d\n", avg);
+    }
+    return 0;
+}`.split('\n');
+const at = (text, from = 0) => SRC.findIndex((l, i) => i >= from && l.includes(text));
+const MEANS = {
+  '#include <stdbool.h>': 'Gives you bool, with the values true and false.',
+  '#include <stdint.h>': 'Gives you number types with a fixed size, such as uint32_t.',
+  '#include <stdio.h>': 'Gives you printf, to print text.',
+  '#define SIZE 4u': 'A name for the number 4. The u means unsigned: never negative. Change it here, and the whole program follows.',
+  'typedef struct {': 'A struct groups variables that belong together. typedef gives it a short name, log_t, on its last line.',
+  'int temps[SIZE];': 'An array of 4 numbers. The slots are numbered 0, 1, 2 and 3. There is no slot 4.',
+  'uint32_t next;': 'The slot the next reading goes into. uint32_t is an unsigned number of 32 bits.',
+  'uint32_t count;': 'How many slots hold a real reading, from 0 to 4.',
+  '} log_t;': 'The name of the new type. From here on, log_t works like int: you can make variables of it.',
+  'void log_init(log_t *log)': 'void: it returns nothing. log_t *log: log is a pointer, the address of a log_t that lives somewhere else.',
+  'log->next = 0;': 'log->next means: go to the struct that log points to, and take its field next. This puts 0 in it.',
+  'log->count = 0;': 'The same arrow, now for the field count.',
+  'void log_add(log_t *log, int temp)': 'It gets two things: the address of a log, and the new temperature.',
+  'log->temps[log->next] = temp;': 'Read it from the inside out: log->next gives a slot number, and temp goes into that slot of temps.',
+  'log->next = log->next + 1u;': 'Take next, add 1, and store it back in next.',
+  'if (log->next == SIZE) {': 'Two equals signs compare. One equals sign would store SIZE in next, a classic mistake.',
+  'if (log->count < SIZE) {': 'Only count up while there are still unused slots.',
+  'log->count++;': '++ adds 1. It’s short for log->count = log->count + 1.',
+  'bool log_average(const log_t *log,': 'bool: it returns true or false. const: this function promises not to change the log.',
+  'int *out)': 'A second pointer: where the answer must go. return can give back only one value, so the average comes out this way.',
+  'if (log->count == 0) {': 'Check first. Without readings there is no average, and dividing by 0 would crash.',
+  'return false;': 'Stop here and report that it didn’t work. *out is left alone. Your kata uses this pattern too.',
+  'int sum = 0;': 'A variable that exists only inside this function.',
+  'for (uint32_t i = 0;': 'A loop. i starts at 0. The next line says how long to go on, and what to do after each round.',
+  'i < log->count; i++) {': 'Go on while i is smaller than count, and add 1 to i after each round.',
+  'sum = sum + log->temps[i];': 'Add the reading in slot i to the sum.',
+  '*out = sum / (int)log->count;': '*out means: the variable that out points to. (int) turns count into the same type as sum. Dividing whole numbers drops the part after the point.',
+  'return true;': 'It worked, and the answer is where out points.',
+  'int main(void)': 'The program starts here.',
+  'log_t room;': 'Makes one log, called room. Until someone fills it, it holds whatever was in that memory before.',
+  'int avg = 0;': 'A normal variable, for the answer.',
+  'log_init(&room);': '& means “the address of”. The function gets the address, so it can change the real room. Without & it would need a copy.',
+  'log_add(&room, 20);': 'Store 20 in room. The & passes the address of room.',
+  'if (log_average(&room, &avg)) {': 'Calls the function, and goes on only if it returned true. &avg tells it where to put the answer.',
+  'printf("average %d\\n", avg);': 'Prints text. %d is replaced by avg, and \\n starts a new line.',
+  'return 0;': 'Tells the computer that all went well. On a microcontroller, main never returns.'
+};
+const means = i => { const t = SRC[i].trim(); return MEANS[t] || (/^log_add\(&room/.test(t) ? MEANS['log_add(&room, 20);'].replace('20', t.match(/\d+/)[0]) : ''); };
+
+/* Runs the program once and writes down every line. */
+const STEPS = (() => {
+  const out = [], room = { cells: Array(4).fill('?'), next: '?', count: '?' }, main = {}; let fn = null;
+  const rec = (ln, say, chg = [], hit = {}) => out.push({ ln, say, main: !fn, chg, hit, room: { ...room, cells: [...room.cells] }, mainVars: { ...main }, fn: fn && { name: fn.name, vars: { ...fn.vars } } });
+  const MAIN = at('int main'), ADD = at('void log_add'), AVG = at('bool log_average');
+  rec(at('log_t room;', MAIN), 'There’s a room now, but nobody has put anything in it. Its memory holds random leftovers.');
+  main.avg = 0; rec(at('int avg', MAIN), 'avg is 0 for now.', ['avg']);
+  rec(at('log_init(&room)', MAIN), 'Call log_init, and give it the address of room.');
+  fn = { name: 'log_init', vars: { log: '→ room' } };
+  room.next = 0; rec(at('log->next = 0'), 'log points to room, so this changes room itself: next is 0.', ['next']);
+  room.count = 0; room.cells.fill(''); rec(at('log->count = 0'), 'count is 0. Whatever is in the slots no longer matters, because none of them counts as a reading.', ['count']);
+  let ln = at('log_add(&room', MAIN);
+  for (const t of [20, 22, 24, 26, 30]) {
+    fn = null; rec(ln++, `Call log_add with ${t}.`);
+    fn = { name: 'log_add', vars: { log: '→ room', temp: t } };
+    const i = room.next, old = room.cells[i]; room.cells[i] = t;
+    rec(at('log->temps[log->next]'), `next is ${i}, so ${t} goes into slot ${i}.` + (old === '' ? '' : ` It replaces ${old}, the oldest reading.`), [], { [i]: 'write' });
+    room.next++; rec(at('log->next + 1u'), `next goes from ${i} to ${i + 1}.` + (i === 3 ? ' There is no slot 4!' : ''), ['next']);
+    const wrap = room.next === 4; rec(at('if (log->next == SIZE)'), wrap ? 'Is next 4? Yes, so it has to go back.' : `Is next 4? No, it’s ${room.next}. Skip the next line.`);
+    if (wrap) { room.next = 0; rec(at('log->next = 0', ADD), 'next is 0 again. The straight row is now a ring.', ['next']); }
+    const more = room.count < 4; rec(at('if (log->count < SIZE)'), more ? `Is count below 4? Yes, it’s ${room.count}.` : 'Is count below 4? No, all four slots are in use. It stays 4.');
+    if (more) { room.count++; rec(at('log->count++'), `count is ${room.count}. log_add is done, back to main.`, ['count']); }
+  }
+  fn = null; rec(at('if (log_average', MAIN), 'Call log_average. It gets two addresses: where the log is, and where the answer must go.');
+  fn = { name: 'log_average', vars: { log: '→ room', out: '→ avg' } };
+  rec(at('if (log->count == 0)'), 'Is count 0? No, there are 4 readings.');
+  fn.vars.sum = 0; rec(at('int sum = 0'), 'sum starts at 0.', ['sum']);
+  for (let i = 0; i < 4; i++) {
+    fn.vars.i = i; rec(at('for (uint32_t i'), i ? `Next round: i is ${i}, still below 4.` : 'The loop starts with i = 0.', ['i']);
+    fn.vars.sum += room.cells[i]; rec(at('sum = sum +'), `Add ${room.cells[i]} from slot ${i}. sum is ${fn.vars.sum}.`, ['sum'], { [i]: 'read' });
+  }
+  main.avg = Math.trunc(fn.vars.sum / 4);
+  rec(at('*out ='), `${fn.vars.sum} / 4 is ${fn.vars.sum / 4}, but whole numbers drop the .5. out points to avg, so avg in main becomes ${main.avg}.`, ['avg']);
+  rec(at('return true'), 'Report that it worked.');
+  fn = null; rec(at('printf', MAIN), `log_average returned true, so this prints “average ${main.avg}”.`);
+  rec(at('return 0', MAIN), 'The end. The program kept the last four readings and forgot the oldest.');
+  return out;
+})();
+const codePic = (p, start) => {
+  const r = start ? { cells: Array(4).fill(''), next: '', count: '' } : p.room, c = n => !start && p.chg.includes(n);
+  const show = o => Object.entries(o).map(([n, v]) => [n, v, c(n)]);
+  return `<div class="split">${cells({ cells: r.cells, hit: start ? {} : p.hit, marks: Number.isInteger(r.next) ? [{ name: 'next', kind: 'write', at: r.next }] : [] })}`
+    + (start ? '' : table('room', [['next', r.next, c('next')], ['count', r.count, c('count')]]) + (p.fn && !c('avg') ? table(p.fn.name, show(p.fn.vars)) : table('main', show(p.mainVars)))) + '</div>';
+};
+
+/* ---------- your turn: the kata, with hints ---------- */
+const demo = (from, n) => ({ cells: blank(8).map((_, i) => (i - from + 8) % 8 < n ? '•' : ''), tail: from, head: (from + n) % 8 });
+const TASKS = [
+  { name: 'rb_next', sig: 'size_t rb_next(size_t index)', what: 'Give the slot that comes after index. Write this one first, because rb_put and rb_get both need it.', pic: demo(0, 0), hide: true,
+    nudge: 'What comes after slot 7 when there are 8 slots?', steps: ['The answer is index + 1, but 0 when that reaches RB_SIZE.', 'You’ve seen the if that does this in log_add.'] },
+  { name: 'rb_init', sig: 'void rb_init(ring_buffer_t *rb)', what: 'Make the buffer empty.', pic: demo(0, 0),
+    nudge: 'What does “empty” look like in terms of head and tail? Does it matter what’s in data?', steps: ['Give head and tail the values that mean empty.'] },
+  { name: 'rb_put', sig: 'bool rb_put(ring_buffer_t *rb,\n            uint8_t byte)', what: 'Store one byte and return true. If the buffer is full, return false and change nothing.', pic: demo(1, 7),
+    nudge: 'The picture shows a full buffer. What would head become if you added one more? That’s your test for full. Then: which of your two writes tells the reader that a byte is there?', steps: ['Work out where head would go next.', 'If that’s tail, the buffer is full: return false.', 'Store the byte at the current head.', 'Store the new head.'] },
+  { name: 'rb_get', sig: 'bool rb_get(ring_buffer_t *rb,\n            uint8_t *out)', what: 'Take the oldest byte, put it where out points, and return true. If the buffer is empty, return false and leave *out alone.', pic: demo(2, 3),
+    nudge: 'It mirrors rb_put: check, move the data, then move your own position. If you keep getting the same byte, which of the three is missing?', steps: ['If head equals tail, it’s empty: return false.', 'Copy the byte at tail to *out.', 'Store the new tail.'] },
+  { name: 'rb_count', sig: 'size_t rb_count(\n    const ring_buffer_t *rb)', what: 'Return how many bytes are waiting, from 0 to 7.', pic: demo(6, 4),
+    nudge: 'In the picture head is 2 and tail is 6. What is head - tail when numbers can’t be negative? And how many bytes are really there?', steps: ['Count the bytes from tail up to head.', 'If head is smaller than tail, the plain subtraction gives a huge number. Handle that case separately.'] }
+];
+
 const memory = '<h2>In memory it’s a straight row</h2>';
 
 Kit.lesson({ parts: [
@@ -101,6 +269,13 @@ Kit.lesson({ parts: [
         fill(s) { while (!isFull(s)) write(s); s.say = 'Seven bytes in eight slots, and that’s full. Now try to write one more.'; }
       } }
   ] },
+
+  Kit.code({ lines: SRC, steps: STEPS, means, pic: codePic,
+    intro: 'A complete program: it remembers the last 4 temperatures. Run it line by line, or tap any line to see what it means.',
+    low: `<section><h2>Three signs to know</h2><ul><li><code>&amp;room</code> is the <b>address</b> of room: where it is in memory.</li><li><code>log_t *log</code> is a <b>pointer</b>: a variable that holds such an address.</li><li><code>log-&gt;next</code> is the field next of the struct that log points to.</li></ul><p>A function gets copies of what you pass it. With an address, it can change the original.</p></section>
+<section><h2>Play with it on the laptop</h2><p>This is <code>example.c</code> in <code>c-katas/01-ring-buffer</code>. Run it there with <code>make example</code>, then change it:</p>
+<details><summary>Set SIZE to 3. What’s the average now?</summary><p>26. The last three readings are 24, 26 and 30, together 80. 80 / 3 is 26.67, and the part after the point is dropped.</p></details>
+<details><summary>Delete the if that puts next back to 0. What happens?</summary><p>On the laptop, the program stops with “index 4 out of bounds”. On a microcontroller you’d get no message: see “Break it”.</p></details></section>` }),
 
   { id: 'break-it', name: 'Break it', steps: [
     { id: 'wrap', name: 'Delete the wrap',
@@ -140,27 +315,41 @@ Kit.lesson({ parts: [
       play(s) { s.run = !s.run; }, one(s) { s.run = false; moment(s); }, again(s) { this.size(s, s.n); }
     } },
 
-  Kit.quiz({
-    ask() {
-      const kind = rnd(3), tail = rnd(8); let w = 1 + rnd(6);
-      if (rnd(4) === 0) w = [7, 0, rnd(2) * 7][kind];
-      const head = (tail + w) % 8;
-      return { kind, head, tail, w, tap: kind < 2, ans: [w === 7 ? 'no' : head, w === 0 ? 'no' : tail, w][kind],
-        choices: [[['no', 'Nowhere: it’s full']], [['no', 'Nothing: it’s empty']], [0, 1, 2, 3, 4, 5, 6, 7].map(v => [v, v])][kind],
-        text: ['A byte arrives. Tap the slot it goes into.', 'The main loop reads one byte. Tap the slot it comes from.', 'How many bytes are waiting?'][kind] };
-    },
-    pic(q, z) {
-      const c = blank(8), hit = {};
-      if (z.done) { for (let k = 0; k < q.w; k++) c[(q.tail + k) % 8] = '•'; if (q.tap && q.ans !== 'no') hit[q.ans] = ['write', 'read'][q.kind]; }
-      return ring({ cells: c, marks: both(q), mid: '?', tap: q.tap && !z.done, hit });
-    },
-    why(q) {
-      if (q.kind === 0) return q.ans === 'no' ? `the slot after head (${q.head}) is tail (${q.tail}), so the ring is full and the byte is refused.` : `a byte always goes where head points, slot ${q.head}. Then head moves to ${after(q.head, 8)}.`;
-      if (q.kind === 1) return q.ans === 'no' ? 'head and tail are on the same slot, so the ring is empty.' : `the oldest byte is where tail points, slot ${q.tail}. Then tail moves to ${after(q.tail, 8)}.`;
-      return q.w === 0 ? 'head and tail are on the same slot: empty, so 0.' : `count from tail (${q.tail}) up to, but not including, head (${q.head})${q.head < q.tail ? ', going past 7 back to 0' : ''}: ${q.w}.`;
-    },
-    ready: '<p>Then open <code>exercise.c</code> in <code>c-katas/01-ring-buffer</code> and write it. You already know every rule it needs.</p><p>Start with the smallest function, the one that finds the slot after a given slot. Run <code>make</code> after each function and watch the number of passed checks go up.</p></section><section><h2>You only see head and tail</h2><p>That’s on purpose: they’re all the code sees too. After you answer, the dots show the bytes that were waiting.</p>'
-  })
+  { id: 'your-turn', name: 'Your turn', steps: [
+    Kit.quiz({
+        ask() {
+          const kind = rnd(3), tail = rnd(8); let w = 1 + rnd(6);
+          if (rnd(4) === 0) w = [7, 0, rnd(2) * 7][kind];
+          const head = (tail + w) % 8;
+          return { kind, head, tail, w, tap: kind < 2, ans: [w === 7 ? 'no' : head, w === 0 ? 'no' : tail, w][kind],
+            choices: [[['no', 'Nowhere: it’s full']], [['no', 'Nothing: it’s empty']], [0, 1, 2, 3, 4, 5, 6, 7].map(v => [v, v])][kind],
+            text: ['A byte arrives. Tap the slot it goes into.', 'The main loop reads one byte. Tap the slot it comes from.', 'How many bytes are waiting?'][kind] };
+        },
+        pic(q, z) {
+          const c = blank(8), hit = {};
+          if (z.done) { for (let k = 0; k < q.w; k++) c[(q.tail + k) % 8] = '•'; if (q.tap && q.ans !== 'no') hit[q.ans] = ['write', 'read'][q.kind]; }
+          return ring({ cells: c, marks: both(q), mid: '?', tap: q.tap && !z.done, hit });
+        },
+        why(q) {
+          if (q.kind === 0) return q.ans === 'no' ? `the slot after head (${q.head}) is tail (${q.tail}), so the ring is full and the byte is refused.` : `a byte always goes where head points, slot ${q.head}. Then head moves to ${after(q.head, 8)}.`;
+          if (q.kind === 1) return q.ans === 'no' ? 'head and tail are on the same slot, so the ring is empty.' : `the oldest byte is where tail points, slot ${q.tail}. Then tail moves to ${after(q.tail, 8)}.`;
+          return q.w === 0 ? 'head and tail are on the same slot: empty, so 0.' : `count from tail (${q.tail}) up to, but not including, head (${q.head})${q.head < q.tail ? ', going past 7 back to 0' : ''}: ${q.w}.`;
+        },
+        ready: '<p>Then go to “Write it”, above. You already know every rule it needs.</p></section><section><h2>You only see head and tail</h2><p>That’s on purpose: they’re all the code sees too. After you answer, the dots show the bytes that were waiting.</p>'
+      }),
+    { id: 'write', name: 'Write it',
+      init: () => ({ f: 0, open: [0, 0, 0, 0, 0] }),
+      view(s) {
+        const t = TASKS[s.f], n = s.open[s.f];
+        return { pic: ring({ cells: t.pic.cells, marks: t.hide ? [] : both(t.pic), mid: t.hide ? '7 → ?' : '' }), say: t.what, line: t.sig,
+          ctl: `<span class="lab">Five functions, in this order</span>` + row(...TASKS.map((x, i) => btn('f', x.name, '', { v: i, pressed: i === s.f })))
+            + (n > 0 ? `<div class="hint">${esc(t.nudge)}</div>` : '') + (n > 1 ? `<div class="hint"><ol>${t.steps.map(x => `<li>${esc(x)}</li>`).join('')}</ol></div>` : '')
+            + (n < 2 ? row(btn('hint', n ? 'Still stuck: show the steps' : 'Give me a hint')) : ''),
+          low: `<section><h2>On the laptop</h2><p>Open this folder, write your code in <code>exercise.c</code>, and run <code>make</code> after each function. More checks pass each time.</p><pre class="prog"><span>cd ~/microzed-linux/practice</span><span>cd c-katas/01-ring-buffer</span><span>make</span></pre><p>Try each function on your own first. The steps are nearly the answer.</p><p>When all checks pass, <code>make diff</code> compares your code with the model solution.</p></section>
+<section><h2>What’s different from the example</h2><ul><li>It stores <b>bytes</b> (<code>uint8_t</code>, 0 to 255) from a serial port.</li><li>When it’s full, it <b>refuses</b> the new byte. The example replaces the oldest.</li><li>Reading <b>takes out</b> the oldest byte, so there are two positions: head and tail.</li><li>There’s no count. You compare head and tail.</li></ul><h2>New words in the header</h2><ul><li><code>size_t</code> is an unsigned number type for sizes and positions.</li><li><code>volatile</code> tells the compiler that something else, here the interrupt, can change the variable at any moment.</li></ul></section>` };
+      },
+      on: { f(s, i) { s.f = i; }, hint(s) { s.open[s.f]++; } } }
+  ] }
 ] });
 }
 </script>
