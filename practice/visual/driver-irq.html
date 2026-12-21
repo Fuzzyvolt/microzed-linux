@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Interrupts in a driver</title>
+<meta name="claude:search" content="An interactive lesson on interrupts in a Linux kernel driver: the path of one event from the interrupt to a program that sleeps in read(), the hard handler and its thread, debouncing, an event queue, wait queues, spinlocks with interrupts off, poll and ioctl. You make drops fall and wake a program, run a complete kernel module line by line, see the real kernel messages of three classic bugs, tune the debounce time of a bouncing button, answer practice questions and get hints for writing the driver yourself. Dark grey page with coral for the hardware and blue for the program.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Mono:wght@500;700&family=Red+Hat+Text:wght@400;600&display=swap">
+<link rel="stylesheet" href="kit.css">
+<style>
+/* Only layout: every colour is one of the kit's. */
+.say{min-height:5.6em}
+.fit{width:100%;max-width:460px;display:grid;gap:12px;align-content:center}
+.fit .vars,.fit .cells{margin:0}
+.out{height:42px;border-radius:7px;border:2px solid;display:grid;place-items:center;font:700 17px "Red Hat Mono",monospace}
+/* the program, the driver and the hardware, side by side */
+.trio{display:grid;grid-template-columns:minmax(0,1fr) 20px minmax(0,1fr) 20px minmax(0,1fr);align-items:center;width:100%}
+.trio>u{text-decoration:none;text-align:center;font:700 19px/1 "Red Hat Mono",monospace}
+.box{border:2px solid var(--rule);border-radius:9px;background:var(--cell);height:92px;padding:7px 2px;display:grid;grid-template-rows:auto 1fr;place-items:center;text-align:center;font:600 14px/1.2 "Red Hat Text",sans-serif}
+.box b{font-size:13px;color:var(--mute)}
+.box.r{background:var(--read);border-color:var(--read);color:var(--onmark)}.box.w{background:var(--write);border-color:var(--write);color:var(--onmark)}
+.box.k{border-color:var(--ink)}.box.r b,.box.w b{color:inherit}.box.k b{color:var(--ink)}
+.box.sleep{border-style:dashed}
+/* the same three in the Code part, with their values */
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 10px;width:100%;align-content:start}
+.three .who{height:28px;border-radius:6px;border:2px solid var(--rule);display:grid;place-items:center;font-weight:600;font-size:13px;color:var(--mute)}
+.three .who.r{background:var(--read);border-color:var(--read);color:var(--onmark)}.three .who.w{background:var(--write);border-color:var(--write);color:var(--onmark)}
+.three .vars{margin:0;font-size:13px}.three .vars b{display:none}.three .vars{min-height:66px}.three .term{grid-column:1/-1;height:77px;padding:0;border:8px solid var(--cell);border-width:8px 0}
+</style>
+</head>
+<body>
+<header class="in"><h1>Interrupts in a driver</h1><p>Goes with Linux exercise 06</p></header>
+<nav class="in" id="nav" aria-label="Parts of the lesson"></nav>
+<main class="in" id="main"></main>
+<script src="kit.js"></script>
+<script>
+{
+const { term, cells, lanes, vars: table, prog, btn, row, slider, rnd, esc } = Kit;
+const fit = html => `<div class="fit">${html}</div>`;
+const out = (text, kind = 'on') => `<div class="out ${kind}">${esc(text)}</div>`;
+const pick = (id, list, now) => row(...list.map(([v, t]) => btn(id, t, '', { v, pressed: v === now })));
+const sh = lines => `<pre class="prog">${lines.map(l => `<span>${esc(l)}</span>`).join('')}</pre>`;
+const s1 = n => n === 1 ? '' : 's';
+
+/* The program, the driver, the hardware. Each: [title, text, class]. a, b: the arrows between them. */
+const trio = (p, d, h, a = '', b = '') => { const box = x => `<div class="box ${x[2] || ''}"><b>${esc(x[0])}</b><span>${esc(x[1])}</span></div>`; return `<div class="trio">${box(p)}<u>${a}</u>${box(d)}<u>${b}</u>${box(h)}</div>`; };
+
+/* ---------- see it: one event ---------- */
+const SPAN = 8;
+const one = {
+  init: () => ({ t: 0, drops: 0, asleep: null, got: '', runs: [], sleeps: [], irqs: [], last: '', line: '// nothing has happened yet\ndrops = 0;', say: 'A program wants to know when a drop falls from a tap. Nothing has fallen yet. Tap “read()” and see what the program does.' }),
+  view(s) {
+    const from = Math.max(0, s.t - SPAN), sl = [...s.sleeps, ...(s.asleep === null ? [] : [[s.asleep, s.t, s.t - s.asleep >= 1.5 ? 'asleep' : '']])];
+    const p = s.asleep !== null ? ['Program', 'asleep in read()', 'sleep'] : ['Program', s.got === '' ? 'running' : `got ${s.got}`, s.last === 'read' || s.last === 'woke' ? 'r' : ''];
+    return { pic: fit(trio(p, ['Driver', `drops = ${s.drops}`, 'k'], ['Tap', s.last === 'drop' || s.last === 'woke' ? 'a drop!' : 'quiet', s.last === 'drop' || s.last === 'woke' ? 'w' : ''], s.last === 'woke' || s.last === 'read' ? '←' : s.asleep !== null && s.last === 'wait' ? '→' : '', s.last === 'drop' || s.last === 'woke' ? '←' : '')
+      + lanes({ rows: [{ name: 'interrupt', kind: 'write', run: s.irqs }, { name: 'program', kind: 'read', run: s.runs, blocked: sl }], from, to: from + SPAN, now: s.t, h: 38 })),
+      say: s.say, line: s.line,
+      ctl: row(btn('drop', 'A drop falls', 'w'), btn('read', 'read()', 'r', { off: s.asleep !== null })) + row(btn('reset', 'Start again')),
+      low: `<section><h2>The path of one event</h2><ol><li>The program calls <code>read()</code>. That runs a function in the driver.</li><li>Nothing has happened yet, so the driver puts the program to <b>sleep</b>. It uses no processor time.</li><li>The hardware raises an <b>interrupt</b>: the processor leaves whatever it was doing and runs the driver’s handler.</li><li>The handler writes down what happened, and <b>wakes</b> the program.</li><li>The program looks again, takes the data, and returns from <code>read()</code>.</li></ol></section>
+<section><h2>Where do they sleep?</h2><p>In a <b>wait queue</b>: a list of programs that wait for the same thing. The driver has one. The handler calls “wake up” on the list, without knowing who is on it, or whether anyone is.</p><p>The alternative is a loop that asks “anything yet?” all the time. That keeps a processor core busy for nothing.</p></section>` };
+  },
+  on: {
+    drop(s) {
+      const t = s.t++; s.drops++; s.irqs.push([t, t + .4]);
+      if (s.asleep === null) { s.last = 'drop'; s.line = 'drops++;\nwake_up_interruptible(&wq);'; s.say = `The interrupt adds 1: drops is ${s.drops}. Nobody is waiting, so nobody wakes up. The driver remembers it.`; return; }
+      s.sleeps.push([s.asleep, t + .4]); s.runs.push([t + .4, t + 1, '1']); s.asleep = null; s.got = s.drops; s.drops = 0; s.last = 'woke'; s.line = 'drops++;\nwake_up_interruptible(&wq);';
+      s.say = 'The interrupt adds 1 and wakes the program. The program looks again, sees 1, takes it, and sets drops back to 0.';
+    },
+    read(s) {
+      const t = s.t++;
+      if (s.drops) { s.runs.push([t, t + 1, s.drops]); s.got = s.drops; s.last = 'read'; s.line = 'n = drops;\ndrops = 0;'; s.say = `${s.drops} drop${s1(s.drops)} fell before you asked, so there’s no need to sleep. read() returns ${s.drops} at once, and drops is 0 again.`; s.drops = 0; return; }
+      s.runs.push([t, t + .4]); s.asleep = t + .4; s.got = ''; s.last = 'wait'; s.line = 'wait_event_interruptible(\n    wq, drops > 0)';
+      s.say = 'drops is 0, so there’s nothing to give. The driver puts the program to sleep. Now let a drop fall.';
+    }
+  }
+};
+
+/* ---------- a press: the edges of a bouncing button ---------- */
+/* [[ms, level]] for a press that bounces for b ms and is held for h ms. */
+const edges = (b, h) => b === 0 ? [[0, 1], [h, 0]] : [[0, 1], [.2 * b, 0], [.4 * b, 1], [.7 * b, 0], [b, 1], [h, 0], [h + .3 * b, 1], [h + .6 * b, 0]];
+const levelAt = (ed, t) => ed.reduce((v, [at, l]) => at <= t ? l : v, 0);
+const highs = (ed, end) => ed.flatMap(([t, l], i) => l ? [[t, i + 1 < ed.length ? ed[i + 1][0] : end]] : []);
+
+const LOOK = [[.1, 'at once'], [3, '3 ms'], [5, '5 ms'], [8, '8 ms'], [20, '20 ms']];
+const halves = {
+  init: () => ({ at: .1 }),
+  view(s) {
+    const ed = edges(10, 1000), v = levelAt(ed, s.at), later = s.at > 1;
+    return { pic: fit(lanes({ rows: [{ name: 'button', kind: 'write', run: highs(ed, 26) }, { name: 'handler', kind: 'write', run: [[0, .6]] }, { name: 'thread', blocked: later ? [[.6, s.at, s.at > 6 ? 'msleep' : '']] : [], run: [[s.at + (later ? 0 : .6), s.at + (later ? .8 : 1.4)]] }], to: 26, now: later ? s.at : undefined, ticks: [[0, '0'], [10, '10'], [20, '20 ms']], h: 40 })
+      + out(`it reads ${v}: ${v ? 'pressed' : 'not pressed'}`, v ? 'on' : 'broken')),
+      say: s.at === 20 ? 'The contacts have been still for 10 ms, so the answer is safe: 1, pressed. And the thread slept, so other programs could run.'
+        : s.at === .1 ? 'It reads 1. But the next bounce comes 2 ms later, with an interrupt of its own. Look at once every time, and one press counts several times.'
+        : v ? `After ${s.at} ms it happens to read 1. That’s luck: the contacts are still bouncing.` : `After ${s.at} ms the contacts are apart again, so it reads 0. The press would be missed.`,
+      line: later ? `msleep(${s.at});` : '// no waiting', ctl: '<span class="lab">When does the thread look at the button?</span>' + pick('at', LOOK, s.at),
+      low: `<section><h2>Why must someone wait?</h2><p>A button is two pieces of metal. When they meet, they <b>bounce</b> for a few milliseconds, and every bounce is an interrupt. To <b>debounce</b> is to wait until it’s over, and then look once.</p><p>Here they bounce for 10 ms. That’s a made-up pattern. Yours will differ every time.</p></section>
+<section><h2>Two halves</h2><ul><li>The <b>hard handler</b> runs at once, in <b>interrupt context</b>: it interrupted someone else, and interrupts are off on its core. It must be short, and it must never sleep. It’s the right place to note the time.</li><li>The <b>thread</b> is started by the handler. A kernel thread is like a small program inside the kernel, so it may sleep. The slow work goes here.</li></ul><p>In the exercise, <code>IRQF_ONESHOT</code> keeps this button’s interrupt off until the thread is done. The bounces don’t start it again and again.</p></section>` };
+  },
+  on: { at(s, v) { s.at = v; } }
+};
+
+/* ---------- see it: a queue ---------- */
+const QN = 4;
+const queue = {
+  init: () => ({ q: [], n: 0, lost: 0, got: '', asleep: false, line: 'DECLARE_KFIFO(events,\n    struct press, 4);', say: 'A counter only says how many. This driver keeps every press: its number, and when it came. Tap “Press” a few times, then read.' }),
+  view: s => ({ pic: fit(trio(['Program', s.asleep ? 'asleep in read()' : s.got ? `got press ${s.got}` : 'busy', s.asleep ? 'sleep' : s.got ? 'r' : ''], ['Driver', `${s.q.length} waiting, ${s.lost}\u00a0lost`, 'k'], ['Button', s.n ? `press ${s.n}` : 'quiet', s.n ? 'w' : ''])
+      + cells({ cells: [...Array(QN).keys()].map(i => s.q[i] ? '#' + s.q[i] : '') })), say: s.say, line: s.line,
+    ctl: row(btn('press', 'Press', 'w'), btn('read', 'read() one', 'r', { off: s.asleep })) + row(btn('reset', 'Start again')),
+    low: `<section><h2>A small queue</h2><p>First in, first out: the oldest press leaves first. In the kernel you get one ready-made, called <code>kfifo</code>. The picture shows the presses in order. In memory it’s the ring buffer of C kata 01.</p><p>The exercise’s queue has 16 places, and this one has 4.</p></section>
+<section><h2>When it’s full</h2><p>The handler can’t wait for a slow program, so something must go. This driver drops the <b>newest</b> press and counts it as lost. Then the program can at least find out.</p><p>The other choice is to drop the oldest. That’s better when only the latest value matters, such as a position.</p></section>` }),
+  on: {
+    press(s) {
+      s.n++; s.got = '';
+      if (s.asleep) { s.asleep = false; s.got = s.n; s.line = 'kfifo_put(…);\nwake_up_interruptible(…);'; s.say = `Press ${s.n} goes into the queue, and the program wakes up and takes it out straight away.`; }
+      else if (s.q.length === QN) { s.lost++; s.line = '// kfifo_put says: full\nlost++;'; s.say = `The queue is full, so press ${s.n} is lost. The driver counts it: ${s.lost} lost. The ${QN} older ones are safe.`; }
+      else { s.q.push(s.n); s.line = 'kfifo_put(…);\nwake_up_interruptible(…);'; s.say = `Press ${s.n} is in the queue. The program is busy with something else, and it doesn’t matter.`; }
+    },
+    read(s) {
+      s.line = 'kfifo_out(…);\ncopy_to_user(…);';
+      if (s.q.length) { s.got = s.q.shift(); s.say = `The oldest one leaves first: press ${s.got}. ${s.q.length ? `${s.q.length} still waiting.` : 'The queue is empty now.'}`; }
+      else { s.asleep = true; s.got = ''; s.line = 'wait_event_interruptible(\n    …, queue not empty)'; s.say = 'The queue is empty, so the program sleeps until the next press.'; }
+    }
+  }
+};
+
+/* ---------- see it: poll ---------- */
+/* e: when the press comes in s (null = never, 0 = it's already in the queue). limit: the timeout. */
+const pollEnd = (e, limit) => e !== null && e <= limit ? { t: e, ret: 1 } : { t: limit, ret: 0 };
+const pollLanes = (e, limit, show = true, to = 5) => { const r = pollEnd(e, limit); return lanes({ rows: [{ name: 'interrupt', kind: 'write', run: e > 0 ? [[e, e + .12]] : [] }, { name: 'program', kind: 'read', blocked: show && r.t > 0 ? [[0, r.t, r.t >= 1.5 ? 'in poll()' : '']] : [], run: show ? [[r.t, r.t + .7, r.ret]] : [[0, .12]] }], to, ticks: [...Array(to).keys()].map(i => [i, i + ' s']), h: 42 }); };
+const poll = {
+  init: () => ({ e: 1 }),
+  view(s) {
+    const r = pollEnd(s.e, 2);
+    return { pic: fit(pollLanes(s.e, 2) + out(`poll() returns ${r.ret} after ${r.t} s`)),
+      say: s.e === 0 ? 'A press is already in the queue, so poll() returns 1 at once. Now read() won’t have to sleep.' : s.e === 1 ? 'The press comes after 1 s. poll() returns 1: something is ready. Now read() won’t have to sleep.'
+        : s.e === 3 ? 'Nothing came within 2 s, so poll() returns 0. The program can do something else. The press at 3 s waits in the queue.' : 'Nothing came within 2 s, so poll() returns 0. With read(), the program would still be asleep.',
+      line: 'n = poll(&pfd, 1, 2000);', ctl: '<span class="lab">When does the press come?</span>' + pick('e', [[0, 'before'], [1, 'after 1 s'], [3, 'after 3 s'], ['never', 'never']], s.e === null ? 'never' : s.e),
+      low: `<section><h2>Wait, but not forever</h2><p>A program calls <code>poll()</code> to ask: “Is there something to read? Wake me if there is, but after 2000 ms at the latest.” It can also watch several devices in one call.</p><p>poll() doesn’t take the data out. <code>read()</code> does that, afterwards.</p></section>
+<section><h2>What the driver does</h2><p>The driver’s poll function <b>never sleeps</b>. It says two things:</p><ul><li>which wait queue to watch,</li><li>whether something is ready right now.</li></ul><p>The kernel does the sleeping. When the handler wakes that wait queue, the kernel asks the driver again.</p></section>` };
+  },
+  on: { e(s, v) { s.e = v === 'never' ? null : v; } }
+};
+
+/* ---------- see it: ioctl ---------- */
+/* The commands of pbutton.h. The numbers were computed by a C program with that header. */
+const CMDS = [
+  { name: 'GET_COUNT', macro: '_IOR(0xB9, 1, struct …)', dir: '2: the driver writes', size: 12, nr: 1, hex: '0x800CB901', say: 'The program asks for the counters: presses, edges and lost. The driver copies 12 bytes to the program.', a: '←' },
+  { name: 'RESET', macro: '_IO(0xB9, 2)', dir: '0: no data', size: 0, nr: 2, hex: '0x0000B902', say: 'Set the counters to 0 and empty the queue. There’s nothing to copy: the command says it all.', a: '→' },
+  { name: 'SET_DEBOUNCE', macro: '_IOW(0xB9, 3, __u32)', dir: '1: the program writes', size: 4, nr: 3, hex: '0x4004B903', say: 'The program gives a new debounce time in ms. The driver copies 4 bytes from the program, and checks them before it uses them.', a: '→' },
+  { name: 'GET_DEBOUNCE', macro: '_IOR(0xB9, 4, __u32)', dir: '2: the driver writes', size: 4, nr: 4, hex: '0x8004B904', say: 'The program asks for the debounce time. The driver copies 4 bytes to the program.', a: '←' }
+];
+const ioctl = {
+  init: () => ({ c: 2 }),
+  view(s) {
+    const c = CMDS[s.c];
+    return { pic: fit(trio(['Program', c.nr % 2 ? c.nr === 3 ? 'gives 20 ms' : 'gets 3 numbers' : c.nr === 4 ? 'gets 20 ms' : 'asks', 'r'], ['Driver', c.nr === 2 ? 'sets all to 0' : c.a === '→' ? 'takes it' : 'copies it out', 'k'], ['Button', 'not involved'], c.a)
+      + table(c.hex, [['direction', c.dir], ['size', c.size + ' bytes'], ['type', '0xB9: this driver'], ['number', c.nr]])), say: c.say, line: `// PBUTTON_IOC_${c.name}\n${c.macro}`,
+      ctl: pick('c', CMDS.map((x, i) => [i, x.name]), s.c),
+      low: `<section><h2>For everything that isn’t data</h2><p><code>read()</code> brings the presses. Settings and counters need another way in: <code>ioctl(fd, command, pointer)</code>. The driver answers with one <code>switch</code> over the command.</p><p>The number holds the direction, the size, a type (one value for each driver) and a number. So a wrong command, or a struct with another size, doesn’t match anything.</p></section>
+<section><h2>Never trust the pointer</h2><p>The third argument is an address in the program. It can be wrong, so the driver uses <code>copy_from_user</code> and <code>copy_to_user</code>, as in exercise 04.</p><ul><li><code>-EFAULT</code>: the pointer is bad.</li><li><code>-EINVAL</code>: I know the command, but the value isn’t allowed.</li><li><code>-ENOTTY</code>: I don’t know this command. The odd name comes from the time of typewriter terminals.</li></ul></section>` };
+  },
+  on: { c(s, v) { s.c = v; } }
+};
+
+/* ---------- the whole example, line by line ---------- */
+/* Exactly example/example.c in linux/06-irq-poll-ioctl. Change both together. */
+const SRC = String.raw`#include <linux/fs.h>
+#include <linux/hrtimer.h>
+#include <linux/miscdevice.h>
+#include <linux/module.h>
+#include <linux/uaccess.h>
+
+static DEFINE_SPINLOCK(lock);
+static DECLARE_WAIT_QUEUE_HEAD(wq);
+static struct hrtimer tap;
+static int drops;
+
+static enum hrtimer_restart
+drip(struct hrtimer *timer)
+{
+    spin_lock(&lock);
+    drops++;
+    spin_unlock(&lock);
+
+    wake_up_interruptible(&wq);
+    hrtimer_forward_now(timer,
+        ms_to_ktime(1000));
+    return HRTIMER_RESTART;
+}
+
+static ssize_t drip_read(
+    struct file *file,
+    char __user *buf,
+    size_t size, loff_t *pos)
+{
+    char msg[16];
+    int n, len;
+
+    if (size < sizeof(msg))
+        return -EINVAL;
+    if (wait_event_interruptible(wq,
+            READ_ONCE(drops) > 0))
+        return -ERESTARTSYS;
+
+    spin_lock_irq(&lock);
+    n = drops;
+    drops = 0;
+    spin_unlock_irq(&lock);
+
+    len = scnprintf(msg,
+        sizeof(msg), "%d\n", n);
+    if (copy_to_user(buf, msg, len))
+        return -EFAULT;
+    return len;
+}
+
+static const struct file_operations
+drip_fops = {
+    .owner = THIS_MODULE,
+    .read = drip_read,
+};
+
+static struct miscdevice dev = {
+    .minor = MISC_DYNAMIC_MINOR,
+    .name = "drip",
+    .fops = &drip_fops,
+};
+
+static int __init drip_init(void)
+{
+    int ret = misc_register(&dev);
+
+    if (ret)
+        return ret;
+    hrtimer_init(&tap,
+        CLOCK_MONOTONIC,
+        HRTIMER_MODE_REL);
+    tap.function = drip;
+    hrtimer_start(&tap,
+        ms_to_ktime(1000),
+        HRTIMER_MODE_REL);
+    return 0;
+}
+
+static void __exit drip_exit(void)
+{
+    misc_deregister(&dev);
+    hrtimer_cancel(&tap);
+}
+
+module_init(drip_init);
+module_exit(drip_exit);
+MODULE_DESCRIPTION("dripping tap");
+MODULE_LICENSE("GPL");`.split('\n');
+const at = (text, from = 0) => SRC.findIndex((l, i) => i >= from && l.includes(text));
+const MEANS = {
+  '#include <linux/fs.h>': 'Gives you file_operations, the table of functions behind a device file.',
+  '#include <linux/hrtimer.h>': 'Gives you hrtimer, the kernel’s precise timer. hr stands for high resolution.',
+  '#include <linux/miscdevice.h>': 'Gives you misc_register, which makes the device file in /dev, as in exercise 04.',
+  '#include <linux/module.h>': 'Every module needs this one.',
+  '#include <linux/uaccess.h>': 'Gives you copy_to_user.',
+  'static DEFINE_SPINLOCK(lock);': 'A lock that never sleeps. Whoever finds it taken tries again and again (it spins) until it’s free. That’s allowed in an interrupt.',
+  'static DECLARE_WAIT_QUEUE_HEAD(wq);': 'The wait queue: the list of programs that sleep until something happens.',
+  'static struct hrtimer tap;': 'The timer that plays the tap.',
+  'static int drops;': 'How many drops have fallen since the last read. The interrupt and read() both change it, so the lock protects it.',
+  'static enum hrtimer_restart': 'The type of value the handler returns: should the timer go on, or stop? The function itself starts on the next line.',
+  'drip(struct hrtimer *timer)': 'The handler. The timer’s interrupt calls it, so it runs in interrupt context: it must be short, and it must never sleep.',
+  'spin_lock(&lock);': 'Take the lock. The plain version is right here, because interrupts are already off on this core.',
+  'drops++;': 'Write down what happened. That’s all the handler does with it.',
+  'spin_unlock(&lock);': 'Give the lock back, as soon as possible.',
+  'wake_up_interruptible(&wq);': 'Wakes the programs in the wait queue. It doesn’t wait for them: they run when they get a processor core. If nobody sleeps there, nothing happens.',
+  'hrtimer_forward_now(timer,': 'Moves the timer’s next moment forward. The next line says by how much.',
+  'ms_to_ktime(1000));': '1000 ms, turned into the kernel’s own type for time.',
+  'ms_to_ktime(1000),': 'The first time: 1000 ms from now.',
+  'return HRTIMER_RESTART;': 'Go on: come back at the next moment. HRTIMER_NORESTART would stop the timer.',
+  'static ssize_t drip_read(': 'Runs when a program reads /dev/drip. ssize_t is a number of bytes, or a negative error code.',
+  'struct file *file,': 'The open file. Not needed here.',
+  'char __user *buf,': 'Where the program wants the data. __user: this address belongs to the program, so only copy_to_user may use it.',
+  'size_t size, loff_t *pos)': 'How much room the program has, and the position in the file. A tap has no position, so pos isn’t used.',
+  'char msg[16];': 'A place in the kernel for the text, before it goes to the program.',
+  'int n, len;': 'The number of drops, and the length of the text.',
+  'if (size < sizeof(msg))': 'Is there room for the longest text?',
+  'return -EINVAL;': 'No: “invalid argument”. Nothing has been taken, so no drop is lost.',
+  'if (wait_event_interruptible(wq,': 'Sleeps in wq until the condition on the next line is true. It checks before it sleeps, and again after every wake-up. Interruptible: a signal such as Ctrl-C ends the wait too.',
+  'READ_ONCE(drops) > 0))': 'The condition. READ_ONCE makes the compiler really read drops from memory each time.',
+  'return -ERESTARTSYS;': 'A signal came, not a drop. This tells the kernel to deal with the signal first.',
+  'spin_lock_irq(&lock);': 'Take the lock, and switch interrupts off on this core. Here they’re on, and the handler must not hit between the next two lines.',
+  'n = drops;': 'Take the number out …',
+  'drops = 0;': '… and start again at 0. These two belong together, like copy and reset in C kata 12.',
+  'spin_unlock_irq(&lock);': 'Give the lock back, and switch interrupts on again. An interrupt that had to wait runs now.',
+  'len = scnprintf(msg,': 'Like printf, but into msg. It returns the number of characters it wrote.',
+  'sizeof(msg), "%d\\n", n);': 'At most 16 characters: the number, and a new line.',
+  'if (copy_to_user(buf, msg, len))': 'Copy the text to the program. This may sleep, so it can’t be done while holding a spinlock.',
+  'return -EFAULT;': '“Bad address”: the program gave a wrong pointer.',
+  'return len;': 'So many bytes were read. The program goes on from here.',
+  'static const struct file_operations': 'The table that says which function runs for which call. Its name is on the next line.',
+  'drip_fops = {': 'fops is short for file operations.',
+  '.owner = THIS_MODULE,': 'The module can’t be removed while a program has the file open.',
+  '.read = drip_read,': 'read() on the file runs drip_read.',
+  'static struct miscdevice dev = {': 'The description of the device file.',
+  '.minor = MISC_DYNAMIC_MINOR,': 'Let the kernel choose a free number.',
+  '.name = "drip",': 'The file is called /dev/drip.',
+  '.fops = &drip_fops,': 'And these are its functions.',
+  'static int __init drip_init(void)': 'Runs once, when the module is loaded. __init: the kernel may throw this function away afterwards.',
+  'int ret = misc_register(&dev);': 'Makes /dev/drip. From this line on, a program can open it.',
+  'if (ret)': 'Not 0 means that it failed.',
+  'return ret;': 'Pass the error on. insmod shows it, and the module isn’t loaded.',
+  'hrtimer_init(&tap,': 'Prepares the timer. The next two lines say how.',
+  'CLOCK_MONOTONIC,': 'Use the clock that only goes forward, even when someone sets the date.',
+  'HRTIMER_MODE_REL);': 'Relative: the time counts from now. It isn’t a date.',
+  'tap.function = drip;': 'The function to call when the time is up.',
+  'hrtimer_start(&tap,': 'Starts the timer. This comes last, when everything the handler uses is ready.',
+  'return 0;': 'It worked.',
+  'static void __exit drip_exit(void)': 'Runs when the module is removed.',
+  'misc_deregister(&dev);': 'Removes /dev/drip.',
+  'hrtimer_cancel(&tap);': 'Stops the timer, and waits if the handler is running right now. Without it, the handler would soon run in memory that’s gone.',
+  'module_init(drip_init);': 'Tells the kernel which function runs at insmod …',
+  'module_exit(drip_exit);': '… and which one at rmmod.',
+  'MODULE_DESCRIPTION("dripping tap");': 'A short text about the module.',
+  'MODULE_LICENSE("GPL");': 'The licence. The kernel lets only GPL modules use all of its functions.'
+};
+const means = i => MEANS[SRC[i].trim()] || '';
+
+/* Runs the script once and writes down every line. */
+const CMD = { load: '# insmod example.ko', head: '# head -n 1 /dev/drip', sleep: '# sleep 2', rm: '# rmmod example' };
+const STEPS = (() => {
+  const steps = [], s = { who: '', drops: 0, irq: 'on', lock: 'free', prog: 'insmod', n: '', len: '', time: 0, term: [CMD.load] };
+  const rec = (text, from, say, chg = [], o = {}) => { Object.assign(s, o); steps.push({ ln: at(text, from), say, main: !!s.first, chg, ...s, term: [...s.term] }); s.first = false; };
+  const INIT = at('drip_init(void)'), DRIP = at('drip(struct'), READ = at('drip_read('), EXIT = at('drip_exit(void)');
+  Object.assign(s, { who: 'prog', first: true });
+  rec('misc_register', INIT, 'insmod loads the module, and the kernel runs drip_init. This line makes the file /dev/drip.');
+  rec('if (ret)', INIT, 'Did it fail? No, ret is 0.');
+  rec('hrtimer_init', INIT, 'Prepare the timer. It isn’t running yet.');
+  rec('tap.function', INIT, 'When the time is up, drip must run.');
+  rec('hrtimer_start', INIT, 'The timer runs. In 1 second it will raise its first interrupt.', ['tap'], { tap: '1 s' });
+  rec('return 0', INIT, 'The module is loaded. Nothing in it runs now: it waits for a program or for the timer.');
+  const drip = asleep => {
+    const t = s.time + 1, old = s.drops; Object.assign(s, { first: true, who: 'irq', time: t, irq: 'off', tap: 'now!' });
+    rec('spin_lock(', DRIP, `${t} second${s1(t)} after loading, the timer’s interrupt comes. Interrupts are off on this core. Take the lock.`, ['lock', 'irq'], { lock: 'taken' });
+    rec('drops++', DRIP, `drops goes from ${old} to ${old + 1}.` + (asleep ? '' : old ? ' The program is still busy, and no drop is lost.' : ''), ['drops'], { drops: old + 1 });
+    rec('spin_unlock(', DRIP, 'Give the lock back. It was held for one line.', ['lock'], { lock: 'free' });
+    rec('wake_up', DRIP, asleep ? 'Wake the program. It’s ready to run now, but this handler finishes first.' : 'Wake whoever sleeps in wq. Nobody does, so nothing happens.', asleep ? ['state'] : [], asleep ? { state: 'awake' } : {});
+    rec('hrtimer_forward_now', DRIP, `The next drop falls at ${t + 1} s.`, ['tap'], { tap: `${t + 1} s` });
+    rec('return HRTIMER_RESTART', DRIP, 'The handler is done: a few lines, and no waiting. The core goes back to what it was doing.', ['irq'], { irq: 'on' });
+  };
+  const take = () => {
+    const n = s.drops;
+    rec('spin_lock_irq', READ, 'Take the lock, and switch interrupts off on this core. No drop can get in between now.', ['lock', 'irq'], { lock: 'taken', irq: 'off' });
+    rec('n = drops', READ, `n is ${n}.`, ['n'], { n });
+    rec('drops = 0', READ, 'drops starts again at 0.', ['drops'], { drops: 0 });
+    rec('spin_unlock_irq', READ, 'Give the lock back, and switch interrupts on again.', ['lock', 'irq'], { lock: 'free', irq: 'on' });
+    rec('scnprintf', READ, `Make the text: “${n}” and a new line. That’s 2 characters.`, ['len'], { len: 2 });
+    rec('copy_to_user', READ, 'Copy the text to the program. The lock is free, so it doesn’t matter if this sleeps.');
+    s.term.push(String(n)); rec('return len', READ, `read() returns 2 bytes, and head prints ${n}.`, [], { state: 'running' });
+  };
+  s.term.push(CMD.head); Object.assign(s, { prog: 'head', state: 'running', n: '?', len: '?' }); s.first = true;
+  rec('char msg', READ, 'head calls read(), and the kernel runs drip_read for it. Room for 16 characters.');
+  rec('if (size <', READ, 'head has room for 4096 bytes. That’s enough.');
+  rec('wait_event', READ, 'Is drops above 0? No, it’s 0. So head goes to sleep in wq, inside this line.', ['state'], { state: 'asleep' });
+  drip(true);
+  s.first = true; Object.assign(s, { who: 'prog' }); rec('wait_event', READ, 'head is awake, and checks again: is drops above 0? Yes, 1. So it goes on.', ['state'], { state: 'running' });
+  take(); s.term.push(CMD.sleep); s.prog = 'sleep'; s.state = 'busy'; s.n = s.len = '';
+  drip(false); drip(false);
+  s.term.push(CMD.head); Object.assign(s, { first: true, who: 'prog', prog: 'head', state: 'running', n: '?', len: '?' });
+  rec('char msg', READ, 'After 2 seconds, a new head reads.');
+  rec('if (size <', READ, 'There’s enough room again.');
+  rec('wait_event', READ, 'Is drops above 0? Yes, 2. So this time it doesn’t sleep at all.');
+  take(); s.term.push(CMD.rm); Object.assign(s, { first: true, prog: 'rmmod', state: 'running', n: '', len: '' });
+  rec('misc_deregister', EXIT, 'rmmod removes the module. First the file goes, so no program can start to read.');
+  rec('hrtimer_cancel', EXIT, 'Then the timer stops. Only now is it safe to remove the code of drip from memory.', ['tap'], { tap: 'off' });
+  return steps;
+})();
+const codePic = (p, start) => {
+  const c = n => !start && p.chg.includes(n), who = start ? '' : p.who;
+  const col = list => table('', list.map(([n, v, k]) => [n, start ? '' : v, c(k || n)]));
+  const user = start || p.prog === 'insmod' || p.prog === 'rmmod' ? [['', '']] : [[p.state, '', 'state'], ...(p.n === '' ? [] : [['n', p.n], ['len', p.len]])];
+  return `<div class="three"><div class="who ${who === 'prog' ? 'r' : ''}">${start ? 'program' : p.prog}</div><div class="who">driver</div><div class="who ${who === 'irq' ? 'w' : ''}">${who === 'irq' ? 'interrupt' : 'timer'}</div>`
+    + col(user) + col([['drops', p.drops], ['lock', p.lock]]) + col([['next', p.tap || '–', 'tap'], ['irqs', p.irq, 'irq']]) + term(start ? ['# '] : p.term) + '</div>';
+};
+
+/* ---------- break it: the messages below are real, shortened with … and without the times ---------- */
+const SLEEPY = {
+  msleep: { btn: 'msleep', code: ['drip():', '    msleep(20);', '    drops++;'], line: '// in the handler\nmsleep(20);', mark: ['BUG', 'drip+'],
+    log: ['BUG: scheduling while atomic: swapper/1/0/0x00010003', '…', ' msleep from drip+0x28/0x98 [example]', ' drip [example] from __hrtimer_run_queues+…', '…', 'bad: scheduling from the idle thread!', '…'],
+    say: 'The first drop never got counted. The handler tried to sleep, the kernel protested, and the whole board hung.' },
+  mutex: { btn: 'mutex_lock', code: ['drip():', '    mutex_lock(&m);', '    drops++;'], line: '// in the handler\nmutex_lock(&m);', mark: ['BUG', 'drip+'],
+    log: ['BUG: sleeping function called from invalid context at kernel/locking/mutex.c:585', 'in_atomic(): 1, irqs_disabled(): 128, …', '…', ' mutex_lock_nested from drip+0x24/0x90 [example]', ' drip [example] from __hrtimer_run_queues+…', '…', '1'],
+    say: 'head still printed 1: the mutex was free, so nobody had to sleep. But mutex_lock may sleep, and that’s what the kernel warns about.' },
+  copy: { btn: 'copy inside', code: ['drip_read():', '    spin_lock_irq(&lock);', '    …', '    copy_to_user(buf, msg, len)', '    spin_unlock_irq(&lock);'], line: '// before spin_unlock_irq\ncopy_to_user(…)', mark: ['BUG', 'drip_read+'],
+    log: ['BUG: sleeping function called from invalid context at include/linux/uaccess.h:192', 'in_atomic(): 1, irqs_disabled(): 128, …', '…', '1 lock held by head/43:', ' #0: … (lock#5){-...}-{2:2}, at: drip_read+0x54/0x16c [example]', '…', '1'],
+    say: 'This is in read(), where sleeping is fine. But not while you hold a spinlock. copy_to_user may have to wait for the program’s memory.' }
+};
+const sleepy = {
+  init: () => ({ k: 'msleep' }),
+  view(s) { const c = SLEEPY[s.k]; return { pic: fit(term(c.log, { top: true, h: 262, mark: c.mark })), say: c.say, line: c.line, ctl: '<span class="lab">What sleeps in the wrong place?</span>' + pick('k', Object.entries(SLEEPY).map(([k, v]) => [k, v.btn]), s.k),
+    low: `<section><h2>The changed lines</h2>${prog(c.code, s.k === 'copy' ? 3 : 1)}</section><section><h2>How to read it</h2><p>These are the real messages of the changed example, on the emulated board. … marks what was left out, and the times in front are gone too.</p><ul><li><b>atomic</b> and <b>invalid context</b> both mean: here you can’t sleep. Either it’s an interrupt, or a spinlock is held.</li><li>The list goes from the innermost call outwards. Look for your own module’s name: <code>[example]</code> marks the function that did it.</li><li><code>swapper</code> is what a core runs when it has nothing to do. The interrupt just happened to hit then. It’s not to blame.</li></ul></section>
+<section><h2>Why not?</h2><p>To sleep means: let someone else run, and put me back later. A program or a thread can be put back. An interrupt handler can’t: it borrowed the core from someone else.</p><h2>What you’d notice</h2><p>With <code>msleep</code>, a board that hangs. With the other two, often nothing for weeks, until the mutex is taken or the memory isn’t there.</p><p>The emulated board’s kernel has <code>CONFIG_DEBUG_ATOMIC_SLEEP</code> switched on. That finds the last two at the first call. Your board’s kernel may not have it.</p></section>` }; },
+  on: { k(s, v) { s.k = v; } }
+};
+
+/* One core or two. gap: when the interrupt comes: 0 before, 1 while the lock is held, 2 after. */
+function lockRun(irqOff, same, gap) {
+  const L = 3, U = 6, hit = [1, 3.5, 7.2][gap], end = 10;
+  if (gap !== 1) return { out: 'now', hit, prog: same ? [[0, hit], [hit + 1, end]] : [[0, end]], irq: { run: [[hit, hit + 1]] }, lock: same && gap === 0 ? [L + 1, U + 1] : [L, U], end };
+  if (same && !irqOff) return { out: 'hang', hit, prog: [[0, hit]], stuck: [[hit, end, 'can’t go on']], irq: { broken: [[hit, end, 'spins forever']] }, lock: [L, end], end };
+  return { out: 'after', hit, prog: same ? [[0, U], [U + 1, end]] : [[0, end]], irq: { ready: [[hit, U]], run: [[U, U + 1]] }, lock: [L, U], end };
+}
+function lockPic(r, show = true) {
+  return lanes({ rows: [{ name: 'interrupt', kind: 'write', ...(show ? r.irq : { run: [[r.hit, r.hit + .15]] }) }, { name: 'read()', kind: 'read', run: show ? r.prog : [[0, 10]], ready: show ? r.stuck : [] }, { name: 'lock', run: [[r.lock[0], show ? r.lock[1] : 6, 'taken']] }], to: r.end, now: r.hit, h: 42 });
+}
+const HIT = [[0, 'Before'], [1, 'While locked'], [2, 'After']];
+const plain = {
+  init: () => ({ off: 0, same: 1, gap: 1 }),
+  view(s) {
+    const r = lockRun(!!s.off, !!s.same, s.gap);
+    const say = s.gap !== 1 ? 'The lock is free at that moment, so the handler takes it and is done. ' + (s.off ? '' : 'This bug stays hidden almost every time.')
+      : r.out === 'hang' ? 'The handler waits for the lock. The holder is the read() it interrupted, on the same core, and that can’t run until the handler is done. The core hangs.'
+      : s.same ? 'Interrupts are off on this core while the lock is taken. The interrupt waits, and runs right after the unlock.' : 'The handler runs on the other core and spins until read() gives the lock back. That’s what a spinlock is for.';
+    return { pic: fit(lockPic(r)), say, line: s.off ? 'spin_lock_irq(&lock);' : 'spin_lock(&lock);',
+      ctl: '<span class="lab">In read()</span>' + pick('off', [[0, 'spin_lock'], [1, 'spin_lock_irq']], s.off) + '<span class="lab">The interrupt comes</span>' + pick('gap', HIT, s.gap) + '<span class="lab">On</span>' + pick('same', [[1, 'the same core'], [0, 'the other core']], s.same),
+      low: `<section><h2>What the kernel says</h2>${term(['WARNING: inconsistent lock state', '…', 'inconsistent {IN-HARDIRQ-W} -> {HARDIRQ-ON-W} usage.', 'head/44 [HC0[0]:SC0[0]:HE1:SE1] takes:', '… (lock#5){?...}-{2:2}, at: drip_read+0x54/0x170 [example]', '…', ' Possible unsafe locking scenario:', '       CPU0', '       ----', '  lock(lock#5);', '  <Interrupt>', '    lock(lock#5);', ' *** DEADLOCK ***'], { top: true, h: 345, mark: ['DEADLOCK', 'drip_read+'] })}<p>This is the example with <code>spin_lock</code> in <code>drip_read</code>. It didn’t hang, and head printed 1. But <b>lockdep</b>, the kernel’s lock checker, saw the same lock used in an interrupt and with interrupts on. That’s enough to know.</p><p>Lockdep has to be built into the kernel (<code>CONFIG_PROVE_LOCKING</code>). Your board’s kernel may not have it.</p></section>
+<section><h2>Did it really hang?</h2><p>Yes. In a second test, read() held the lock for 1.2 s, so an interrupt had to come in between. On the same core, nothing came back. On the other core, or with <code>spin_lock_irq</code>, it worked.</p><h2>What you’d notice</h2><p>The board works for weeks and then stands still, with no message. The lock is only taken for two lines at a time, so you almost never hit it in a test.</p><h2>Which one where?</h2><ul><li><b>In the hard handler:</b> <code>spin_lock</code>. Interrupts are already off.</li><li><b>In read(), ioctl() or a thread:</b> <code>spin_lock_irq</code>, if the hard handler takes the same lock.</li></ul></section>` };
+  },
+  on: { off(s, v) { s.off = v; }, same(s, v) { s.same = v; }, gap(s, v) { s.gap = v; } }
+};
+
+const WAKES = {
+  ok: { btn: 'Both lines', gone: -1, log: ['3', '1', '1', '1', '1', 'Terminated'], say: 'Three drops fell before the first read, so cat prints 3 at once. Then it sleeps and wakes for every drop.' },
+  wake: { btn: 'No wake_up', gone: 1, log: ['3', 'Terminated'], say: 'The 3 comes, so it seems to work! But then cat sleeps, and nobody wakes it. The drops go on falling, and drops counts them.' },
+  count: { btn: 'No drops++', gone: 0, log: ['Terminated'], say: 'Every second the handler wakes cat. cat checks: is drops above 0? No, so it goes back to sleep. It’s awake again and again, and prints nothing.' }
+};
+const nowake = {
+  init: () => ({ k: 'wake' }),
+  view(s) {
+    const w = WAKES[s.k], irq = [1, 2, 3, 4, 5, 6, 7].map(t => [t - .08, t + .08]), k = s.k;
+    const P = k === 'ok' ? { run: [[3.1, 3.5, '3'], ...[4, 5, 6, 7].map(t => [t + .08, t + .45, '1'])], blocked: [[0, 3.1, 'sleep 3'], [3.5, 7.1]] } : k === 'wake' ? { run: [[3.1, 3.5, '3']], blocked: [[0, 3.1, 'sleep 3'], [3.5, 7.6, 'asleep']] } : { run: [3.02, 4, 5, 6, 7].map(t => [t + .08, t + .2]), blocked: [[0, 3.1, 'sleep 3'], [3.2, 7.1]] };
+    return { pic: fit(lanes({ rows: [{ name: 'interrupt', kind: 'write', run: irq }, { name: 'program', kind: 'read', ...P }], to: 7.6, ticks: [[0, '0'], [3, '3 s'], [7, '7 s']], h: 40 }) + term(['# sleep 3; timeout 4 cat /dev/drip', ...w.log], { top: true, h: 158 })), say: w.say, line: k === 'ok' ? 'drops++;\nwake_up_interruptible(&wq);' : k === 'wake' ? 'drops++;\n// no wake_up_interruptible' : '// no drops++\nwake_up_interruptible(&wq);',
+      ctl: '<span class="lab">What’s in the handler?</span>' + pick('k', Object.entries(WAKES).map(([a, v]) => [a, v.btn]), k),
+      low: `<section><h2>You need both</h2>${prog(['drops++;', 'wake_up_interruptible(&wq);'], -1, w.gone < 0 ? [] : [w.gone])}<p><b>First</b> make the condition true, <b>then</b> wake. The wake-up only means “look again”. The condition decides.</p><p><code>timeout 4</code> stops cat after 4 seconds. That’s the word Terminated. Without it, cat would sleep until you press Ctrl-C.</p></section>
+<section><h2>What you’d notice</h2><p>The program hangs, and the counters look right. If you stop it, wait a bit and start it again, the first read works, because the condition is checked before the sleep. So it looks as if the hardware is slow or unreliable.</p><h2>Why not check it yourself?</h2>${prog(['if (drops == 0)', '    sleep_until_woken();'])}<p><code>sleep_until_woken</code> is made up. A drop can fall between the two lines: the wake-up comes before the sleep, and the program misses it.</p><p><code>wait_event_interruptible</code> first puts the program on the list, and then checks once more before it sleeps. So a drop in between isn’t missed.</p></section>` };
+  },
+  on: { k(s, v) { s.k = v; } }
+};
+
+/* ---------- at work: a bouncing button ---------- */
+const HELD = 40, DELAY = .1;
+/* While the thread is busy, the interrupt is off, and one edge is remembered. */
+function press(b, d) {
+  const ed = edges(b, HELD), runs = [], got = []; let i = 0, free = 0, stable = 0;
+  while (i < ed.length) {
+    const from = Math.max(ed[i][0], free), look = from + d + DELAY; while (i < ed.length && ed[i][0] <= from) i++;
+    const v = levelAt(ed, look); if (v !== stable) { stable = v; if (v) got.push(look); }
+    runs.push([from, look]); free = look;
+  }
+  return { ed, runs, got };
+}
+const work = {
+  init: () => ({ b: 10, d: 0 }),
+  view(s) {
+    const r = press(s.b, s.d), n = r.got.length, end = 100;
+    return { pic: fit(lanes({ rows: [{ name: 'button', kind: 'write', run: highs(r.ed, end) }, { name: 'handler', kind: 'write', run: r.runs.map(([a]) => [a, a + .6]) }, { name: 'thread', blocked: r.runs.filter(() => s.d > 0).map(([a, l]) => [a, l]), run: r.runs.map(([, l]) => [l, l + .8]) }, { name: 'program', kind: 'read', run: r.got.map(t => [t + .8, t + 2]) }], to: end, ticks: [[0, '0'], [HELD, 'released'], [end, '100 ms']], h: 34 })
+      + out(`1 press, counted as ${n}`, n === 1 ? 'on' : 'broken')),
+      say: n === 0 ? `The button was held for ${HELD} ms, but the thread looks after ${s.d} ms. By then it’s released, so the press is missed.`
+        : n > 1 ? `The thread looks while the contacts still bounce. It sees 0 and 1 in turn, so one press counts as ${n}.`
+        : s.d === 0 ? 'A perfect button that never bounces needs no debounce. Real ones aren’t like that.' : `Counted once. The program hears about it ${s.d} ms after the first contact` + (s.d < s.b ? '. But this debounce is shorter than the bounce, so that’s luck.' : s.d >= HELD ? '. By then the button was released, and the thread caught a late bounce: luck.' : ': that’s the price of waiting.'),
+      line: s.d ? `msleep(${s.d});` : '// no msleep',
+      ctl: slider('b', 0, 15) + slider('d', 0, 60) + row(btn('reset', 'Start again')),
+      sliders: { b: { value: s.b, label: `The contacts bounce for ${s.b} ms` }, d: { value: s.d, label: `Debounce time: ${s.d} ms` } },
+      low: `<section><h2>Find the range</h2><p>Someone presses the button once, for ${HELD} ms. With a bounce of 10 ms, which debounce times always count 1, and not by luck? Try the ends of the slider too.</p><details><summary>Check your answer</summary><p>From 10 ms, as long as the bounce, to 39 ms, just under the time the button is held. So: longer than the longest bounce, and shorter than the shortest press. 20 ms is a common choice.</p></details><h2>What’s simplified</h2><p>The bounce pattern is made up. The kernel’s <code>msleep</code> also sleeps a bit longer than you ask, because it counts in whole ticks: 20 can become 20 to 30 ms.</p></section>
+<section><h2>The same in the real driver</h2>${term(['debounce 0:  4 4 4 3 4 3 4 4 4 3 4 4', 'debounce 20: 1 1 1 1 1 1 1 1 1 1 1 1', 'debounce 60: 0 0 0 0 0 0 0 0 0 0 0 0'], { top: true, h: 78 })}<p>That’s the exercise’s finished driver on an emulated board. A small program made 12 presses for each debounce time, with this 10 ms bounce pattern and held for 40 ms. The numbers are what the driver counted for each press.</p><p>With 0 ms the count isn’t even the same each time. In three such runs it was 2, 3 or 4, depending on how soon the thread got to run. In the picture above it always runs at once.</p></section>` };
+  },
+  on: { b(s, v) { s.b = v; }, d(s, v) { s.d = v; } }
+};
+
+/* ---------- your turn: questions ---------- */
+const CALLS = [
+  ['msleep(20);', 0, 'it sleeps for 20 ms, and an interrupt handler must never sleep.'],
+  ['mutex_lock(&m);', 0, 'if the mutex is taken, it sleeps until it’s free.'],
+  ['copy_to_user(buf, &ev, len);', 0, 'it may have to wait for the program’s memory. In a handler you don’t even know which program was running.'],
+  ['kmalloc(len, GFP_KERNEL);', 0, 'GFP_KERNEL means: you may sleep until there’s enough memory.'],
+  ['gpiod_get_value_cansleep(pin);', 0, 'the name says it: it can sleep, for example when the pin sits on a chip behind a slow bus.'],
+  ['ktime_get_ns();', 1, 'it only reads a clock. The handler is even the best place: later, the time would be too late.'],
+  ['spin_lock(&lock);', 1, 'a spinlock never sleeps. It spins until the lock is free.'],
+  ['wake_up_interruptible(&wq);', 1, 'it only marks the sleepers as ready to run. It doesn’t wait for them.'],
+  ['edges++;', 1, 'that’s a few machine instructions. If someone else uses edges too, take the lock around it.']
+];
+const LOCKQ = [['now', 'At once'], ['after', 'After the unlock'], ['hang', 'Never: the core hangs']];
+const quiz = {
+  ask() {
+    const kind = rnd(7);
+    if (kind === 0) { const i = rnd(CALLS.length); return { kind, i, line: CALLS[i][0], ans: CALLS[i][1], text: 'Where may this line go?', choices: [[1, 'In the hard handler too'], [0, 'Only where sleeping is allowed']] }; }
+    if (kind === 1) {
+      const a = rnd(3), b = a + 1 + rnd(5), n = b - a - 1 + (rnd(3) ? 1 : 0), when = a + .5 + (n === b - a ? b - a : b - a - .8), k = Math.floor(when) - Math.floor(a + .5);
+      return { kind, a: a + .5, b: when, n: k, ans: Math.max(1, k), line: 'n = drops;', text: 'A drop falls every second. The program reads twice. Which number does the second read() return?', choices: [0, 1, 2, 3, 4, 5, 6, 7].map(v => [v, v]) };
+    }
+    if (kind === 2) { const p = 1 + rnd(7), lost = Math.max(0, p - QN); return { kind, p, ans: lost, line: 'kfifo_put(…);', text: `The queue has ${QN} places and is empty. Nobody reads, and someone presses ${p} time${s1(p)}. How many presses are lost?`, choices: [0, 1, 2, 3, 4, 5, 6, 7].map(v => [v, v]) }; }
+    if (kind === 3) { const off = rnd(2), same = rnd(3) ? 1 : 0, gap = rnd(3) ? 1 : rnd(3); return { kind, off, same, gap, ans: lockRun(!!off, !!same, gap).out, line: off ? 'spin_lock_irq(&lock);' : 'spin_lock(&lock);', text: `read() uses the line below. The interrupt comes on ${same ? 'the same' : 'the other'} core. When does its handler get the lock?`, choices: LOCKQ }; }
+    if (kind === 4) {
+      const b = 5 + rnd(8), old = rnd(2), d = [2, 5, 10, 20, 25][rnd(5)], ed = (old ? [[0, 0], [.2 * b, 1], [.4 * b, 0], [.7 * b, 1], [b, 0]] : edges(b, 1000).slice(0, 5)).map(([t, l]) => [Math.round(t * 10) / 10 + (t ? .15 : 0), l]), v = ed.reduce((x, [t, l]) => t <= d ? l : x, old);
+      return { kind, ed, old, d, v, ans: v === old ? 'none' : v ? 'press' : 'release', line: `msleep(${d});`, text: `The last time, the thread saw ${old}. Now an edge wakes it, and it looks after ${d} ms. What does it make of it?`, choices: [['press', 'A press'], ['release', 'A release'], ['none', 'Nothing new']] };
+    }
+    if (kind === 5) {
+      const limit = 1 + rnd(4), e = [null, 0, ...[1, 2, 3, 4]][rnd(6)], x = e === limit ? e - 1 : e, r = pollEnd(x, limit);
+      const list = [[`1:${x === null ? 0 : x}`, x ? `1, after ${x} s` : '1, at once'], [`0:${limit}`, `0, after ${limit} s`], ['never', 'It doesn’t return']];
+      return { kind, e: x, limit, r, ans: `${r.ret}:${r.t}`, line: `n = poll(&pfd, 1, ${limit}000);`, text: x === null ? 'Nobody presses the button. What does poll() return, and when?' : x === 0 ? 'A press is already in the queue. What does poll() return, and when?' : `Someone presses after ${x} s. What does poll() return, and when?`, choices: list };
+    }
+    const i = rnd(6), c = [
+      ['SET_DEBOUNCE, 5000', '-EINVAL', 'the command is known, but the debounce time may be 1000 ms at most.'],
+      ['SET_DEBOUNCE, 35', '0', '35 ms is allowed, so the driver takes it. 0 means: it worked.'],
+      ['command number 99', '-ENOTTY', 'no case in the switch matches, and that’s what -ENOTTY is for.'],
+      ['GET_COUNT, NULL', '-EFAULT', 'the command is fine, but NULL isn’t an address where the driver can put the numbers.'],
+      ['RESET', '0', 'it needs no data, so nothing can be wrong with it.'],
+      ['GET_DEBOUNCE, NULL', '-EFAULT', 'the driver has to write the time somewhere, and NULL isn’t a usable address.']][i];
+    return { kind, c, ans: c[1], line: `ioctl(fd, …);`, text: `A program sends this to the exercise’s driver: ${c[0]}. What does the driver’s function return?`, choices: ['0', '-EINVAL', '-EFAULT', '-ENOTTY'].map(v => [v === '0' ? 'ok' : v, v]), ...(c[1] === '0' ? { ans: 'ok' } : {}) };
+  },
+  pic(q, z) {
+    if (q.kind === 0) return fit(trio(['read()', 'may sleep', 'r'], ['Thread', 'may sleep', 'k'], ['Hard handler', 'must not', 'w']) + (z.done ? out(q.ans ? 'fine in all three' : 'not in the handler', q.ans ? 'on' : 'broken') : out('?', 'off')));
+    if (q.kind === 1) {
+      const wait = z.done && q.n === 0, end = Math.floor(q.b) + 1;
+      return fit(lanes({ rows: [{ name: 'interrupt', kind: 'write', run: [1, 2, 3, 4, 5, 6, 7, 8].map(t => [t - .07, t + .07]) }, { name: 'program', kind: 'read', run: [[q.a - .12, q.a + .12], [q.b - .12, q.b + .12], ...(wait ? [[end + .07, end + .5]] : [])], blocked: wait ? [[q.b + .12, end + .07]] : [] }], to: 8.6, marks: [{ row: 1, at: q.a - .12, text: '1st', kind: 'read' }, { row: 1, at: q.b - .12, text: '2nd', kind: 'read' }], ticks: [2, 4, 6, 8].map(t => [t, t + ' s']), h: 48 }) + out(z.done ? `returns ${q.ans}` : '?', z.done ? 'on' : 'off'));
+    }
+    if (q.kind === 2) return fit(trio(['Program', 'busy'], ['Driver', z.done ? `${Math.min(QN, q.p)} waiting` : '?', 'k'], ['Button', `${q.p} press${q.p > 1 ? 'es' : ''}`, 'w'], '', '←') + cells({ cells: [0, 1, 2, 3].map(i => z.done && i < q.p ? '#' + (i + 1) : '') }));
+    if (q.kind === 3) return fit(lockPic(lockRun(!!q.off, !!q.same, q.gap), z.done));
+    if (q.kind === 4) return fit(lanes({ rows: [{ name: 'button', kind: 'write', run: [...(q.old ? [[-3, 0]] : []), ...highs(q.ed, 30)] }, { name: 'thread', blocked: [[0, q.d, q.d > 6 ? 'msleep' : '']], run: [[q.d, q.d + .8]] }], from: -3, to: 30, now: q.d, ticks: [[0, '0'], [10, '10'], [20, '20 ms']], h: 48 }) + table('', [['last time it saw', q.old], ['now it sees', z.done ? q.v : '?']]));
+    if (q.kind === 5) return fit(pollLanes(q.e, q.limit, z.done, 6) + out(z.done ? `returns ${q.r.ret}` : '?', z.done ? 'on' : 'off'));
+    return fit(trio(['Program', 'asks', 'r'], ['Driver', z.done ? q.c[1] : '?', 'k'], ['Button', 'not involved'], z.done ? '←' : '→') + table('what the program sends', [[q.c[0], '']]));
+  },
+  why(q) {
+    return [
+      () => CALLS[q.i][2],
+      () => q.n === 0 ? 'no drop fell since the first read, so the program sleeps. The next drop wakes it, and it gets 1.' : `${q.n} drop${s1(q.n)} fell between the two reads, and the first read had set drops to 0.`,
+      () => q.ans ? `${QN} fit, and the other ${q.ans} find${q.ans === 1 ? 's' : ''} the queue full. This driver drops the newest.` : `${q.p === QN ? 'all four fit, and the queue is just full' : `there are ${QN} places, and only ${q.p} ${q.p === 1 ? 'is' : 'are'} used`}.`,
+      () => q.gap !== 1 ? 'nobody holds the lock at that moment, so the handler just takes it.' : q.ans === 'hang' ? 'read() holds the lock, and it can’t give it back: the handler is running on its core.' : q.same ? 'interrupts are off while the lock is held. The interrupt waits, and runs after the unlock.' : 'the handler spins on its own core. read() goes on, and gives the lock back.',
+      () => q.ans === 'none' ? `it sees ${q.v}, the same as last time. It was only a bounce, or it looked too early.` : `it sees ${q.v}, and last time it was ${q.old}. That’s a real change.` + (q.d < q.ed.at(-1)[0] ? ' But it’s still bouncing, so that was luck.' : ''),
+      () => q.r.ret ? q.r.t ? `the press comes before the ${q.limit} s are over, so poll() returns 1 right then.` : 'something is ready already, so there’s nothing to wait for.' : `nothing came within ${q.limit} s, so it gives up and returns 0.` + (q.e ? ' The press comes later and waits in the queue.' : ''),
+      () => q.c[2]
+    ][q.kind]();
+  },
+  ready: '<p>Then go to “Write it”, above. It has five parts, so you can do it in more than one evening.</p></section><section><h2>How to think about it</h2><ul><li>Who is running: the hard handler, the thread or a program? May it sleep?</li><li>Who else touches this data, and can they get in between?</li><li>Who wakes the sleeper, and what does it check then?</li></ul>'
+};
+
+/* ---------- your turn: the exercise, with hints ---------- */
+const TASKS = [
+  { name: '1 handler', sig: 'static irqreturn_t\npbutton_hardirq(int irq,\n    void *data)', what: 'The hard handler. Note the time of this edge, count the edge, and let the thread run next.',
+    pic: fit(trio(['Program', 'asleep', 'sleep'], ['Driver', 'edges, edge_ns', 'k'], ['Button', 'an edge!', 'w'], '', '←') + lanes({ rows: [{ name: 'handler', kind: 'write', run: [[1, 2, 'you']] }, { name: 'thread', run: [[8, 9]], blocked: [[2, 8, 'msleep']] }], to: 10, h: 38 })),
+    nudge: 'Two fields under one lock. Which lock variant fits a hard handler? “Break it” has the answer, under “Interrupts on”. For the time, look for a ktime_get_… function that returns nanoseconds.',
+    steps: ['data is your struct: struct pbutton *pb = data;', 'Take the time first: u64 now = ktime_get_ns();', 'Under pb->lock, count the edge in pb->edges and store the time in pb->edge_ns. Interrupts are already off here: which spin_lock is that?', 'Return IRQ_WAKE_THREAD. It’s already there. What would happen with IRQ_HANDLED?'] },
+  { name: '2 thread', sig: 'static irqreturn_t\npbutton_thread(int irq,\n    void *data)', what: 'Wait until the contacts are still. Then decide: a bounce, a release or a press? Put a press in the queue, and wake the readers.',
+    pic: fit(lanes({ rows: [{ name: 'button', kind: 'write', run: highs(edges(10, 1000), 30) }, { name: 'handler', kind: 'write', run: [[0, .6]] }, { name: 'thread', blocked: [[.6, 20, 'msleep']], run: [[20, 24, 'look']] }], to: 30, ticks: [[0, '0'], [10, '10'], [20, '20 ms']], h: 38 })),
+    nudge: 'After the sleep there’s one level to read, and one remembered level to compare it with. Only one of the combinations is a press. Then make two lists: what touches shared fields (under the lock), and what is slow or wakes others (after it).',
+    steps: ['Sleep for READ_ONCE(pb->debounce_ms) ms with msleep(). Skip it if that’s 0.', 'level = gpiod_get_value_cansleep(pb->button). If it’s below 0, or the same as pb->stable, it was a bounce: return IRQ_HANDLED.', 'Otherwise store it in pb->stable. If level is 0, it’s a release: return.', 'It’s a press. Under pb->lock (interrupts are on in a thread, and the hard handler takes this lock too: which variant?), add 1 to presses and fill a struct pbutton_event: timestamp_ns from pb->edge_ns, count from presses.', 'Still under the lock: kfifo_put(&pb->events, ev). It returns 0 when the queue is full. Then count pb->lost.', 'After the unlock: wake_up_interruptible(&pb->wq), then dev_info() with “press N”. Printing is slow, so not under the lock.'] },
+  { name: '3 read', sig: 'static ssize_t pbutton_read(\n    struct file *file,\n    char __user *buf,\n    size_t count, …', what: 'Give the program one or more whole events. If there are none, sleep until there are, or return -EAGAIN if the file is O_NONBLOCK.',
+    pic: fit(trio(['Program', 'read()', 'r'], ['Driver', '2 events', 'k'], ['Button', 'quiet'], '←') + cells({ cells: ['#7', '#8', '', '', '', '', '', ''] })),
+    nudge: 'Take the events into a local array under the lock, and copy them to the program after it. Then think of two programs that wait for one press: both wake up. What does the slower one find? In the example it just printed 0. Look up kfifo_out(), wait_event_interruptible() and kfifo_is_empty_spinlocked().',
+    steps: ['struct pbutton *pb = file_to_pbutton(file); and an array struct pbutton_event ev[PBUTTON_READ_MAX].', 'If count is smaller than one event, return -EINVAL. max is the smaller of count / sizeof(ev[0]) and PBUTTON_READ_MAX.', 'Now a loop. Under pb->lock: n = kfifo_out(&pb->events, ev, max). If n is above 0, leave the loop.', 'If O_NONBLOCK is set in file->f_flags, return -EAGAIN.', 'Otherwise wait_event_interruptible(pb->wq, …) until the queue isn’t empty: !kfifo_is_empty_spinlocked(&pb->events, &pb->lock). If it doesn’t return 0, a signal came: return -ERESTARTSYS. Then the loop starts again. Why a loop, and not one wait and one kfifo_out()?', 'After the loop, with the lock free: copy_to_user(buf, ev, n * sizeof(ev[0])). If that isn’t 0, return -EFAULT. Otherwise return the number of bytes.'] },
+  { name: '4 poll', sig: 'static __poll_t pbutton_poll(\n    struct file *file,\n    poll_table *wait)', what: 'Say which wait queue to watch, and whether an event is ready now. This function never sleeps.',
+    pic: fit(pollLanes(1, 2) + out('poll() returns 1 after 1 s')),
+    nudge: 'Two calls: one registers the wait queue, and one checks the queue of events. Without the first one, when would poll() in the program wake up? The README section “poll()” shows what each return value causes.',
+    steps: ['poll_wait(file, &pb->wq, wait). It doesn’t sleep.', 'If the queue isn’t empty, return EPOLLIN | EPOLLRDNORM.', 'Otherwise return 0.'] },
+  { name: '5 ioctl', sig: 'static long pbutton_ioctl(\n    struct file *file,\n    unsigned int cmd, …', what: 'Four commands: get the counters, reset them, set the debounce time and get it. arg is a pointer in the program.',
+    pic: fit(table('command', [['GET_COUNT', 'program ← driver'], ['RESET', 'no data'], ['SET_DEBOUNCE', 'program → driver'], ['GET_DEBOUNCE', 'program ← driver'], ['anything else', '-ENOTTY']])),
+    nudge: 'One switch. For each command ask two things: which way does the data go (_IOR or _IOW), and does it touch fields that the lock protects? For the counters, make a copy under the lock and send it out afterwards.',
+    steps: ['switch (cmd), with the commands from pbutton.h. void __user *uarg = (void __user *)arg;', 'PBUTTON_IOC_GET_COUNT: copy presses, edges and lost into a struct pbutton_count under the lock. Unlock, then copy_to_user().', 'PBUTTON_IOC_RESET: under the lock, set the three counters to 0 and call kfifo_reset(&pb->events).', 'PBUTTON_IOC_SET_DEBOUNCE: copy_from_user() into a u32. More than PBUTTON_DEBOUNCE_MAX_MS: return -EINVAL. Otherwise store it with WRITE_ONCE().', 'PBUTTON_IOC_GET_DEBOUNCE: READ_ONCE(), then copy_to_user().', 'If a copy function doesn’t return 0, return -EFAULT. Leave the default as it is: -ENOTTY.'] }
+];
+
+/* Keep pb->lock in one piece at the end of a line. */
+const whole = x => x.replaceAll('->', '-\u2060>').replaceAll('-E', '-\u2060E').replaceAll('(&', '(\u200b&');
+for (const k of TASKS) { k.nudge = whole(k.nudge); k.steps = k.steps.map(whole); }
+
+Kit.lesson({ parts: [
+  { id: 'see-it', name: 'See it', steps: [
+    { id: 'one', name: 'Event', ...one }, { id: 'halves', name: 'Halves', ...halves }, { id: 'queue', name: 'Queue', ...queue }, { id: 'poll', name: 'poll', ...poll }, { id: 'ioctl', name: 'ioctl', ...ioctl }
+  ] },
+
+  Kit.code({ lines: SRC, steps: STEPS, means, pic: codePic, big: 'Next call',
+    intro: 'A complete driver: /dev/drip tells you when a drop has fallen. A kernel timer plays the tap. Run it, or tap any line to see what it means.',
+    low: `<section><h2>What’s real here?</h2><p>The timer’s interrupt is a real interrupt, so the handler has the same rules as one for a button. The example needs no wires and no device tree node.</p><p>The order of the lines and the output were recorded on an <b>emulated ARM board</b> with Linux 6.12 (QEMU), not on the MicroZed itself. All the commands ran in one script. If you type them, more drops fall before you read, so your numbers will be higher.</p><p>With two cores, the woken program can already run on the other core while the handler finishes. The page shows one after the other.</p></section>
+<section><h2>Run it on the board</h2><p>It’s <code>example/example.c</code> in <code>linux/06-irq-poll-ioctl</code>.</p><h2>On the laptop</h2>${sh(['cd ~/microzed-linux/practice', 'cd linux/06-irq-poll-ioctl', 'make push-example'])}<h2>On the board</h2>${sh(['insmod /root/ex06/example/example.ko', 'cat /dev/drip'])}<p>You get a line every second. Stop it with Ctrl-C, then:</p>${sh(['rmmod example'])}</section>
+<section><h2>Then try this</h2>
+<details><summary>Change both 1000s to 100. What does head print, 3 seconds after loading?</summary><p>About 30. In the emulator it was exactly 30. The program gets one number, however many drops there were.</p></details>
+<details><summary>Run cat /dev/drip in two windows. What can happen?</summary><p>Every drop wakes both programs. The faster one takes the 1. The other one may find 0, and prints that. It’s harmless here. In the exercise it isn’t: a press that isn’t there would be wrong.</p></details>
+<details><summary>What does dd if=/dev/drip bs=4 count=1 say?</summary><p>“Invalid argument”. 4 bytes are less than the 16 that drip_read asks for, so it returns -EINVAL before it waits.</p></details>
+<details><summary>What if you forget hrtimer_cancel? (Think only: it crashes the board.)</summary><p>After rmmod the timer is still in the kernel’s list, but its memory is gone. In the emulator: “Unable to handle kernel paging request”.</p></details></section>` }),
+
+  { id: 'break-it', name: 'Break it', steps: [{ id: 'sleepy', name: 'Sleeping', ...sleepy }, { id: 'plain', name: 'Interrupts on', ...plain }, { id: 'nowake', name: 'No wake-up', ...nowake }] },
+
+  { id: 'at-work', name: 'At work', ...work },
+
+  { id: 'your-turn', name: 'Your turn', steps: [
+    Kit.quiz(quiz),
+    Kit.write({ tasks: TASKS, run: [['On the laptop', ['cd ~/microzed-linux/practice', 'cd linux/06-irq-poll-ioctl', 'make push']], ['On the board', ['sh /root/ex06/test.sh']]],
+      intro: 'Write your code in <code>pbutton.c</code>, TODO 1 to 5. The button’s device tree node must be on the board first: the README shows how. It compiles from the start, so push and test after each part.',
+      first: 'Try each part on your own first, for 15 to 20 minutes. Then open the hint. The steps are nearly the answer.',
+      after: 'When all checks pass, compare your code with the model solution, on the laptop: <code>diff -u pbutton.c solution/pbutton.c</code>',
+      low: `<section><h2>What’s different from the example</h2><ul><li>A <b>button</b> instead of a timer, so it bounces. The work is split: hard handler, then thread.</li><li>A <b>queue</b> of events instead of a counter. Each event has its own time and number.</li><li><code>read()</code> gives <b>16-byte records</b>, not text, and it can return several at once.</li><li>Everything lives in one <b>struct pbutton</b>. The functions get a pointer to it, called <code>pb</code>.</li></ul></section>
+<section><h2>New words</h2><ul><li><code>u32</code>, <code>u64</code>: the kernel’s names for unsigned numbers of 32 and 64 bits.</li><li><code>READ_ONCE</code>, <code>WRITE_ONCE</code>: read or write a variable exactly once, in one piece. Enough for one 32-bit number that stands alone, without a lock.</li><li><code>O_NONBLOCK</code>: the program opened the file with “never let me sleep”.</li><li><code>kfifo_out</code>: takes up to max events out, and returns how many it got.</li></ul><h2>Which check belongs to what?</h2><p><code>pbtest selftest</code> needs no button. It covers parts 3 and 5. Parts 1, 2 and 4 show when you press PB1.</p></section>` })
+  ] }
+] });
+}
+</script>
+</body>
+</html>

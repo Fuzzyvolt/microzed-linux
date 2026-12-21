@@ -1,12 +1,16 @@
 # 06: Button interrupt, event queue, blocking read, poll and ioctl
 
+**Start here:** [`visual/driver-irq.html`](../../visual/driver-irq.html). One page with the picture, an example driver explained line by line, practice questions, and hints for writing it yourself. Open it in a browser, on the laptop or the phone.
+
 A platform driver `pbutton` for button PB1. The interrupt has two halves: a hard handler that takes the time, and a thread that debounces. Each press goes into a small queue (`kfifo`). User space gets the presses from `/dev/pbutton`: a `read()` that sleeps until a press comes, `poll()` with a timeout, and `ioctl()` commands for the counters and the debounce time.
 
 This is your `myled_irq` `/dev/mybutton`, rebuilt step by step, with three new things: a hard handler next to the thread, a spinlock instead of 04's mutex, and ioctl.
 
 Compiled, and run in an emulator, not on the board. What was checked (in the session that wrote it, no board, no Buildroot tree):
-- Starter and solution build with no warnings (`W=1`, `-Werror`, and `sparse`) against Linux 6.8 for 32-bit ARM (`multi_v7_defconfig`, which includes the Zynq), and against the x86-64 headers of 6.8 and 6.17. 6.12 itself (the board's linux-xlnx) was not available; the APIs used are the same in 6.8 and 6.17 (see "Version notes").
-- Both were **run** in QEMU (x86-64, 2 CPUs, Linux 6.8 with lockdep and `CONFIG_DEBUG_ATOMIC_SLEEP`), with a simulated GPIO line (`gpio-sim`) as the button and `driver_override` instead of a device tree node. Solution: the 10 selftest checks pass, presses, bounce, a full queue (`lost 4` after 20 presses), two readers and `od` of one event behave as described below, no lockdep or "sleeping in atomic" warnings. Starter: exactly the 8 selftest failures listed under "Expected output".
+- Starter and solution build with no warnings (`W=1`, `-Werror`, and `sparse`) against Linux 6.8 for 32-bit ARM (`multi_v7_defconfig`, which includes the Zynq), and against the x86-64 headers of 6.8 and 6.17. The APIs used are the same in 6.8 and 6.17 (see "Version notes").
+- Starter and solution were **run** in QEMU (x86-64, 2 CPUs, Linux 6.8 with lockdep and `CONFIG_DEBUG_ATOMIC_SLEEP`), with a simulated GPIO line (`gpio-sim`) as the button and `driver_override` instead of a device tree node. Solution: the 10 selftest checks pass, presses, bounce, a full queue (`lost 4` after 20 presses), two readers and `od` of one event behave as described below, no lockdep or "sleeping in atomic" warnings. Starter: exactly the 8 selftest failures listed under "Expected output".
+- Later, starter and solution were also built and **run** for 32-bit ARM with Linux 6.12.70 (kernel.org, not the board's linux-xlnx) in QEMU (2 CPUs, lockdep and `CONFIG_DEBUG_ATOMIC_SLEEP`), with a real device tree node and `gpio-sim` as the button. Solution: the 10 selftest checks pass, 3 of 3 presses arrive, no lockdep warning. Starter: the same 8 selftest failures.
+- `example/example.c` was built (no warnings with `W=1`) and run on the same emulated ARM board, not on the MicroZed.
 - `pbtest.c` builds with no warnings (gcc `-Wall -Wextra`, laptop and ARM). `test.sh` and `add-button-node.sh` pass `sh -n` and shellcheck. `add-button-node.sh` was run on a `zynq-microzed.dtb` built from the 6.8 sources (no phandle on gpio0, so the script added one), not on your `system.dtb`.
 - Not tested: the real Zynq GPIO interrupt, real contact bounce, `test.sh` on the board, the `/proc/interrupts` line format. The first `make push` and `test.sh` on the board are the real test.
 
@@ -148,7 +152,7 @@ Probe, remove, open, the struct and the file_operations table are given. `pbtest
 
 Model solution: `solution/pbutton.c` (with its own `solution/Makefile`).
 
-Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
+Stuck? The page has a hint for each part, then the steps: "Your turn", then "Write it".
 
 ## Put the node on the board
 

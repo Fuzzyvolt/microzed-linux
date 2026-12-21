@@ -25,7 +25,7 @@
  *
  * myled_irq owns line 51 at boot. Stop it first: /etc/init.d/S30myled stop
  *
- * Stuck? HINTS.md: a nudge for each part, then the steps.
+ * Stuck? Hints for each part: practice/visual/driver-irq.html, "Your turn".
  */
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
