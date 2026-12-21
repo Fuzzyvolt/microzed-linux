@@ -2,7 +2,7 @@
  * Kata 07 - non-blocking state machine. Your code goes here.
  * Read sample_cycle.h (the diagram and the output table) and README.md.
  *
- * Stuck? HINTS.md: a nudge for each part, then the steps.
+ * Stuck? Hints for each function: practice/visual/state-machine.html, "Your turn".
  */
 #include "fake_hal.h"
 #include "sample_cycle.h"

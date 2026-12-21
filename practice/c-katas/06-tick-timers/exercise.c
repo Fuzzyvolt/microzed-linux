@@ -3,7 +3,7 @@
  * Read timers.h (the wrap rule and the two timing pictures) and README.md.
  * The only clock you may use is HAL_GetTick().
  *
- * Stuck? HINTS.md: a nudge for each part, then the steps.
+ * Stuck? Hints for each function: practice/visual/tick-timers.html, "Your turn".
  */
 #include "fake_hal.h"
 #include "timers.h"

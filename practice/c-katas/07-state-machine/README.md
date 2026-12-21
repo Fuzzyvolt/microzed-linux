@@ -1,6 +1,6 @@
 # Kata 07: non-blocking state machine
 
-**New to this topic?** Start with [`LESSON.md`](LESSON.md): a worked example you can run and change, then come back here.
+**Start here:** [`visual/state-machine.html`](../../visual/state-machine.html). One page with the picture, the example program explained line by line, practice questions, and hints for writing it yourself. Open it in a browser, on the laptop or the phone.
 
 This is a gas sampling cycle, the kind a DGA monitor runs: purge the line with the pump, then open the valve and wait for the sensor, with a timeout that leads to a fault. The code must never block. `sm_step()` is called again and again from the main loop (or a FreeRTOS task). It looks at the inputs and the clock, makes at most one transition, sets the outputs and returns.
 
@@ -14,7 +14,7 @@ The diagram, the transition table and the output table are in `sample_cycle.h`. 
 ## What to write
 In `exercise.c`: `enter_state` and `time_in_state` (helpers), then `sm_init` and `sm_step`. How you split up `sm_step` is your choice: aim for short functions.
 
-Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
+Stuck? The page has a hint for each function, then the steps: "Your turn", then "Write it".
 
 ## Run
 ```bash

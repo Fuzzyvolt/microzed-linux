@@ -81,7 +81,7 @@ const Kit = (() => {
   }
 
   /* A listing. now: the line that just ran. gone: lines that were deleted. */
-  const prog = (lines, now = -1, gone = []) => `<pre class="prog">${lines.map((l, i) => `<span class="${i === now ? 'now' : gone.includes(i) ? 'gone' : ''}">${colour(l) || ' '}</span>`).join('')}</pre>`;
+  const prog = (lines, now = -1, gone = []) => `<pre class="prog">${lines.map((l, i) => `<span class="${i === now ? 'now' : gone.includes(i) ? 'gone' : ''}">${gone.includes(i) ? l.match(/^ */)[0] + `<i class="cut">${colour(l.trimStart())}</i>` : colour(l) || ' '}</span>`).join('')}</pre>`;
 
   /* Variables and their values. list: [[name, value, changed]] */
   const vars = (title, list) => `<div class="vars"><b>${esc(title)}</b>${list.map(([n, v, c]) => `<span class="${c ? 'new' : ''}"><span>${esc(n)}</span><span>${esc(v)}</span></span>`).join('')}</div>`;

@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>State machine playground</title>
+<meta name="claude:search" content="An interactive lesson on non-blocking state machines in embedded C, using a pedestrian crossing: states, events, time in a state, a switch, and a step function that the main loop calls again and again. You press the button and run steps on a state diagram, run a complete C program line by line with an explanation of each line, break it on purpose, control a lift door, answer practice questions and get hints for writing it yourself. Dark grey page with rounded boxes joined by arrows, the active state solid.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Mono:wght@500;700&family=Red+Hat+Text:wght@400;600&display=swap">
+<link rel="stylesheet" href="kit.css">
+</head>
+<body>
+<header class="in"><h1>State machine</h1><p>Goes with C kata 07</p></header>
+<nav class="in" id="nav" aria-label="Parts of the lesson"></nav>
+<main class="in" id="main"></main>
+<script src="kit.js"></script>
+<script>
+{
+const { prog, vars: table, btn, row, slider, esc, rnd } = Kit;
+const GO = 0, STOP = 1, WALK = 2, OTHER = 3, NAMES = ['CARS_GO', 'CARS_STOP', 'WALK'], NEEDS = [0, 5000, 3000];
+const sec = ms => ms / 1000 + ' s';
+
+/* ---------- the diagram ---------- */
+/* nodes: [name, x, y]. edges: {d: path, x, y, t: label, ev: it's an event (coral), down: the event is there now}.
+   st: active state. hot: the arrow just taken. bad: a state that is wrong. mid, sub: text in the middle. */
+function chart({ nodes, edges, view, h = 280, w = 104, bh = 48, st = -1, hot = -1, bad = -1, mid = '', sub = '', midAt = [0, 0], tap = false, name = 'State diagram' }) {
+  const head = (id, c) => `<marker id="${id}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="13" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10Z" fill="var(--${c})"/></marker>`;
+  return `<svg viewBox="${view}" style="height:${h}px;min-height:0" text-anchor="middle" dominant-baseline="central" role="group" aria-label="${name}${st >= 0 && nodes[st] ? ', ' + nodes[st][0] + ' is active' : ''}"><defs>${head('tip', 'mute')}${head('tiphot', 'read')}<pattern id="stripes" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="9" height="9" fill="var(--cell)"/><rect width="3" height="9" fill="var(--rule)"/></pattern></defs>`
+    + edges.map((e, i) => {
+      const size = e.t.length * 8.2 + 12, on = i === hot;
+      return `<path d="${e.d}" stroke="var(--${on ? 'read' : 'mute'})" stroke-width="${on ? 5 : 2.5}" fill="none" marker-end="url(#${on ? 'tiphot' : 'tip'})"/>`
+        + (e.down ? `<rect x="${e.x - size / 2}" y="${e.y - 11}" width="${size}" height="22" rx="6" fill="var(--write)"/>` : '')
+        + `<text x="${e.x}" y="${e.y}" font-size="13.5" font-weight="700" fill="var(--${e.down ? 'onmark' : e.ev ? 'write' : 'ink'})">${esc(e.t)}</text>`;
+    }).join('')
+    + nodes.map(([t, x, y], i) => {
+      const on = i === st, no = i === bad;
+      return `<g ${tap ? `data-tap="${i}" role="button" tabindex="0" aria-label="${t}"` : ''}><path d="M${x - w / 2 + 16} ${y - bh / 2}h${w - 32}a16 16 0 0 1 16 16v${bh - 32}a16 16 0 0 1 -16 16h${32 - w}a16 16 0 0 1 -16 -16v${32 - bh}a16 16 0 0 1 16 -16Z" fill="${no ? 'url(#stripes)' : on ? 'var(--ink)' : 'var(--cell)'}" stroke="var(--${on || no ? 'ink' : 'rule'})" stroke-width="2.5"/>`
+        + `<text x="${x}" y="${y}" font-size="14.5" font-weight="700" fill="var(--${on && !no ? 'bg' : 'ink'})">${t}</text></g>`;
+    }).join('')
+    + `<text x="${midAt[0]}" y="${midAt[1]}" font-size="25" font-weight="700" fill="var(--ink)">${esc(mid)}</text><text x="${midAt[0]}" y="${midAt[1] + 24}" font-size="12.5" fill="var(--mute)">${esc(sub)}</text></svg>`;
+}
+const crossing = o => chart({ view: '-160 -132 320 264', midAt: [0, 2], name: 'The crossing', ...o,
+  nodes: [[NAMES[0], 0, -100], [NAMES[1], 104, 84], [NAMES[2], -104, 84]],
+  edges: [{ d: 'M38-74L91 53', x: 110, y: -22, t: 'button', ev: true, down: o.button }, { d: 'M50 84H-45', x: 0, y: 106, t: '5 s' }, { d: 'M-92 58L-41-69', x: -96, y: -22, t: '3 s' }] });
+
+/* ---------- the whole example, line by line ---------- */
+/* Exactly example.c in c-katas/07-state-machine. Change both together. */
+const SRC = String.raw`#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+
+#define STOP_MS 5000u
+#define WALK_MS 3000u
+
+typedef enum {
+    CARS_GO, CARS_STOP, WALK
+} state_t;
+
+typedef struct {
+    state_t state;
+    uint32_t since;
+    bool sign;
+} crossing_t;
+
+void step(crossing_t *c,
+          bool button, uint32_t now)
+{
+    uint32_t time = now - c->since;
+
+    switch (c->state) {
+    case CARS_GO:
+        if (button) {
+            c->state = CARS_STOP;
+            c->since = now;
+        }
+        break;
+    case CARS_STOP:
+        if (time >= STOP_MS) {
+            c->state = WALK;
+            c->since = now;
+        }
+        break;
+    case WALK:
+        if (time >= WALK_MS) {
+            c->state = CARS_GO;
+            c->since = now;
+        }
+        break;
+    default:
+        c->state = CARS_STOP;
+        c->since = now;
+        break;
+    }
+    c->sign = (c->state == WALK);
+}
+
+int main(void)
+{
+    crossing_t road = {0};
+
+    step(&road, true, 2000);
+    step(&road, true, 4000);
+    step(&road, false, 7000);
+    step(&road, false, 9000);
+    printf("sign %d\n", road.sign);
+    step(&road, false, 10000);
+    return 0;
+}`.split('\n');
+const at = (text, from = 0) => SRC.findIndex((l, i) => i >= from && l.includes(text));
+const CASE = [at('case CARS_GO:'), at('case CARS_STOP:'), at('case WALK:'), at('default:')];
+const IF = CASE.map((c, i) => i < 3 ? c + 1 : -1), SET = CASE.map((c, i) => i < 3 ? c + 2 : c + 1), SINCE = SET.map(l => l + 1);
+const BRK = CASE.map(c => at('break;', c)), SIGN = at('c->sign ='), STEP0 = at('void step');
+const STEP = SRC.slice(STEP0, at('int main') - 1);
+const MEANS = {
+  '#include <stdbool.h>': 'Gives you bool, with the values true and false.',
+  '#include <stdint.h>': 'Gives you number types with a fixed size, such as uint32_t.',
+  '#include <stdio.h>': 'Gives you printf, to print text.',
+  '#define STOP_MS 5000u': 'How long the cars get to stop, in milliseconds. 5000 ms is 5 s. The u means unsigned: never negative.',
+  '#define WALK_MS 3000u': 'How long people get to walk: 3 s.',
+  'typedef enum {': 'An enum gives names to numbers. typedef gives the whole list a short name, state_t, on its last line.',
+  'CARS_GO, CARS_STOP, WALK': 'The three states. C numbers them for you: CARS_GO is 0, CARS_STOP is 1, WALK is 2.',
+  '} state_t;': 'The name of the new type. A state_t variable holds one of the three names.',
+  'typedef struct {': 'A struct groups variables that belong together. Here: everything the crossing has to remember.',
+  'state_t state;': 'The state variable: which state we’re in now. The whole machine turns around this one variable.',
+  'uint32_t since;': 'The time at which this state began, in ms. uint32_t is an unsigned number of 32 bits.',
+  'bool sign;': 'The walk sign: true is on, false is off.',
+  '} crossing_t;': 'The name of the new type. From here on, you can make variables of it.',
+  'void step(crossing_t *c,': 'crossing_t *c: c is a pointer, the address of a crossing. With it, step can change the real one.',
+  'bool button, uint32_t now)': 'What step may look at: is the button down, and what time is it? now is in ms.',
+  'uint32_t time = now - c->since;': 'How long we’ve been in this state: the time now, minus the time it began. c->since is the field since of the struct c points to.',
+  'switch (c->state) {': 'Looks at the state and jumps to the case with that name. The other cases are skipped.',
+  'case CARS_GO:': 'The program lands here when the state is CARS_GO. Only this case looks at the button.',
+  'if (button) {': 'The arrow out of CARS_GO: is the button down?',
+  'case CARS_STOP:': 'The program lands here when the state is CARS_STOP. This case looks only at the time.',
+  'if (time >= STOP_MS) {': 'The arrow out of CARS_STOP. >= means “at least”: at exactly 5000 it’s true.',
+  'case WALK:': 'The program lands here when the state is WALK.',
+  'if (time >= WALK_MS) {': 'The arrow out of WALK: have people had at least 3000 ms?',
+  'default:': 'Any other value. That should never happen, but memory can get damaged. Then the safe choice is to stop the cars.',
+  'c->state = CARS_STOP;': 'Changes the state. The next step will land in case CARS_STOP.',
+  'c->state = WALK;': 'Changes the state. The next step will land in case WALK.',
+  'c->state = CARS_GO;': 'Changes the state. The next step will land in case CARS_GO.',
+  'c->since = now;': 'Writes down when the new state began. It always goes together with changing the state.',
+  'break;': 'Leaves the switch. Without it, the program runs on into the next case.',
+  'c->sign = (c->state == WALK);': 'Two equals signs compare, and the answer is true or false. So the sign is on in WALK, and off in every other state.',
+  'int main(void)': 'The program starts here.',
+  'crossing_t road = {0};': 'Makes one crossing, called road, with 0 in every field. 0 is CARS_GO, and false for the sign.',
+  'step(&road, true, 2000);': 'One step, at 2000 ms, with the button down. & means “the address of”, so step can change road itself.',
+  'step(&road, true, 4000);': 'One step, at 4000 ms, with the button down again.',
+  'step(&road, false, 7000);': 'One step, at 7000 ms. The button is up.',
+  'step(&road, false, 9000);': 'One step, at 9000 ms. The button is up.',
+  'printf("sign %d\\n", road.sign);': 'Prints text. %d is replaced by road.sign: 1 for true, 0 for false. \\n starts a new line.',
+  'step(&road, false, 10000);': 'One step, at 10000 ms. The button is up.',
+  'return 0;': 'Tells the computer that all went well. On a microcontroller, main never returns: it calls step for ever.'
+};
+const means = i => MEANS[SRC[i].trim()] || '';
+
+/* Runs the program once and writes down every line. */
+const STEPS = (() => {
+  const out = [], MAIN = at('int main'), road = { state: GO, since: 0, sign: false }; let fn = null;
+  const rec = (ln, say, chg = [], hot = -1) => out.push({ ln, say, main: !fn, chg, hot, road: { ...road }, fn: fn && { ...fn } });
+  rec(at('crossing_t road', MAIN), 'One crossing. Every field is 0, so the state is CARS_GO and the sign is off.');
+  const CALLS = [[true, 2000, 'It’s 2 s, and someone presses the button.'], [true, 4000, 'It’s 4 s, and someone presses the button again.'], [false, 7000, 'It’s 7 s. Nobody touches the button.'], [false, 9000, 'It’s 9 s. Two seconds have passed since the last call.'], [false, 10000, 'It’s 10 s, one second later.']];
+  for (const [button, now, say] of CALLS) {
+    fn = null;
+    if (now === 10000) rec(at('printf', MAIN), 'sign is true, so this prints “sign 1”. People are walking.');
+    rec(at(`${button}, ${now})`, MAIN), say);
+    fn = { button, now };
+    fn.time = now - road.since; rec(at('uint32_t time ='), `${now} - ${road.since} is ${fn.time}: we’ve been in ${NAMES[road.state]} for ${sec(fn.time)}.`, ['time']);
+    const st = road.state; rec(at('switch ('), `The state is ${NAMES[st]}, so jump to that case.`);
+    const yes = st === GO ? button : fn.time >= NEEDS[st];
+    rec(IF[st], st === GO ? 'Is the button down? Yes, so take the arrow.' : yes ? `Is ${fn.time} at least ${NEEDS[st]}? Yes, so take the arrow.`
+      : `Is ${fn.time} at least ${NEEDS[st]}? No, so stay.` + (button ? ' This case doesn’t even look at the button.' : ''));
+    if (yes) {
+      road.state = (st + 1) % 3; rec(SET[st], `The state is now ${NAMES[road.state]}.`, ['state'], st);
+      road.since = now; rec(SINCE[st], `${NAMES[road.state]} begins now, so since becomes ${now}.`, ['since'], st);
+    }
+    rec(BRK[st], 'Leave the switch.', [], yes ? st : -1);
+    const was = road.sign; road.sign = road.state === WALK;
+    rec(SIGN, `The state is ${NAMES[road.state]}, so the sign is ${road.sign ? 'on' : 'off'}. step is done: back to main.`, was === road.sign ? [] : ['sign'], yes ? st : -1);
+  }
+  fn = null; rec(at('return 0', MAIN), 'The end. The cars go again, 8 s after the first press.');
+  return out;
+})();
+function codePic(p, start) {
+  const c = n => !start && p.chg.includes(n), r = p.road;
+  return `<div style="width:100%;min-height:211px">` + chart({ view: '-160 -50 320 112', h: 114, w: 84, bh: 38, name: 'The crossing', st: start ? -1 : r.state, hot: start ? -1 : p.hot,
+    nodes: [[NAMES[0], -117, 0], [NAMES[1], 0, 0], [NAMES[2], 117, 0]],
+    edges: [{ d: 'M-73 0H-47', x: -58, y: -36, t: 'button', ev: true, down: !start && p.fn?.button }, { d: 'M44 0H70', x: 58, y: -36, t: '5 s' }, { d: 'M117 21V38H-117V26', x: 0, y: 52, t: '3 s' }] })
+    + (start ? '' : `<div class="split" style="min-height:0">${table('road', [['state', NAMES[r.state], c('state')], ['since', r.since, c('since')], ['sign', r.sign, c('sign')]])}`
+      + (p.fn ? table('step', [['button', p.fn.button], ['now', p.fn.now], ['time', p.fn.time, c('time')]]) : '') + '</div>') + '</div>';
+}
+
+/* ---------- one step of the crossing, with or without a bug ---------- */
+/* noBreak: the case whose break is deleted. noSince: the case whose "since = now" is deleted.
+   Returns what happened: taken (the ifs that were true) and seen (the cases that ran). */
+function run(s, noBreak = -1, noSince = -1) {
+  const time = s.now - s.since, down = s.button, taken = [], seen = [], from = s.st, stayed = s.now - s.began;
+  for (let i = s.st; ; i++) {
+    seen.push(i);
+    if ([down, time >= 5000, time >= 3000, true][i]) { s.st = [STOP, WALK, GO, STOP][i]; if (i !== noSince) s.since = s.now; taken.push(i); }
+    if (i !== noBreak || i === OTHER) break;
+  }
+  if (taken.length) s.began = s.now;
+  s.button = false; s.hot = taken.length === 1 && taken[0] === from ? from : -1;
+  return { time, down, taken, seen, from, stayed };
+}
+const later = s => { s.now += 1000; };
+/* What a correct step says. */
+function normal(s, r) {
+  const t = r.time / 1000;
+  if (r.from === GO) return r.down ? `At ${sec(s.now)}, step sees the button. The state is now CARS_STOP, and its time starts at 0.` : `At ${sec(s.now)}, step looks at the button. It’s up, so nothing changes.`;
+  if (r.taken.length) return r.from === STOP ? `${t} s have passed, and that’s enough. The state is now WALK: the walk sign goes on.` : `${t} s have passed. The state is CARS_GO again, and the cars get green.`;
+  return `${t} s in ${NAMES[r.from]}. That isn’t ${NEEDS[r.from] / 1000} s yet, so step returns.` + (r.down ? ' It doesn’t look at the button here.' : '');
+}
+const ranLine = r => r.taken.length ? SET[r.taken.at(-1)] : IF[r.seen.at(-1)];
+const pressed = s => { s.button = true; s.hot = -1; s.line = 'button = true;'; s.say = 'The button is down, but nothing has changed yet. The next step will look at it.'; };
+const machine = (now, say, more) => ({ st: GO, now, since: 0, began: 0, button: false, hot: -1, last: -1, line: 'case CARS_GO:', say, ...more });
+/* Steps until the state changes, at most 10. */
+const untilNew = (s, one) => { const st = s.st; let k = 0; do { one(s); k++; } while (s.st === st && k < 10); return s.st !== st; };
+const stepButtons = s => row(btn('press', 'Press the button', 'w', { off: s.button }), btn('one', 'One step', 'r')) + row(btn('until', 'Until it changes'), btn('reset', 'Start again'));
+
+const cutButtons = s => `<div class="nums" style="grid-template-columns:7fr 9fr 6fr;gap:8px">${NAMES.map((n, i) => btn('cut', n, '', { v: i, pressed: s.cut === i })).join('')}</div>`;
+
+/* ---------- see it ---------- */
+const good = s => { later(s); const r = run(s); s.say = normal(s, r); s.last = ranLine(r); s.line = SRC[s.last].trim(); };
+const lights = s => `<div class="vars" style="max-width:340px"><b>What each state switches on</b>${[['CARS_GO', 'cars green'], ['CARS_STOP', 'cars red'], ['WALK', 'cars red, sign on']].map(([n, l], i) => `<span ${i === s.st ? 'style="background:var(--ink);color:var(--bg)"' : ''}><span>${n}</span><span>${l}</span></span>`).join('')}</div>`;
+
+/* A message arrives while the program waits. m: when, in half seconds past a whole second. */
+function lanes(m) {
+  const X = t => 16 + t * 36, tag = (x, y, t, c) => `<rect x="${x - 19}" y="${y - 10}" width="38" height="20" rx="6" fill="var(--${c})"/><text x="${x}" y="${y}" font-size="13" font-weight="700" fill="var(--onmark)">${t}</text>`;
+  const up = (x, y, c) => `<path d="M${x} ${y}L${x + 6} ${y + 8}H${x - 6}Z" fill="var(--${c})"/>`, down = (x, y, c) => `<path d="M${x} ${y}L${x + 6} ${y - 8}H${x - 6}Z" fill="var(--${c})"/>`;
+  const box = (a, b, t) => `<rect x="${X(a) + 2}" y="46" width="${(b - a) * 36 - 4}" height="34" rx="6" fill="var(--cell)" stroke="var(--rule)" stroke-width="2"/><text x="${X((a + b) / 2)}" y="63" font-size="13" fill="var(--ink)">${t}</text>`;
+  const lane = (y, title, body, read) => `<g transform="translate(0 ${y})"><text x="16" y="1" font-size="14" font-weight="700" text-anchor="start" fill="var(--ink)">${title}</text>${body}${tag(X(m), 27, 'msg', 'write')}${down(X(m), 44, 'write')}${up(X(read), 82, 'read')}${tag(Math.min(X(read), 299), 100, 'read', 'read')}</g>`;
+  const steps = Array.from({ length: 32 }, (_, i) => `<rect x="${X(i / 4) + 1.5}" y="46" width="6" height="34" rx="2" fill="var(--read)"/>`).join('');
+  return `<svg viewBox="0 -4 320 254" text-anchor="middle" dominant-baseline="central" role="img" aria-label="A message at ${m} s. With delay it is read at ${m < 5 ? 5 : 8} s, with step at once.">${lane(6, 'waiting with delay()', box(0, 5, 'delay(5000)') + box(5, 8, 'delay(3000)'), m < 5 ? 5 : 8)}${lane(134, 'calling step() again and again', steps, m)}</svg>`;
+}
+
+/* ---------- break it ---------- */
+const gone = (s, ln) => `<section><h2>The code</h2>${prog(STEP, s.last < 0 ? -1 : s.last - STEP0, [ln - STEP0])}</section>`;
+function noBreak(s) {
+  later(s); const r = run(s, s.cut), t = r.time / 1000; s.last = ranLine(r); s.line = SRC[s.last].trim();
+  const wrong = r.taken.some(i => i !== r.from); s.bad = wrong || (s.bad && !r.taken.length);
+  if (r.seen.length === 1) s.say = normal(s, r);
+  else if (r.from === GO) s.say = r.taken.length === 2 ? `CARS_STOP and then WALK, in one step: ${t} s had passed. The sign is on, and the cars had no time to stop.`
+    : wrong ? `Nobody pressed. step ran on into CARS_STOP, saw that ${t} s had passed, and put the sign on.`
+    : r.down ? `This time it works. step also ran the CARS_STOP code, but ${t} s was too short to do harm.`
+    : `The button is up. step runs on into the CARS_STOP code: have 5 s passed? No, only ${t}. No harm yet.`;
+  else if (r.from === STOP) s.say = wrong ? `step ran on into the WALK code. ${t} s is enough there, so the cars go again. The sign never came on.` : `${t} s in CARS_STOP. step runs on into the WALK code: have 3 s passed? Not yet.`;
+  else s.say = `step ran on from WALK into default, and that stops the cars. The sign was on for only ${r.stayed / 1000} s.`;
+}
+const CUT = [
+  'Try three things: wait without pressing, press in the first 3 seconds, and press later. A quick test at your desk presses early, and then all looks well.',
+  'The person presses, the cars stop for 3 s and drive off again. You’d think the walk sign is broken, but it’s one missing word.',
+  'The sign flashes on for one step, over and over, and the cars never get green again. In a real main loop one step is so short that you wouldn’t even see the flash.'
+];
+function noTimer(s) {
+  later(s); const r = run(s, -1, s.cut), t = r.time / 1000, real = r.stayed / 1000; s.last = ranLine(r); s.line = SRC[s.last].trim();
+  const wrong = r.taken.length && r.from !== GO && r.stayed < NEEDS[r.from]; s.bad = wrong || (s.bad && !r.taken.length);
+  if (r.taken.length && r.from === s.cut) s.say = `The state is now ${NAMES[s.st]}, but since still says ${sec(s.since)}.` + (s.st === GO ? ' Nothing looks at it here, so this bug hides.' : ` It should say ${sec(s.now)}.`);
+  else if (wrong) s.say = r.from === STOP ? `step thinks ${t} s have passed. The cars got only ${real} s to stop, and the walk sign is on.` : `step thinks ${t} s have passed. The walk sign was on for only ${real} s, and the cars go again.`;
+  else s.say = normal(s, r);
+}
+const LATE = [
+  'People walk while the cars are still braking. With the cars going for only a few seconds before the press, the error is smaller, so a quick test may miss it.',
+  'The walk sign goes off after 1 s. People are still in the middle of the road.',
+  'Nothing goes wrong, because CARS_GO never looks at the time. The day someone adds “at least 10 s of green”, the old bug wakes up.'
+];
+
+/* ---------- at work: a lift door ---------- */
+const D = ['CLOSED', 'OPENING', 'OPEN', 'CLOSING'];
+/* Half a second goes by: the door moves, then the program takes one step. */
+function moment(s) {
+  s.now += 500; if (s.st === 1) s.pos = Math.min(4, s.pos + 1); if (s.st === 3) s.pos = Math.max(0, s.pos - 1);
+  const time = s.now - s.since, go = (st, hot, say, line = `c->state = ${D[st]};`) => Object.assign(s, { st, since: s.now, hot, say, line });
+  const how = ['', 'a quarter', 'half', 'three quarters'][s.pos];
+  if (s.st === 0) { if (s.call) go(1, 0, 'Someone called the lift. The state is OPENING, and the motor pulls the door open.'); else Object.assign(s, { hot: -1, say: 'The door is closed. This state looks only at the call button, and nobody has called.', line: 'if (call) {' }); }
+  else if (s.st === 1) { if (s.pos === 4) go(2, 1, `The switch at the end says “all open”. The state is OPEN, and it lasts ${s.open} s.`); else Object.assign(s, { hot: -1, say: `The motor is opening the door. It’s ${how} open. This state waits for the switch at the end.`, line: 'if (all_open) {' }); }
+  else if (s.st === 2) {
+    if (s.beam) { s.kept++; go(2, 3, `Someone in the beam, after ${sec(time)}. The state stays OPEN, but its time starts again from 0.`, 'c->since = now;'); }
+    else if (time >= s.open * 1000) go(3, 2, `The door was open for ${sec(time)}, and nobody was in the beam. The state is CLOSING.`);
+    else Object.assign(s, { hot: -1, say: `The door has been open for ${sec(time)}. It closes after ${s.open} s, if nobody steps into the beam.`, line: 'if (time >= OPEN_MS) {' });
+  } else if (s.beam) { s.again++; go(1, 4, `Someone in the beam, with the door ${s.pos ? how + ' open' : 'almost shut'}. The state is OPENING at once.`); }
+  else if (s.pos === 0) go(0, 5, 'The switch at the other end says “shut”. The state is CLOSED.');
+  else Object.assign(s, { hot: -1, say: `The door is closing. It’s ${how} open. This is the awkward moment: step into the beam.`, line: 'if (beam) {' });
+  s.call = s.beam = false; return 900;
+}
+const doorPic = s => `<div style="width:100%">` + `<svg viewBox="0 0 320 58" style="height:58px;min-height:0" role="img" aria-label="The door is ${s.pos * 25} percent open"><rect x="58" y="3" width="204" height="52" rx="4" fill="var(--cell)" stroke="var(--rule)" stroke-width="2"/>`
+  + [60, 160 + s.pos * 22].map(x => `<rect x="${x}" y="5" width="${100 - s.pos * 22}" height="48" fill="var(--rule)" stroke="var(--ink)" stroke-width="2"/>`).join('')
+  + (s.beam ? '<rect x="137" y="18" width="46" height="22" rx="6" fill="var(--write)"/><text x="160" y="29" font-size="13.5" font-weight="700" text-anchor="middle" dominant-baseline="central" fill="var(--onmark)">beam</text>' : '') + '</svg>'
+  + chart({ view: '-160 -92 320 214', h: 218, w: 98, bh: 44, name: 'The lift door', st: s.st, hot: s.hot,
+    nodes: [[D[0], -106, -58], [D[1], 106, -58], [D[2], 106, 58], [D[3], -106, 58]],
+    edges: [{ d: 'M-55-58H51', x: 0, y: -76, t: 'call', ev: true, down: s.call }, { d: 'M130-34V30', x: 91, y: 4, t: 'all open', ev: true }, { d: 'M55 58H-51', x: 0, y: 75, t: s.open + ' s' },
+      { d: 'M136 82V102H84V86', x: 47, y: 100, t: 'beam', ev: true, down: s.beam && s.st === 2 }, { d: 'M-62 34L58-30', x: -29, y: -16, t: 'beam', ev: true, down: s.beam && s.st === 3 }, { d: 'M-130 34V-30', x: -104, y: 4, t: 'shut', ev: true }] }) + '</div>';
+const DOOR = ['case CLOSING:', '    if (beam) {', '        c->state = OPENING;', '        c->since = now;', '    } else if (shut) {', '        c->state = CLOSED;', '        c->since = now;', '    }', '    break;'];
+
+/* ---------- your turn: the kata, with hints ---------- */
+const box = (title, list) => `<div style="width:100%;max-width:340px">${table(title, list)}</div>`;
+const KATA = chart({ view: '-160 -110 320 210', h: 262, w: 96, bh: 44, name: 'The sampling cycle of the kata',
+  nodes: [['IDLE', -108, -66], ['PURGE', 108, -66], ['MEASURE', 108, 66], ['FAULT', -108, 66]],
+  edges: [{ d: 'M-57-76H53', x: 0, y: -93, t: 'start', ev: true }, { d: 'M57-56H-53', x: 0, y: -39, t: 'abort', ev: true }, { d: 'M126-42V38', x: 102, y: 0, t: '2 s' }, { d: 'M57 74H-53', x: 0, y: 91, t: '5 s' },
+    { d: 'M66 42L-62-39.5', x: 32, y: -5, t: 'abort', ev: true }, { d: 'M57 60L-84-39.5', x: -30, y: 26, t: 'ready', ev: true }, { d: 'M-126 42V-38', x: -98, y: 6, t: 'reset', ev: true }] });
+const TASKS = [
+  { name: 'enter_state', sig: 'static void enter_state(\n    sample_cycle_t *sm,\n    sm_state_t new_state)', what: 'Change to a new state. The example repeats two lines at every arrow. This helper does both, so you can’t forget one.', pic: box('sm', [['state', 'STATE_PURGE'], ['entered_ms', '?'], ['cycles_done', '0']]),
+    nudge: 'The timeouts are measured from the moment a state was entered. Who records that moment?', steps: ['Store the new state in sm.', 'Store the time now in entered_ms. HAL_GetTick() gives it to you.', 'Always do both, never one without the other.'] },
+  { name: 'time_in_state', sig: 'static uint32_t time_in_state(\n    const sample_cycle_t *sm)', what: 'Return how long we’ve been in the current state, in ms.', pic: box('entered at 10100, now 12100', [['entered_ms', '10100'], ['HAL_GetTick()', '12100'], ['the answer', '2000']]),
+    nudge: 'It’s one subtraction. You’ve seen it in the first line of step.', steps: ['Take the time now, minus entered_ms.', 'Keep everything uint32_t. Then the answer is right even when the clock starts again from 0.'] },
+  { name: 'sm_init', sig: 'void sm_init(sample_cycle_t *sm)', what: 'Start in IDLE, with no cycles done.', pic: box('sm, before sm_init', [['state', '?'], ['entered_ms', '?'], ['cycles_done', '?']]),
+    nudge: 'Can you use one of the helpers instead of setting the state by hand?', steps: ['Set cycles_done to 0.', 'Enter IDLE with your helper, so entered_ms gets its value too.', 'Once both helpers are used, remove the two (void) lines that name them.'] },
+  { name: 'sm_step', sig: 'void sm_step(\n    sample_cycle_t *sm,\n    const sm_inputs_t *in,\n    sm_outputs_t *out)', what: 'One step: at most one arrow, then all three outputs. The table in sample_cycle.h has every arrow.', pic: KATA,
+    nudge: 'Turn the table into code one row at a time. In MEASURE, three conditions can be true at once: the order of your ifs is the priority. And the outputs: before or after the change of state?', steps: ['Write one small function per state: step_idle, step_purge, step_measure, step_fault. Each looks at the inputs and the time, and calls enter_state if an arrow is due.', 'In sm_step, a switch on the state calls the right one. That gives at most one change per step.', 'Then set pump, valve and fault_led, all three, from the state you ended up in.'] }
+];
+
+Kit.lesson({ parts: [
+  { id: 'see-it', name: 'See it', steps: [
+    { id: 'machine', name: 'The machine',
+      init: () => machine(0, 'A pedestrian crossing. The solid box is the state it’s in now. Press the button, then run a step.'),
+      view: s => ({ pic: crossing({ st: s.st, hot: s.hot, button: s.button, mid: sec(s.now - s.since), sub: 'in this state' }), say: s.say, line: s.line, ctl: stepButtons(s),
+        low: `<section><h2>States and arrows</h2><p>A <b>state</b> is a situation with a name. The crossing is always in exactly one. An arrow says: in this state, if this happens, go to that state.</p><p>A <b>step</b> looks only at the arrows that leave the current state. Then it returns at once. Here it runs once per second. A real main loop calls it far more often.</p>${lights(s)}<p>The lights follow from the state alone, so they can never disagree with it.</p></section><section><h2>The code</h2>${prog(STEP, s.last < 0 ? -1 : s.last - STEP0)}<p>One case for each state, and one if for each arrow.</p></section>` }),
+      on: { press: pressed, one: good, until(s) { if (!untilNew(s, good)) s.say = `Ten more steps, and the state is still CARS_GO. Without the button, there’s no reason to leave.`; } } },
+    { id: 'wait', name: 'Why not just wait?',
+      init: () => ({ m: 1 }),
+      view(s) {
+        const m = s.m + .5, end = m < 5 ? 5 : 8;
+        return { pic: lanes(m), say: `A message arrives at ${m} s. With delay, the program is stuck until ${end} s, so it’s read ${end - m} s late. With step, it’s read almost at once.`, line: `delay(${m < 5 ? 5000 : 3000});`,
+          ctl: slider('m', 0, 7), sliders: { m: { value: s.m, label: `The message (msg) arrives at ${m} s` } },
+          low: '<section><h2>Deaf while it waits</h2><p>You could write the crossing as: stop the cars, <code>delay(5000)</code>, sign on, <code>delay(3000)</code>. It’s shorter. But during a delay the main loop does nothing else.</p><p>A function that waits like this is called <b>blocking</b>. On an STM32, <code>HAL_Delay</code> is one.</p></section><section><h2>Never wait, just check</h2><p>A <b>non-blocking</b> step asks “is it time yet?” and returns, whatever the answer is. The main loop then does its other work, and asks again on the next round:</p>' + prog(['while (1) {', '    step(&road, button, now);', '    read_messages();', '}']) + '</section>' };
+      },
+      on: { m(s, v) { s.m = v; } } }
+  ] },
+
+  Kit.code({ lines: SRC, steps: STEPS, means, pic: codePic,
+    intro: 'The complete crossing. A real main loop calls step all the time. Here, main calls it at five interesting moments.',
+    low: `<section><h2>How to read a state machine</h2><ul><li><b>The state variable</b> remembers where we are between two calls.</li><li><b>The switch</b> picks the code for that state.</li><li><b>Each if</b> is one arrow of the diagram.</li></ul><p>Follow the diagram with your finger while you read the switch. There’s exactly one if for each arrow.</p><p>At 4 s the button did nothing, because the case CARS_STOP doesn’t look at it. Ignoring an input costs no code at all.</p></section>
+<section><h2>Play with it on the laptop</h2><p>This is <code>example.c</code> in <code>c-katas/07-state-machine</code>. Run it there with <code>make example</code>, then change it:</p>
+<details><summary>Delete “c-&gt;since = now;” in case CARS_STOP. What does it print?</summary><p>sign 0. since still says 2000, so at 9000 the time seems to be 7000. That’s more than 3000, and the sign is off after only 2 s.</p></details>
+<details><summary>Put it back. Set WALK_MS to 6000u, and move the printf below the last step. What does it print?</summary><p>sign 1. WALK began at 7000, so at 10000 only 3000 ms have passed.</p></details>
+<details><summary>Add a state BLINK for 2 s after WALK. Which places must change?</summary><p>Draw the new arrow first. Then: the enum, a new case, the target of the arrow out of WALK, and a #define for the time. Is the sign on in BLINK? The last line of step decides.</p></details></section>` }),
+
+  { id: 'break-it', name: 'Break it', steps: [
+    { id: 'break', name: 'Forget a break',
+      init: () => machine(0, 'One break is gone, so step runs on into the next case. Tap “Until it changes” without pressing the button.', { cut: 0, bad: false }),
+      view: s => ({ pic: crossing({ st: s.st, hot: s.hot, bad: s.bad ? s.st : -1, button: s.button, mid: sec(s.now - s.since), sub: 'in this state' }), say: s.say, line: s.line,
+        ctl: '<span class="lab">Which case has lost its break?</span>' + cutButtons(s) + stepButtons(s),
+        low: gone(s, BRK[s.cut]) + `<section><h2>What you’d notice</h2><p>${CUT[s.cut]}</p><p>C allows a missing break, so the program compiles. With <code>-Wextra</code>, gcc warns: “this statement may fall through”. Read your warnings.</p></section>` }),
+      on: { press: pressed, one: noBreak, until(s) { if (!untilNew(s, noBreak)) s.say = 'Ten more steps, and the state is still CARS_GO. In this state all is well. Now press the button.'; },
+        cut(s, i) { Object.assign(s, machine(0, i === 0 ? 'The case CARS_GO has no break now. Tap “Until it changes” without pressing the button.' : `The case ${NAMES[i]} has no break now. Press the button, then tap “Until it changes” a few times.`, { cut: i, bad: false })); } } },
+    { id: 'timer', name: 'Forget the time',
+      init: () => machine(20000, 'The cars have had green for 20 s. One “since = now” is gone. Press the button, then run single steps.', { cut: 0, bad: false }),
+      view(s) {
+        const t = s.now - s.since, real = s.now - s.began;
+        return { pic: crossing({ st: s.st, hot: s.hot, bad: s.bad ? s.st : -1, button: s.button, mid: sec(t), sub: t === real ? 'in this state' : `really ${sec(real)}` }), say: s.say, line: s.line,
+          ctl: '<span class="lab">Which case forgets to set since?</span>' + cutButtons(s) + stepButtons(s),
+          low: gone(s, SINCE[s.cut]) + `<section><h2>What you’d notice</h2><p>${LATE[s.cut]}</p><p>“Which state” and “since when” belong together. Change one without the other, and the next state measures from the wrong moment.</p></section>` };
+      },
+      on: { press: pressed, one: noTimer, until(s) { if (!untilNew(s, noTimer)) s.say = 'Ten more steps, and the state is still CARS_GO. In this state all is well. Now press the button.'; },
+        cut(s, i) { Object.assign(s, machine(20000, `The case ${NAMES[i]} doesn’t set since now. Press the button, then tap “Until it changes” a few times.`, { cut: i, bad: false })); } } }
+  ] },
+
+  { id: 'at-work', name: 'At work',
+    init: () => ({ st: 0, pos: 0, now: 0, since: 0, open: 3, call: false, beam: false, hot: -1, kept: 0, again: 0, run: false, line: 'case CLOSED:', say: 'A lift door. Tap “Play”, then call the lift. When the door is closing, step into the beam.' }),
+    view: s => ({ pic: doorPic(s), say: s.say, line: s.line,
+      ctl: row(btn('call', 'Call the lift', 'w', { off: s.call }), btn('beam', 'Step into the beam', 'w', { off: s.beam || s.pos === 0 })) + slider('open', 1, 6) + row(btn('play', s.run ? 'Pause' : 'Play', 'go'), btn('one', 'One step'), btn('reset', 'Start again')),
+      sliders: { open: { value: s.open, label: `Stay open for ${s.open} s` } },
+      low: `<section><h2>Reopened ${s.again} times, kept open ${s.kept} times</h2><p>A light beam crosses the doorway. When someone breaks it, the program must react, whatever it was doing. Switches at both ends tell it when the door is all open or shut. Here one step is half a second.</p><p>With <code>delay(2000)</code> while the door closes, the program would not look at the beam until those 2 s were over.</p></section><section><h2>Two new kinds of arrow</h2>${prog(DOOR)}<p><b>Two arrows out of one state.</b> If the beam is broken in the same step in which the door is shut, the first if wins. So the more important one goes first.</p><p><b>An arrow back to the same state.</b> In OPEN, the beam changes only <code>since</code>, and the time starts again from 0.</p><p>Set the time to 1 s, and keep stepping into the beam. Does the door ever close?</p></section>` }),
+    tick: moment,
+    on: {
+      call(s) { s.call = true; s.hot = -1; s.line = 'call = true;'; s.say = s.st ? `The call button is down, but ${D[s.st]} doesn’t look at it. The next step will ignore it.` : 'The call button is down. The next step will see it.'; },
+      beam(s) { s.beam = true; s.hot = -1; s.line = 'beam = true;'; s.say = s.st === 1 ? 'Someone is in the beam, but the door is opening anyway. OPENING doesn’t look at the beam.' : 'Someone is in the beam. The next step will see it.'; },
+      open(s, v) { s.open = v; }, play(s) { s.run = !s.run; }, one(s) { s.run = false; moment(s); }
+    } },
+
+  { id: 'your-turn', name: 'Your turn', steps: [
+    Kit.quiz({
+        ask() {
+          const kind = rnd(5), st = rnd(3), time = 1000 * (1 + rnd(7)), button = rnd(2) === 1;
+          if (kind < 2) { const ans = (st === GO ? button : time >= NEEDS[st]) ? (st + 1) % 3 : st;
+            return { kind, st, time, button, ans, tap: true, line: `time = ${time};  button = ${button};`, text: `One step runs. The button is ${button ? 'down' : 'up'}. Tap the state it’s in afterwards.` }; }
+          if (kind === 2) { const from = 1 + rnd(2), since = 1000 * (6 + rnd(20)), ans = since + NEEDS[from];
+            return { kind, st: from, since, ans, line: `since = ${since};`, choices: [since, since + 3000, since + 5000, since + 8000].map(v => [v, v]), text: `${NAMES[from]} began at ${since} ms. When does it end?` }; }
+          if (kind === 3) { const since = 1000 * (1 + rnd(20)), ans = 1000 * (1 + rnd(9)), now = since + ans;
+            return { kind, st, since, now, ans, line: `since = ${since};  now = ${now};`, choices: [...new Set([ans, now, since, ans + 1000, ans + 2000])].slice(0, 4).sort((a, b) => a - b).map(v => [v, v]), text: 'What is time in this step?' }; }
+          const s = { st: rnd(2), now: time, since: 0, began: 0, button }, from = s.st; run(s, from);
+          return { kind, st: from, time, button, ans: s.st, tap: true, line: `case ${NAMES[from]}:  // no break`, text: `This case has lost its break. The button is ${button ? 'down' : 'up'}. Tap the state after one step.` };
+        },
+        pic(q, z) {
+          const known = q.kind < 2 || q.kind === 4, miss = z.done && !z.ok && q.tap ? z.pick : -1;
+          return crossing({ st: z.done && q.tap ? q.ans : q.st, bad: miss, button: q.button, tap: q.tap && !z.done, mid: known ? sec(q.time) : z.done && q.kind === 3 ? sec(q.ans) : '?', sub: 'in this state',
+            hot: z.done && (known ? q.kind < 2 && q.ans !== q.st : q.kind === 2) ? q.st : -1 });
+        },
+        why(q) {
+          if (q.kind === 2) return `${NAMES[q.st]} lasts ${NEEDS[q.st]} ms, and ${q.since} + ${NEEDS[q.st]} is ${q.ans}.`;
+          if (q.kind === 3) return `time is now - since: ${q.now} - ${q.since} is ${q.ans}.`;
+          if (q.kind < 2) return q.st === GO ? `CARS_GO looks only at the button, and it’s ${q.button ? 'down' : 'up'}. The time doesn’t matter.` : `${NAMES[q.st]} looks only at the time. ${sec(q.time)} is ${q.time >= NEEDS[q.st] ? 'at least' : 'less than'} ${sec(NEEDS[q.st])}.`;
+          if (q.st === GO) return q.time >= 5000 ? `step runs on into the CARS_STOP code. ${sec(q.time)} is at least 5 s, so it ends in WALK.` : `step also runs the CARS_STOP code, but ${sec(q.time)} is less than 5 s. So only the button counts.`;
+          return q.time >= 3000 ? `step runs on into the WALK code. ${sec(q.time)} is at least 3 s, so it ends in CARS_GO.` : `step also runs the WALK code, but ${sec(q.time)} is less than 3 s. Nothing changes.`;
+        },
+        ready: '<p>Then go to “Write it”, above.</p></section><section><h2>How to find the answer</h2><ul><li>Look at the solid box, and at the arrow that leaves it. Ignore the rest.</li><li>Is it a button arrow or a time arrow?</li><li>“At least” includes the exact time: at 5 s, CARS_STOP is over.</li><li>A lost break: do the same check for the next case too. It uses the time from the start of the step.</li></ul>'
+      }),
+    Kit.write({ tasks: TASKS, folder: '07-state-machine',
+      low: `<section><h2>What’s different from the example</h2><ul><li>It’s a gas sampling cycle: purge the line with a pump, then open a valve and wait for the sensor. If the sensor takes too long, it’s a fault.</li><li>There are <b>four states</b>, and up to <b>three arrows</b> out of one. abort wins over everything else.</li><li>sm_step isn’t given the time. It asks the clock: <code>HAL_GetTick()</code> returns the ms since the start.</li><li>It counts finished cycles. sensor_ready can stay true for many steps, but each cycle counts once.</li></ul></section><section><h2>New words</h2><ul><li><code>static</code> in front of a function: only this file can use it.</li><li><b>Wrap-safe:</b> after about 49.7 days, a uint32_t with milliseconds is full and starts again from 0. now - since still gives the right answer then.</li><li><b>Moore machine:</b> a state machine whose outputs depend only on the state, like the walk sign.</li></ul></section>` })
+  ] }
+] });
+}
+</script>
+</body>
+</html>

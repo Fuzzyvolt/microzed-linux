@@ -1,99 +1,69 @@
 /*
  * Worked example for kata 07: a pedestrian crossing.
- * Read it with LESSON.md. Run it with: make example
+ * practice/visual/state-machine.html runs this program line by
+ * line and explains it. Run it here with: make example
  *
- *            button              5 s                 3 s
- *   CARS_GO --------> CARS_STOP ----> PEOPLE_WALK --------> CARS_GO
- *
- *   state         car light   walk sign
- *   CARS_GO       green       off
- *   CARS_STOP     red         off          (cars get time to stop)
- *   PEOPLE_WALK   red         on
+ *           button             5 s          3 s
+ *   CARS_GO ------> CARS_STOP -----> WALK -----> CARS_GO
  */
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 
-#include "fake_hal.h"
-
-#define STOP_TIME_MS 5000u
-#define WALK_TIME_MS 3000u
+#define STOP_MS 5000u
+#define WALK_MS 3000u
 
 typedef enum {
-    CARS_GO,
-    CARS_STOP,
-    PEOPLE_WALK
-} crossing_state_t;
+    CARS_GO, CARS_STOP, WALK
+} state_t;
 
 typedef struct {
-    crossing_state_t state;
-    uint32_t since_ms;          /* the tick when this state began */
+    state_t state;
+    uint32_t since;
+    bool sign;
 } crossing_t;
 
-/* One step: look at the button and the clock, maybe change state, return.
- * It is called again and again, and it never waits. */
-static void crossing_step(crossing_t *c, bool button)
+void step(crossing_t *c,
+          bool button, uint32_t now)
 {
-    uint32_t now = HAL_GetTick();
-    uint32_t elapsed = now - c->since_ms;
+    uint32_t time = now - c->since;
 
     switch (c->state) {
     case CARS_GO:
         if (button) {
             c->state = CARS_STOP;
-            c->since_ms = now;
+            c->since = now;
         }
         break;
-
     case CARS_STOP:
-        if (elapsed >= STOP_TIME_MS) {
-            c->state = PEOPLE_WALK;
-            c->since_ms = now;
+        if (time >= STOP_MS) {
+            c->state = WALK;
+            c->since = now;
         }
         break;
-
-    case PEOPLE_WALK:
-        if (elapsed >= WALK_TIME_MS) {
+    case WALK:
+        if (time >= WALK_MS) {
             c->state = CARS_GO;
-            c->since_ms = now;
+            c->since = now;
         }
         break;
-
-    default:                    /* can't happen; if it does, stop the cars */
+    default:
         c->state = CARS_STOP;
-        c->since_ms = now;
+        c->since = now;
         break;
     }
-}
-
-/* The lights depend only on the state. */
-static void crossing_print(const crossing_t *c)
-{
-    static const char *const names[] = { "CARS_GO", "CARS_STOP", "PEOPLE_WALK" };
-    bool car_green = (c->state == CARS_GO);
-    bool walk_on = (c->state == PEOPLE_WALK);
-
-    printf("  %5u ms  %-12s cars %-6s walk sign %s\n",
-           (unsigned)HAL_GetTick(), names[c->state],
-           car_green ? "green" : "red", walk_on ? "ON" : "off");
+    c->sign = (c->state == WALK);
 }
 
 int main(void)
 {
-    crossing_t crossing;
+    crossing_t road = {0};
 
-    fake_tick_set(0u);
-    crossing.state = CARS_GO;
-    crossing.since_ms = HAL_GetTick();
-
-    /* The "main loop": one step every 1000 ms. The button is pressed at 2 s,
-     * and again at 4 s, when it changes nothing. */
-    for (uint32_t second = 0; second <= 12u; second++) {
-        bool button = (second == 2u) || (second == 4u);
-
-        crossing_step(&crossing, button);
-        crossing_print(&crossing);
-        fake_tick_advance(1000u);
-    }
+    step(&road, true, 2000);
+    step(&road, true, 4000);
+    step(&road, false, 7000);
+    step(&road, false, 9000);
+    printf("sign %d\n", road.sign);
+    step(&road, false, 10000);
     return 0;
 }

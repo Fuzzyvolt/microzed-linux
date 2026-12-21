@@ -40,10 +40,11 @@ button.r{background:var(--read);border-color:var(--read);color:var(--onmark)}
 button.go,button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 button:disabled{cursor:default}button:disabled:not(.go,.broken){opacity:.45}
 
+.low h2:not(:first-child){margin-top:28px}
 .low{display:grid;grid-template-columns:minmax(0,1fr);gap:30px 44px;padding-block:30px 52px}
 .prog{margin:0 0 12px;background:var(--stage);border-radius:8px;padding:12px 0;overflow-x:auto;font-size:14.5px;line-height:1.75}
 .prog span{display:block;padding:0 14px;white-space:pre;min-width:max-content}
-.prog .now{background:var(--ink);color:var(--bg)}.prog .gone{text-decoration:line-through;color:var(--mute)}
+.prog .now{background:var(--ink);color:var(--bg)}.prog .gone{color:var(--mute)}.prog .cut{text-decoration:line-through}
 
 .on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .off{background:var(--cell);color:var(--ink);border-color:var(--rule)}

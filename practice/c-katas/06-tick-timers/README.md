@@ -1,6 +1,6 @@
 # Kata 06: tick timers (every_500ms, debounce) with a fake HAL_GetTick
 
-**New to this topic?** Start with [`LESSON.md`](LESSON.md): a worked example you can run and change, then come back here.
+**Start here:** [`visual/tick-timers.html`](../../visual/tick-timers.html). One page with the picture, the example program explained line by line, practice questions, and hints for writing it yourself. Open it in a browser, on the laptop or the phone.
 
 On an STM32, `HAL_GetTick()` returns a 32-bit millisecond counter that SysTick increments. Non-blocking code never waits. Instead it asks: "has enough time passed since X?" Here the test controls the clock through `fake_hal.c`, so the timing is exact and repeatable. This includes the wrap from 0xFFFFFFFF to 0, which takes 49.7 days to reach on a real board.
 
@@ -16,7 +16,7 @@ wrong:       now >= start + period
 ## What to write
 `every_init`, `every_500ms`, `debounce_init` and `debounce_update` in `exercise.c`. The timing pictures are in `timers.h`.
 
-Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
+Stuck? The page has a hint for each function, then the steps: "Your turn", then "Write it".
 
 ## Run
 ```bash
