@@ -2,6 +2,8 @@
 
 **New to this topic?** Start with [`LESSON.md`](LESSON.md): a worked example you can run and change, then come back here.
 
+**Prefer to see it move?** Open `visual.html` in a browser: tap to write and read, run the code line by line, then practise predicting.
+
 The UART receive interrupt puts bytes in, and the main loop takes them out. A ring buffer lets the two run at their own pace without a lock, as long as each index has only one writer.
 
 ```
