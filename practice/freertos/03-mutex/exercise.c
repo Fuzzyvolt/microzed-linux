@@ -11,7 +11,7 @@
  *
  * Build and run:   make EX=03-mutex run
  *
- * Stuck? HINTS.md: a nudge for each part, then the steps.
+ * Stuck? Hints for each part: practice/visual/mutex.html, "Your turn".
  */
 
 #include <stdint.h>

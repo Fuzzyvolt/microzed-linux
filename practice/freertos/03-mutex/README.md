@@ -1,5 +1,7 @@
 # 03 - Mutex: sharing a UART between tasks
 
+**Start here:** [`visual/mutex.html`](../../visual/mutex.html). One page with the picture, the example program explained line by line, practice questions, and hints for writing it yourself. Open it in a browser, on the laptop or the phone.
+
 ## Concept
 
 Two tasks print to one UART. The UART sends **one character at a time**, so a line of 55 characters takes about 55 ms at 9600 baud. If a higher-priority task wakes up in the middle of that line and prints too, its characters land in the middle of the other line.
@@ -43,7 +45,7 @@ Rule of thumb: **mutex for protecting a resource, binary semaphore or task notif
 2. TODO 1 to 4: declare the mutex, create it in `main()`, take it in `uart_lock()` and give it back in `uart_unlock()`.
 3. TODO 5: print the inherited priority note.
 
-Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
+Stuck? The page has a hint for each part, then the steps: "Your turn", then "Write it".
 
 ## Build and run
 
@@ -56,6 +58,14 @@ Model answer (with switches for the experiments at the top of the file):
 ```
 make EX=03-mutex SOLUTION=1 && ./build/03-mutex-solution
 ```
+
+The page's example program (three tasks and an SPI bus, for 3 seconds):
+
+```
+make EX=03-mutex example
+```
+
+The starter, the model answer and `example.c` were compiled and run with the V11.3.3 kernel on Linux, in a cloud session. They have not been run on the Mint laptop yet.
 
 ## Expected output
 
