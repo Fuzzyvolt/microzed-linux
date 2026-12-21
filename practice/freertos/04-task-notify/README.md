@@ -1,5 +1,7 @@
 # 04 - Task notifications instead of a binary semaphore
 
+**Start here:** [`visual/task-notify.html`](../../visual/task-notify.html). One page with the picture, the example program explained line by line, practice questions, and hints for writing it yourself. Open it in a browser, on the laptop or the phone.
+
 ## Concept
 
 Often an ISR has no data to pass. It only needs to say "something happened, go and deal with it" (a button edge, "DMA transfer complete", "frame received"). The classic tool is a **binary semaphore**. The ISR gives it and the task takes it.
@@ -41,7 +43,7 @@ The starter works with a binary semaphore. Run it first and watch the counters d
 - In the ISR: notify that task instead of giving the semaphore.
 - In the task: wait for notifications, and use the count you get.
 
-Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
+Stuck? The page has a hint for each TODO, then the steps: "Your turn", then "Write it".
 
 ## Build and run
 

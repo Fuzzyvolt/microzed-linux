@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task notifications</title>
+<meta name="claude:search" content="An interactive lesson on FreeRTOS task notifications: how an interrupt tells a task that something happened. You fire events at a semaphore, a counter and a set of bits, run a complete FreeRTOS program line by line with an explanation of each line, break it on purpose, watch a coin slot lose money with a binary semaphore, answer practice questions and get hints for writing it yourself. Dark grey page with coral for the interrupt and blue for the task.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Mono:wght@500;700&family=Red+Hat+Text:wght@400;600&display=swap">
+<link rel="stylesheet" href="kit.css">
+<style>
+/* Only layout: every colour is one of the kit's. */
+.say{min-height:5.6em}
+.fit{width:100%;max-width:460px;display:grid;gap:12px;align-content:center}
+.mail{min-height:106px;display:grid;align-content:end;gap:6px}
+.mail p{margin:0;display:flex;justify-content:space-between;font-size:14px;color:var(--mute)}
+.box{height:60px;border-radius:7px;border-width:2px;border-style:solid;display:grid;place-items:center;font:700 24px "Red Hat Mono",monospace}
+.duo{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:0 14px;align-items:end}
+.duo .vars{margin:0;min-height:96px}.duo .f{font-size:12px}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 14px}
+.two span{font-size:14px;color:var(--mute)}.two .box{height:44px;font-size:17px}
+</style>
+</head>
+<body>
+<header class="in"><h1>Task notifications</h1><p>Goes with FreeRTOS exercise 04</p></header>
+<nav class="in" id="nav" aria-label="Parts of the lesson"></nav>
+<main class="in" id="main"></main>
+<script src="kit.js"></script>
+<script>
+{
+const { lanes, bits, term, chart, vars: table, btn, row, slider, rnd, hex } = Kit;
+const NAMES = ['DOOR', 'HEAT', 'LEAK'], FIELDS = [['LEAK', 1], ['HEAT', 1], ['DOOR', 1]];
+const list = v => { const n = NAMES.filter((_, i) => v >> i & 1); return n.length ? n.join(' and ') : 'nothing'; };
+const low3 = (v, o = {}) => bits({ width: 3, fields: FIELDS, rows: [{ name: 'value', v, ...o }] });
+
+/* ---------- See it: one place to leave a message, and a task that is sometimes busy ---------- */
+const SPAN = 5;
+const fresh = (say, line) => ({ v: 0, busy: false, t: 2, ev: [], work: [], zz: [[0, 2]], got: 0, lost: 0, miss: false, all: true, say, line });
+const show = (kind, v) => kind === 'bit' ? hex(v) : String(v);
+/* The task looks. Returns what it got. */
+function take(s, kind) {
+  s.got = kind === 'cnt' && !s.all ? 1 : s.v;
+  s.v = kind === 'cnt' && !s.all ? s.v - 1 : 0;
+  s.busy = true; s.work.push([s.t, s.t + 1, kind === 'bit' ? hex(s.got) : `+${s.got}`]);
+}
+const stretch = s => { const l = s.busy ? s.work : s.zz; l[l.length - 1][1] = s.t + 1; };
+function event(s, kind, bit) {
+  const old = s.v; s.miss = false; s.ev.push([s.t, kind === 'bit' ? NAMES[bit] : 'event']);
+  s.line = kind === 'sem' ? 'xSemaphoreGiveFromISR(\n  sem, &woken);' : kind === 'cnt' ? 'value = value + 1;' : `value = value | ${NAMES[bit]};`;
+  if (kind === 'sem') { if (s.v) { s.lost++; s.miss = true; } s.v = 1; } else if (kind === 'cnt') s.v++; else s.v |= 1 << bit;
+  if (!s.busy) {
+    const v = s.v; take(s, kind);
+    s.say = kind === 'sem' ? 'The flag goes to 1, and that wakes the task. It takes the flag back to 0 and starts to work. Fire more events while it’s busy.'
+      : kind === 'cnt' ? `The value goes to ${v}, and that wakes the task. It takes the 1, so the value is 0 again. Fire more events while it’s busy.`
+      : `Bit ${bit} goes to 1, and that wakes the task. It gets ${hex(v)}, so it knows it was ${NAMES[bit]}. The value is 0 again.`;
+  } else {
+    stretch(s);
+    s.say = kind === 'sem' ? s.miss ? `The flag is already 1. It can’t become 2, so this event is lost. ${s.lost} lost so far.` : 'The task is busy, so the flag stays 1. One event is waiting, and nothing is lost yet.'
+      : kind === 'cnt' ? `The task is busy, so the event waits in the value: ${old} becomes ${s.v}.`
+      : old >> bit & 1 ? `The ${NAMES[bit]} bit is already 1, and it stays 1. Two times ${NAMES[bit]} looks the same as one time.` : `The ${NAMES[bit]} bit goes to 1 and the other bits stay. ${list(s.v)} ${s.v & s.v - 1 ? 'are' : 'is'} waiting, in one number: ${hex(s.v)}.`;
+  }
+  s.t++;
+}
+function look(s, kind) {
+  s.miss = false; const old = s.v;
+  s.line = kind === 'sem' ? 'xSemaphoreTake(\n  sem, portMAX_DELAY);' : kind === 'cnt' && !s.all ? 'value = value - 1;' : 'got = value;  value = 0;';
+  if (!s.v) {
+    s.busy = false; s.zz.push([s.t, s.t + 1]);
+    s.say = 'Nothing is waiting, so the task is blocked: it sleeps and uses no CPU time. The next event wakes it up.';
+  } else {
+    take(s, kind);
+    s.say = kind === 'sem' ? 'The flag is 1, so the task doesn’t have to wait. It takes the flag back to 0 and handles one event.' + (s.lost ? ' It can’t know that there were more.' : '')
+      : kind === 'cnt' ? s.all ? `The task takes everything: ${old} event${old > 1 ? 's' : ''} at once. The value is 0 again, and the task must now handle ${old}, not 1.` : `The task takes one event. The value goes from ${old} to ${s.v}` + (s.v ? ', so it can ask again right away.' : '.')
+      : `The task gets ${hex(old)}: ${list(old)}. The value is 0 again. One wake-up can stand for several events.`;
+  }
+  s.t++;
+}
+const seePic = (s, kind) => {
+  const from = Math.max(0, s.t - SPAN);
+  return '<div class="fit">' + lanes({ from, to: from + SPAN + .4, h: 42,
+    rows: [{ name: 'interrupt', kind: 'write' }, { name: 'task', kind: 'read', run: s.work, blocked: s.zz.map(([a, b]) => [a, b, Math.min(b, s.t) - Math.max(a, from) > 1 ? 'blocked' : '']) }],
+    marks: s.ev.filter(e => e[0] >= from).map(([at, text]) => ({ row: 0, at, text, kind: 'write' })) })
+    + '<div class="mail">' + (kind === 'bit' ? low3(s.v) : `<p><span>${kind === 'sem' ? 'the semaphore' : 'the task’s notification value'}</span><span>${kind === 'sem' ? s.lost + ' lost' : ''}</span></p><div class="box ${s.miss ? 'broken' : s.v ? 'on' : 'off'}">${s.v}</div>`) + '</div></div>';
+};
+const see = (id, name, kind, intro, line, low) => ({ id, name, init: () => fresh(intro, line),
+  view: s => ({ pic: seePic(s, kind), say: s.say, line: s.line,
+    ctl: (kind === 'bit' ? row(...NAMES.map((n, i) => btn('ev', n, 'w', { v: i }))) + row(btn('ask', 'Task asks again', 'r', { off: !s.busy }), btn('reset', 'Start again'))
+      : row(btn('ev', 'Event', 'w', { v: 0 }), btn('ask', 'Task asks again', 'r', { off: !s.busy })) + (kind === 'cnt' ? row(btn('all', 'Take all', '', { v: 1, pressed: s.all }), btn('all', 'Take one', '', { v: 0, pressed: !s.all }), btn('reset', 'Start again')) : row(btn('reset', 'Start again')))), low }),
+  on: { ev(s, b) { event(s, kind, b); }, ask(s) { look(s, kind); },
+    all(s, v) { s.all = !!v; s.say = v ? 'From now on, the task takes everything that’s waiting, and the value goes back to 0.' : 'From now on, the task takes one event at a time, and the rest keeps waiting.'; } } });
+
+/* ---------- Code: exactly example.c in freertos/04-task-notify. Change both together. ---------- */
+const SRC = String.raw`#include "main_helpers.h"
+
+#define DOOR  0x01u
+#define HEAT  0x02u
+#define LEAK  0x04u
+#define ALL   0xFFFFFFFFu
+
+static TaskHandle_t alarm_task;
+static uint32_t calls;
+static const uint32_t fired[6] = {
+    DOOR, HEAT, LEAK, 0, 0, 0
+};
+
+void sensor_isr(void)
+{
+    BaseType_t woken = pdFALSE;
+    uint32_t hit = fired[calls % 6];
+
+    calls++;
+    if (hit != 0) {
+        xTaskNotifyFromISR(
+            alarm_task, hit,
+            eSetBits, &woken);
+    }
+    simulated_yield_from_isr(woken);
+}
+
+void alarm_run(void *arg)
+{
+    uint32_t got = 0;
+
+    (void)arg;
+    for (;;) {
+        xTaskNotifyWait(
+            0, ALL, &got,
+            portMAX_DELAY);
+        log_line("got 0x%02x",
+                 (unsigned)got);
+        if (got & DOOR) {
+            log_line("  door");
+        }
+        if (got & HEAT) {
+            log_line("  heat");
+        }
+        if (got & LEAK) {
+            log_line("  leak");
+        }
+        busy_wait_ticks(240);
+    }
+}
+
+int main(void)
+{
+    helpers_init();
+    xTaskCreate(alarm_run, "ALARM",
+        2048, NULL, 2, &alarm_task);
+    simulated_isr_start(sensor_isr,
+                        100);
+    vTaskStartScheduler();
+}`.split('\n');
+const at = (text, from = 0) => SRC.findIndex((l, i) => i >= from && l.includes(text));
+const MEANS = {
+  '#include "main_helpers.h"': 'The kit’s helpers: log_line, busy_wait_ticks and the pretended interrupt. This file also includes FreeRTOS.h and task.h, the kernel’s own headers.',
+  '#define DOOR  0x01u': 'Bit 0 stands for the door sensor. In binary: 001.',
+  '#define HEAT  0x02u': 'Bit 1 stands for the heat sensor: too hot. In binary: 010.',
+  '#define LEAK  0x04u': 'Bit 2 stands for the leak sensor: water on the floor. In binary: 100. Each sensor has a bit of its own, so they can be combined.',
+  '#define ALL   0xFFFFFFFFu': 'A number with all 32 bits at 1. Used below to say “clear every bit”.',
+  'static TaskHandle_t alarm_task;': 'A task handle: the value that tells the kernel which task you mean. It’s NULL (no task) until xTaskCreate fills it in.',
+  'static uint32_t calls;': 'Counts how often the interrupt ran. A static variable like this one starts at 0.',
+  'static const uint32_t fired[6] = {': 'Pretended hardware: which sensor fired at each interrupt. A real interrupt would read this from the chip.',
+  'DOOR, HEAT, LEAK, 0, 0, 0': 'First the door, then the heat, then the leak, then three times nothing. After six interrupts it starts over.',
+  'void sensor_isr(void)': 'The interrupt function. ISR means interrupt service routine. It stops whatever runs, does its short job, and gives the CPU back.',
+  'BaseType_t woken = pdFALSE;': 'BaseType_t is the kernel’s type for a yes or no. pdFALSE is no (0), pdTRUE is yes (1).',
+  'uint32_t hit = fired[calls % 6];': '% gives the remainder: calls % 6 runs 0, 1, 2, 3, 4, 5 and then starts at 0 again.',
+  'calls++;': 'Adds 1, for the next interrupt.',
+  'if (hit != 0) {': 'Only notify when a sensor fired. A notification with 0 changes no bit, but it would still wake the task.',
+  'xTaskNotifyFromISR(': 'Sends a notification to one task. Every task has a notification value: a 32-bit number inside the task itself. The name ends in FromISR, so it’s allowed in an interrupt.',
+  'alarm_task, hit,': 'To which task, and with which number.',
+  'eSetBits, &woken);': 'eSetBits: OR the number into the value, so bits that are already 1 stay 1. &woken is the address of woken, so the kernel can set it to pdTRUE.',
+  'simulated_yield_from_isr(woken);': 'On a real chip this is portYIELD_FROM_ISR(woken): if a more urgent task woke up, switch to it when the interrupt ends. Here the simulator does the switch, and this call only counts.',
+  'void alarm_run(void *arg)': 'The task’s function. A task is a function with a loop that never ends. arg is whatever xTaskCreate passed along.',
+  'uint32_t got = 0;': 'Here the task keeps the number it receives.',
+  '(void)arg;': 'We don’t use arg. This line only keeps the compiler from warning about it.',
+  'for (;;) {': 'A loop without an end. A FreeRTOS task must never return from its function.',
+  'xTaskNotifyWait(': 'Waits until this task is notified. If a notification is already pending (sent, but not received yet), it returns at once.',
+  '0, ALL, &got,': 'Clear nothing before waiting. Clear all bits after reading. Put the number in got: &got is its address.',
+  'portMAX_DELAY);': 'How long to wait at most. portMAX_DELAY means: as long as it takes.',
+  'log_line("got 0x%02x",': 'Prints a line, with the time in front. %02x prints a number in hexadecimal, with two digits.',
+  '(unsigned)got);': 'The number to print. (unsigned) turns it into the type that %x expects.',
+  'if (got & DOOR) {': '& keeps only the bits that are 1 in both numbers. So this asks: is the DOOR bit in got a 1?',
+  'log_line("  door");': 'Handle the door event. A real alarm would do more than print.',
+  'if (got & HEAT) {': 'Not “else if”: several bits can be 1 at the same time, so each one gets its own question.',
+  'log_line("  heat");': 'Handle the heat event.',
+  'if (got & LEAK) {': 'The same question for the leak sensor.',
+  'log_line("  leak");': 'Handle the leak event.',
+  'busy_wait_ticks(240);': 'Pretends that handling an alarm takes 240 ticks of work. A tick is the kernel’s clock: 1 ms here. The task stays busy, it doesn’t sleep.',
+  'int main(void)': 'Runs first. It prepares everything and then hands the CPU to the kernel.',
+  'helpers_init();': 'Prepares log_line. It must come before the tasks.',
+  'xTaskCreate(alarm_run, "ALARM",': 'Makes a task from the function alarm_run and calls it ALARM. It doesn’t run yet. Real code also checks that the result is pdPASS: the task was made.',
+  '2048, NULL, 2, &alarm_task);': 'Stack size, argument (none), priority 2, and where to store the handle. The kernel writes the handle into alarm_task.',
+  'simulated_isr_start(sensor_isr,': 'Pretended hardware: the kernel’s tick calls sensor_isr from now on. On a real chip you’d switch on the interrupt here.',
+  '100);': 'Every 100 ticks.',
+  'vTaskStartScheduler();': 'Starts the scheduler: the part of the kernel that picks which task runs. It doesn’t come back.'
+};
+const means = i => MEANS[SRC[i].trim()] || '';
+
+/* Every line in the order the CPU runs it. t: the tick. main: the CPU just switched. again: a call that was waiting returns
+   (gdb doesn't stop there a second time). fn: whose variables to show. seen: how far the lanes are drawn. */
+const STEPS = (() => {
+  const out = []; let last = 0, t = null, fn = 'main', calls = 0, value = 0, got = null, hit = null, woken = null, seen = 0, after = false;
+  const rec = (text, say, chg = [], o = {}) => { out.push({ ln: at(text, o.from || 0), say, main: !!o.sw, again: !!o.again, chg, t, fn, value, got, hit, woken, calls, seen: o.seen || (after ? seen + 5 : seen), diff: last ^ value }); last = value; };
+  const ISR = at('void sensor_isr'), RUN = at('void alarm_run'), MAIN = at('int main'), yn = v => v ? 'yes' : 'no';
+  rec('helpers_init()', 'Get log_line ready. There are no tasks yet: main runs alone, like any C program.', [], { from: MAIN });
+  rec('xTaskCreate(', 'Make the task ALARM. The kernel stores its handle in alarm_task, so the interrupt can say which task it means.', [], { from: MAIN });
+  rec('simulated_isr_start(', 'From tick 100 on, sensor_isr runs every 100 ticks.', [], { from: MAIN });
+  rec('vTaskStartScheduler', 'Start the scheduler. From here on it picks who runs. main is finished.', [], { from: MAIN });
+  t = 0; fn = 'alarm_run'; after = true; got = 0;
+  rec('uint32_t got', 'The CPU jumps to alarm_run: ALARM has the highest priority of the tasks that can run. got starts at 0.', ['got'], { sw: true, seen: 3 });
+  rec('xTaskNotifyWait', 'ALARM asks for a notification. There is none, so it’s blocked: it waits without using the CPU. IDLE, the kernel’s “nothing to do” task, runs.', [], { from: RUN });
+  const F = [1, 2, 4, 0, 0, 0];
+  const isr = (k, waiting) => {
+    t = seen = k * 100; after = false; fn = 'sensor_isr'; hit = null; woken = 0;
+    rec('BaseType_t woken', waiting ? `Tick ${t}: the interrupt stops IDLE, and the CPU jumps to sensor_isr. woken starts as pdFALSE (0).` : `Tick ${t}: the interrupt stops ALARM in the middle of its work. The CPU jumps to sensor_isr.`, ['woken'], { sw: true });
+    hit = F[calls % 6]; rec('uint32_t hit', hit ? `calls is ${calls}, so it’s the ${NAMES[hit >> 1].toLowerCase()} sensor: ${hex(hit)}.` : `calls is ${calls}. No sensor fired: 0.`, ['hit']);
+    calls++; rec('calls++', `calls is ${calls} now.`);
+    rec('if (hit', hit ? `Is hit something else than 0? Yes, ${hex(hit)}.` : 'Is hit something else than 0? No, so there’s nothing to send.');
+    if (hit) {
+      const old = value; value |= hit; woken = waiting ? 1 : 0;
+      rec('xTaskNotifyFromISR', waiting ? `ALARM’s value becomes ${hex(value)}. It was waiting for this, so it goes from blocked to ready: it can run, but doesn’t have the CPU yet. woken becomes 1.`
+        : old ? `The ${NAMES[hit >> 1]} bit joins the one that’s waiting: ${hex(old)} | ${hex(hit)} = ${hex(value)}. Two events in one number, and neither is lost.` : `ALARM’s value becomes ${hex(value)}. ALARM is busy, not waiting, so there’s no task to wake. woken stays 0.`, waiting ? ['value', 'woken'] : ['value']);
+    }
+    rec('simulated_yield', hit && waiting ? 'woken is 1: ALARM is more urgent than IDLE. So the CPU goes to ALARM next, not back to IDLE.' : `woken is 0: no switch needed. ALARM goes on where it was${hit ? `, and ${hex(value)} waits` : ''}.`);
+  };
+  const handle = (first, tick) => {
+    t = seen = tick; after = true; fn = 'alarm_run'; const v = value; got = v; value = 0;
+    if (first) rec('xTaskNotifyWait', `ALARM runs again, in the call where it waited. The call puts ${hex(v)} in got and clears the value. IDLE is ready: it could run, but ALARM is more urgent.`, ['got', 'value'], { sw: true, again: true, from: RUN });
+    else rec('xTaskNotifyWait', `Tick ${tick}: ALARM is done and asks again. A notification is already pending, so it doesn’t wait. got is ${hex(v)}, and the value is 0 again.`, ['got', 'value'], { sw: true, from: RUN });
+    rec('log_line("got', `Prints “got ${hex(v).toLowerCase()}”.`, [], { from: RUN });
+    NAMES.forEach((n, i) => {
+      const yes = v >> i & 1; rec(`if (got & ${n}`, yes ? `Is the ${n} bit in ${hex(v)} a 1? Yes.` : `Is the ${n} bit in ${hex(v)} a 1? No, skip it.`);
+      if (yes) rec(`log_line("  ${n.toLowerCase()}`, `Prints “${n.toLowerCase()}”.`);
+    });
+    rec('busy_wait_ticks', `240 ticks of work: ALARM is busy until tick ${tick + 240}. The interrupt doesn’t care and keeps coming.`);
+  };
+  isr(1, true); handle(true, 100); isr(2, false); isr(3, false); handle(false, 340); isr(4, false); isr(5, false);
+  t = seen = 580; after = true; fn = 'alarm_run';
+  rec('xTaskNotifyWait', 'Tick 580: ALARM asks again. Nothing is pending, so it’s blocked and IDLE runs. At tick 700 the door opens again, and all this repeats.', [], { sw: true, from: RUN });
+  return out;
+})();
+const HUNDREDS = [0, 100, 200, 300, 400, 500].map(t => [t, String(t)]);
+/* Who runs from tick 0 to e, when ALARM is busy during the pieces in busy: [[from, to, text]]. */
+function rows(e, busy, isrMarks = true) {
+  const cut = l => l.filter(p => p[0] < e).map(([a, b, x]) => [a, Math.min(b, e), Math.min(b, e) - a > 120 ? x : '']);
+  const free = []; let last = 4;
+  for (const [a, b] of busy) { if (a > last) free.push([last, a]); last = b; }
+  free.push([last, 640]);
+  const joined = []; for (const [a, b] of busy) { const j = joined[joined.length - 1]; if (j && j[1] === a) j[1] = b; else joined.push([a, b]); }
+  return [{ name: 'interrupt', kind: 'write' },
+    { name: 'ALARM', kind: 'read', run: cut([[0, 4], ...busy]), blocked: cut(free) },
+    { name: 'IDLE', run: cut(free), ready: cut([[0, 4], ...joined]) }];
+}
+const hits = (e, l) => l.map((text, i) => ({ row: 0, at: (i + 1) * 100, text, kind: 'write' })).filter(m => m.at <= e);
+const codePic = (p, start) => {
+  const c = n => !start && p.chg.includes(n), on = !start && p.t !== null;
+  const mine = start || p.fn === 'main' ? table('alarm_task', [['holds', start || p.ln < at('xTaskCreate') ? 'NULL' : 'ALARM']])
+    : p.fn === 'alarm_run' ? table('alarm_run', [['got', hex(p.got), c('got')]]) : table('sensor_isr', [['hit', p.hit === null ? '?' : hex(p.hit), c('hit')], ['woken', p.woken, c('woken')], ['calls', p.calls]]);
+  const e = on ? p.seen : 0;
+  return `<div class="fit">${lanes({ h: 26, to: 640, ticks: HUNDREDS, rows: rows(e, [[100, 340, '0x01'], [340, 580, '0x06']]), marks: on ? hits(e, ['DOOR', 'HEAT', 'LEAK', '–', '–']) : [] })}`
+    + `<div class="duo">${low3(start ? 0 : p.value, { changed: c('value') ? p.diff : 0 })}${mine}</div></div>`;
+};
+
+/* ---------- Break it: the same three interrupts, with one thing wrong ---------- */
+const DONE = 'ALARM is finished and asks again. Nothing new is pending, so it’s blocked.';
+const TIMES = [60, 100, 200, 300, 340, 580];
+/* Per bug: the two versions of the line, what the interrupts send, and per moment [value, got, sentence, wrong bits]. */
+const BUGS = {
+  over: { sent: ['DOOR', 'HEAT', 'LEAK'], bad: 'eSetValueWithOverwrite,\n&woken);', good: 'eSetBits,\n&woken);',
+    bug: [[0, 0, 'One word is different in the interrupt: it replaces the value and doesn’t add bits. ALARM is waiting. Go to the next moment.'],
+      [0, 1, 'DOOR. ALARM was waiting, so it wakes up at once, takes 0x01 and is busy until tick 340. So far, so good.'],
+      [2, 1, 'HEAT: too hot. ALARM is busy, so the value becomes 0x02 and waits there.'],
+      [4, 1, 'LEAK. The value is replaced: 0x02 becomes 0x04. ALARM hasn’t seen HEAT yet, and now it’s gone.', 2],
+      [0, 4, 'ALARM asks again and gets 0x04, so it reports the leak. Nobody hears about the heat, and no call returned an error.', 2], [0, 4, DONE + ' It never reported the heat.', 2]],
+    ok: [[0, 0, 'With eSetBits, each event adds its own bit to the value. ALARM is waiting. Go to the next moment.'], [0, 1, 'DOOR. ALARM was waiting, so it wakes up at once, takes 0x01 and is busy until tick 340.'], [2, 1, 'HEAT: too hot. ALARM is busy, so the value becomes 0x02 and waits there.'],
+      [6, 1, 'LEAK. Its bit is added: 0x02 becomes 0x06. Both events wait.'], [0, 6, 'ALARM asks again, gets 0x06, and reports the heat and the leak.'], [0, 6, DONE]] },
+  keep: { sent: ['DOOR', 'HEAT', 'LEAK'], bad: '0, 0, &got,', good: '0, ALL, &got,',
+    bug: [[0, 0, 'The second number says which bits to clear after reading. Here it’s 0: none. ALARM is waiting. Go to the next moment.'],
+      [1, 1, 'DOOR. ALARM wakes up and gets 0x01. But nothing clears the value, so the DOOR bit stays 1.', 1],
+      [3, 1, 'HEAT. The value becomes 0x03. The old DOOR bit is still in there.', 1],
+      [7, 1, 'LEAK. The value becomes 0x07.', 1],
+      [7, 7, 'ALARM asks again and gets 0x07. It reports all three, but nobody opened the door again.', 1],
+      [7, 7, 'Nothing new is pending, so ALARM is blocked, even though the value is still 0x07. The next event brings all three alarms back.', 7]],
+    ok: [[0, 0, 'ALL clears every bit after reading. ALARM is waiting. Go to the next moment.'], [0, 1, 'DOOR. ALARM wakes up and gets 0x01, and the value goes back to 0.'], [2, 1, 'HEAT. The value becomes 0x02.'], [6, 1, 'LEAK. The value becomes 0x06.'], [0, 6, 'ALARM asks again and gets 0x06: heat and leak, and nothing old.'], [0, 6, DONE]] },
+  count: { sent: ['DOOR', 'DOOR', 'DOOR'], bad: 'if (got & DOOR) { doors++; }', good: 'value = value + 1;',
+    bug: [[0, 0, 'Now ALARM must count how often the door opens. It adds 1 each time it sees the DOOR bit. Go to the next moment.'],
+      [0, 1, 'The door opens. ALARM wakes up, sees the bit and counts 1. Then it’s busy until tick 340.'],
+      [1, 1, 'The door opens again while ALARM is busy. The DOOR bit goes to 1 and waits.'],
+      [1, 1, 'And once more. The bit is already 1, and it stays 1. Nothing in it says “two times”.', 1],
+      [0, 1, 'ALARM asks again, sees the bit and counts one more. That makes 2, but the door opened 3 times.', 1], [0, 1, DONE + ' It counted 2 of 3.', 1]],
+    ok: [[0, 0, 'The same value can also be used as a number that goes up by 1 for each event. Go to the next moment.'], [0, 1, 'The door opens: the value goes to 1, and ALARM wakes up and takes it. It has counted 1.'], [1, 1, 'The door opens again while ALARM is busy. The value goes to 1 and waits.'],
+      [2, 1, 'And once more: the value goes from 1 to 2.'], [0, 2, 'ALARM asks again and gets 2. It adds 2, not 1, so it has counted 3. That’s right.'], [0, 2, DONE + ' It counted 3 of 3.']] },
+  none: { sent: ['DOOR', 'HEAT', 'LEAK'], bad: '2048, NULL, 2, NULL);', good: '2048, NULL, 2, &alarm_task);',
+    bug: [[0, 0, 'xTaskCreate got NULL as its last argument, so it stored the handle nowhere. ALARM runs and waits as usual, but alarm_task is still NULL.'],
+      [0, 0, 'DOOR. The interrupt notifies alarm_task, and that’s NULL: no task at all. The kernel’s own check, configASSERT, stops the program.']],
+    ok: [[0, 0, 'xTaskCreate stored the handle in alarm_task. ALARM is waiting. Go to the next moment.'], [0, 1, 'DOOR. The handle tells the kernel which task to wake. ALARM gets 0x01.'], [2, 1, 'HEAT. The value becomes 0x02.'], [6, 1, 'LEAK. The value becomes 0x06.'], [0, 6, 'ALARM asks again and gets 0x06.'], [0, 6, DONE]] }
+};
+/* What the program has printed so far. */
+function printed(id, bug, i) {
+  if (id === 'none' && bug) return i ? ['ASSERT FAILED in …/tasks.c at line 8147'] : ['(nothing yet)'];
+  const b = BUGS[id], out = [], say = (t, got, n) => {
+    const p = `[${String(t).padStart(6)}] `;
+    if (id === 'count') { out.push(p + `counted ${n} so far`); return; }
+    out.push(p + 'got ' + hex(got).toLowerCase()); NAMES.forEach((x, k) => { if (got >> k & 1) out.push(p + '  ' + x.toLowerCase()); });
+  };
+  const m = b[bug ? 'bug' : 'ok'];
+  if (i >= 1) say(100, m[1][1], 1);
+  if (i >= 4) say(340, m[4][1], bug ? 2 : 3);
+  return out.length ? out : ['(nothing yet)'];
+}
+function breakPic(id, s) {
+  const b = BUGS[id], m = b[s.bug ? 'bug' : 'ok'], [v, got, , bad = 0] = m[s.i], t = TIMES[s.i], dead = id === 'none' && s.bug && s.i > 0, e = t + 5;
+  const r = rows(e, dead ? [] : [[100, 340, id === 'count' ? `took ${m[1][1]}` : hex(m[1][1])], [340, 580, m[4] ? id === 'count' ? `took ${m[4][1]}` : hex(m[4][1]) : '']]);
+  if (dead) { r[1].broken = [[104, 640, 'stopped']]; r[2].broken = [[104, 640, 'stopped']]; }
+  const num = id === 'count' && !s.bug;
+  return `<div class="fit">${lanes({ h: 34, to: 640, ticks: HUNDREDS, rows: r, marks: hits(e, b.sent) })}<div class="duo">${bits({ width: 3, fields: num ? [['one number', 3]] : FIELDS, rows: [{ name: 'value', v, broken: bad }] })}`
+    + table('alarm_run', id === 'count' ? [['got', hex(got)], ['doors', s.i < 1 ? 0 : s.i < 4 ? 1 : s.bug ? 2 : 3]] : [['got', hex(got)]]) + '</div></div>';
+}
+const breaker = (id, name, low) => ({ id, name, init: () => ({ i: 0, bug: true }),
+  view(s) {
+    const b = BUGS[id], m = b[s.bug ? 'bug' : 'ok'];
+    return { pic: breakPic(id, s), say: m[s.i][2], line: s.bug ? b.bad : b.good,
+      ctl: row(btn('next', 'Next moment', s.i < m.length - 1 ? 'go' : '', { off: s.i >= m.length - 1 }), btn('zero', 'Start again')) + row(btn('bug', 'With the bug', '', { v: 1, pressed: s.bug }), btn('bug', 'Repaired', '', { v: 0, pressed: !s.bug })),
+      low: `<section><h2>What it prints</h2>${term(printed(id, s.bug, s.i), { top: true, h: 126 })}</section>${low}` };
+  },
+  on: { next(s) { s.i++; }, zero(s) { s.i = 0; }, bug(s, v) { s.bug = !!v; s.i = Math.min(s.i, BUGS[id][v ? 'bug' : 'ok'].length - 1); } } });
+
+/* ---------- At work: a coin slot that sends one pulse for every 10 cents ---------- */
+const GAP = 50, FIRST = 100;
+/* One coin. A pulse that comes at the same moment as the task asks is counted first. */
+function coin(n, h, counter) {
+  const runs = [], lost = []; let v = 0, i = 0, free = null, sum = 0;
+  const pulse = () => { const t = FIRST + GAP * i++; if (v && !counter) lost.push(t); else v++; return t; };
+  while (i < n || v) {
+    if (free === null) free = pulse();
+    while (i < n && FIRST + GAP * i <= free) pulse();
+    if (v) { runs.push([free, free + h, v]); sum += v; v = 0; free += h; } else free = null;
+  }
+  return { runs, lost, sum };
+}
+function shopPic(s) {
+  const a = coin(s.n, s.h, false), b = coin(s.n, s.h, true), end = Math.max(...a.runs.map(r => r[1]), ...b.runs.map(r => r[1]));
+  const to = Math.ceil((end + 60) / 100) * 100, step = to > 700 ? 200 : 100, wide = s.h / to > .085;
+  const lane = (name, c) => ({ name, kind: 'read', run: c.runs.map(([x, y, g]) => [x, y, wide ? '+' + g : '']), blocked: [[0, to]] });
+  const box = (name, c) => `<div class="box ${c.sum < s.n ? 'broken' : 'on'}">${c.sum * 10} cents</div>`;
+  return `<div class="fit">${lanes({ h: 32, to, ticks: [...Array(Math.floor(to / step) + 1).keys()].map(k => [k * step, String(k * step)]),
+    rows: [{ name: 'pulses', kind: 'write', run: [...Array(s.n).keys()].map(i => [FIRST + GAP * i, FIRST + GAP * i + 4]) }, lane('with semaphore', a), { name: 'lost', broken: a.lost.map(t => [t, t + Math.max(4, to / 24)]) }, lane('with counter', b)] })}`
+    + `<div class="two"><span>Semaphore shows</span><span>Counter shows</span>${box('', a)}${box('', b)}</div></div>`;
+}
+
+/* ---------- Your turn ---------- */
+const EV = [[1, 'DOOR'], [2, 'HEAT'], [4, 'LEAK']], WORDS = ['running', 'ready', 'blocked'];
+function ask() {
+  const kind = rnd(6);
+  if (kind < 2) {
+    const v = 1 + rnd(7), [e, name] = EV[rnd(3)];
+    return { kind, v, e, name, start: v, ans: kind ? e : v | e, line: `xTaskNotifyFromISR(\n  task, ${name},\n  ${kind ? 'eSetValueWithOverwrite' : 'eSetBits'},\n  &woken);`, text: `The value is ${hex(v)} when the interrupt sends ${name}. What is the value afterwards? Tap the bits, then check.` };
+  }
+  if (kind === 2) {
+    const f = rnd(2), n = 1 + rnd(4);
+    return { kind, f, n, ans: f + n - 1, choices: [0, 1, 2, 3, 4].map(i => [i, i]), line: 'xSemaphoreGiveFromISR(\n  sem, &woken);', text: `The task is busy, and its binary semaphore is ${f}. The interrupt now gives it ${n} time${n > 1 ? 's' : ''}. How many of those events are lost?` };
+  }
+  if (kind === 3) {
+    const v = 1 + rnd(3), n = 1 + rnd(3), all = !!rnd(2);
+    return { kind, v, n, all, ans: all ? 0 : v + n - 1, choices: [0, 1, 2, 3, 4, 5].map(i => [i, i]), line: `${n > 1 ? `// ${n} times:\n` : ''}value = value + 1;`, text: `The value counts events and is ${v}. ${n} more come${n > 1 ? '' : 's'} in, then the task ${all ? 'takes all of them' : 'takes one'}. What is the value now?` };
+  }
+  if (kind === 4) {
+    const end = 260 + 20 * rnd(8), e = rnd(2) ? end + 40 + 20 * rnd(8) : end - 20 * (1 + rnd(8)), now = Math.max(e, end);
+    const opts = [Math.min(e, end), now, now + 60];
+    return { kind, end, e, ans: now, choices: opts.map(x => [x, `tick ${x}`]), line: 'xTaskNotifyWait(0, ALL, &got,\n  portMAX_DELAY);', text: `The task is busy until tick ${end} and then asks for a notification. The interrupt sends one at tick ${e}. When does the task get it?` };
+  }
+  const a = 80 + 20 * rnd(6), z = a + 160 + 20 * rnd(6), who = rnd(2), inside = !!rnd(2), t = inside ? a + 100 + rnd(z - a - 120) : z + 40 + rnd(580 - z);
+  return { kind, a, z, who, t, ans: who ? inside ? 1 : 0 : inside ? 0 : 2, choices: WORDS.map((w, i) => [i, w]), line: '', text: `ALARM wakes up at tick ${a} and handles alarms until tick ${z}. Then it waits again. What is ${who ? 'IDLE' : 'ALARM'} at tick ${t}?` };
+}
+function quizPic(q, z) {
+  if (q.kind < 2) {
+    const g = z.guess ?? q.v, r = [{ name: 'value before', v: q.v }, { name: z.done ? 'your answer' : 'value afterwards (tap)', v: g, tap: !z.done, broken: z.done ? g ^ q.ans : 0 }];
+    if (z.done) r.push({ name: 'correct', v: q.ans, changed: q.v ^ q.ans });
+    return bits({ width: 3, fields: FIELDS, rows: r });
+  }
+  const box = (name, text, cls) => `<div class="mail"><p><span>${name}</span></p><div class="box ${cls}">${text}</div></div>`;
+  if (q.kind === 2 || q.kind === 3) {
+    const n = q.n, m = [...Array(n).keys()].map(i => ({ row: 0, at: 2 + i, text: q.kind === 2 ? 'give' : '+1', kind: 'write' }));
+    const v = q.kind === 2 ? 1 : q.ans;
+    return `<div class="fit">${lanes({ h: 42, to: 7, rows: [{ name: 'interrupt' }, { name: 'task', kind: 'read', run: [[0, 6, 'busy']], blocked: [] }], marks: m })}${z.done ? box(q.kind === 2 ? 'the semaphore afterwards' : 'the value afterwards', v, v ? 'on' : 'off') : box(q.kind === 2 ? 'the semaphore before' : 'the value before', q.kind === 2 ? q.f : q.v, (q.kind === 2 ? q.f : q.v) ? 'on' : 'off')}</div>`;
+  }
+  if (q.kind === 4) return `<div class="fit">${lanes({ h: 48, to: 640, now: z.done ? q.ans : undefined, ticks: [0, 200, 400, 600].map(t => [t, String(t)]), rows: [{ name: 'interrupt' }, { name: 'task', kind: 'read', run: [[0, q.end, 'busy'], ...(z.done ? [[q.ans, 640, 'got it']] : [])], blocked: z.done && q.ans > q.end ? [[q.end, q.ans]] : [] }], marks: [{ row: 0, at: q.e, text: 'event', kind: 'write' }] })}</div>`;
+  const busy = [[q.a, q.z]], rest = [[0, q.a], [q.z, 640]];
+  return `<div class="fit">${lanes({ h: 48, to: 640, now: q.t, ticks: [0, 200, 400, 600].map(t => [t, String(t)]), rows: [{ name: 'interrupt' }, { name: 'ALARM', kind: 'read', run: q.who || z.done ? busy : [], blocked: q.who || z.done ? rest : [] }, { name: 'IDLE', run: z.done ? rest : [], ready: z.done ? busy : [] }], marks: [{ row: 0, at: q.a, text: 'event', kind: 'write' }] })}</div>`;
+}
+function why(q) {
+  if (q.kind === 0) return q.v & q.e ? `the ${q.name} bit was already 1. Setting it again changes nothing, so the value stays ${hex(q.v)}.` : `eSetBits only adds the ${q.name} bit. ${hex(q.v)} | ${hex(q.e)} = ${hex(q.ans)}.`;
+  if (q.kind === 1) return q.v & ~q.e ? `overwriting replaces everything. The value is ${hex(q.e)}, and ${list(q.v & ~q.e)} ${(q.v & ~q.e) & (q.v & ~q.e) - 1 ? 'are' : 'is'} lost.` : `overwriting replaces the value with ${hex(q.e)}. It was already ${hex(q.v)}, so you see no difference.`;
+  if (q.kind === 2) return q.f ? `it’s already 1, and it can’t go higher. ${q.n > 1 ? `All ${q.n} are` : 'The new event is'} lost.` : q.n > 1 ? `the first one sets it to 1. The other ${q.n - 1} find${q.n > 2 ? '' : 's'} it at 1 already, so ${q.n > 2 ? 'they’re' : 'it’s'} lost.` : 'it goes from 0 to 1. One event fits.';
+  if (q.kind === 3) return `${q.v} + ${q.n} = ${q.v + q.n} events are waiting. ` + (q.all ? 'Taking all of them puts the value back to 0.' : `Taking one leaves ${q.ans}.`);
+  if (q.kind === 4) return q.e < q.end ? `the task is still busy at tick ${q.e}. The notification stays pending, and the task gets it when it asks, at tick ${q.end}.` : `the task has been blocked since tick ${q.end}. The notification wakes it at tick ${q.e}.`;
+  return [`ALARM has the CPU, so it’s running.`, 'IDLE could run, but ALARM has the CPU. That’s ready.', 'ALARM waits for a notification. That’s blocked, and IDLE has the CPU.', 'ALARM is blocked, so IDLE has the CPU. It’s running.'][q.who ? q.ans === 1 ? 1 : 3 : q.ans ? 2 : 0];
+}
+const path = (nodes, edges, o) => chart({ nodes, edges, view: '-160 -90 320 180', h: 230, w: 116, name: 'Who tells whom', ...o });
+const burst = (n, took) => `<div class="fit">${lanes({ h: 42, to: 7, rows: [{ name: 'interrupt' }, { name: 'EVENT', kind: 'read', blocked: [[0, 5]], run: took ? [[5, 7, '?']] : [] }], marks: [0, 1, 2].map(i => ({ row: 0, at: 1 + i * 1.3, text: 'pulse', kind: 'write' })) })}<div class="mail"><p><span>EVENT’s notification value</span></p><div class="box ${took ? 'off' : 'on'}">${n}</div></div></div>`;
+const TASKS = [
+  { name: 'TODO 1', sig: 'static SemaphoreHandle_t\n  g_event_semaphore = NULL;', what: 'The interrupt now tells a semaphore. It must tell the task. What does it need, to say which task it means?',
+    pic: path([['interrupt', -95, 0], ['EVENT', 95, 0]], [{ d: 'M-35 0H33', x: 0, y: -22, t: 'which?' }]),
+    nudge: 'A notification belongs to a task, so you need a handle to the task, not to a separate object.', steps: ['Delete the semaphore handle and add: static TaskHandle_t g_event_task_handle = NULL;', 'The program compiles again when the other TODOs are done too, because they still use the semaphore.'] },
+  { name: 'TODO 5', sig: 'xTaskCreate( event_task, ...,\n  EVENT_TASK_PRIORITY,\n  NULL );', what: 'In main: let the kernel fill in your new handle, before the interrupt starts.',
+    pic: path([['main', -95, 0], ['EVENT', 95, -50], ['handle', 95, 50]], [{ d: 'M-38 -10L33 -42', x: -14, y: -44, t: 'makes' }, { d: 'M95 -24V22', x: 126, y: 0, t: '?' }]),
+    nudge: 'Which argument of xTaskCreate() have you always passed as NULL?', steps: ['Pass &g_event_task_handle as the last argument instead of NULL, so the interrupt knows which task to notify.'] },
+  { name: 'TODO 2', sig: 'xSemaphoreGiveFromISR(\n  g_event_semaphore,\n  higher_priority_task_woken );', what: 'In the interrupt: tell the task, not the semaphore. Three pulses in one interrupt must arrive as 3.', pic: burst(3, false),
+    nudge: 'You want “add 1 to the task’s counter”, from an interrupt. Look in task.h for a name with both NotifyGive and FromISR.', steps: ['Replace the line with: vTaskNotifyGiveFromISR( g_event_task_handle, higher_priority_task_woken );', 'higher_priority_task_woken is already a pointer here, so it needs no &.'] },
+  { name: 'TODO 3', sig: 'xSemaphoreTake(\n  g_event_semaphore,\n  portMAX_DELAY );\nuint32_t pending_events = 1;', what: 'In the task: wait for the notification, and find out how many events this one wake-up stands for.', pic: burst('0', true),
+    nudge: 'The matching call is ulTaskNotifyTake. It returns a number. Its first argument chooses between “reset to 0” and “subtract 1”: which one fits a task that handles all pending events at once?', steps: ['Replace the two lines with: uint32_t pending_events = ulTaskNotifyTake( pdTRUE, portMAX_DELAY );', 'pdTRUE means: return the number of pending events and reset it to 0.'] },
+  { name: 'TODO 4', sig: 'g_event_semaphore =\n  xSemaphoreCreateBinary();', what: 'In main: clean up. What does the program not need any more?',
+    pic: path([['interrupt', -95, 0], ['semaphore', 0, -58], ['EVENT', 95, 0]], [{ d: 'M-35 8H33', x: 0, y: 28, t: 'directly' }], { bad: 1 }),
+    nudge: 'Delete the create call and its assert.', steps: ['Delete the line with xSemaphoreCreateBinary() and the configASSERT below it.', 'You can delete the #include of semphr.h as well.'] }
+];
+
+Kit.lesson({ parts: [
+  { id: 'see-it', name: 'See it', steps: [
+    see('sem', 'Semaphore', 'sem', 'An interrupt must tell a task that something happened. A binary semaphore is a flag for that: 0 or 1. Tap “Event” three times.', 'sem =\n  xSemaphoreCreateBinary();',
+      `<section><h2>Two words</h2><ul><li><b>Blocked:</b> the task waits for something and uses no CPU time. Drawn as a thin line.</li><li><b>Running:</b> the task has the CPU. Drawn solid, in blue, because it gets events from an interrupt.</li></ul></section><section><h2>What’s wrong with a flag?</h2><p>Nothing, as long as the task is quick. But when a second and a third event come in while the task is busy, a flag can’t hold more than one of them. The call does tell you: <code>xSemaphoreGiveFromISR</code> then returns <code>errQUEUE_FULL</code>. But few programs look at it.</p><p>Often that’s fine: “there’s new data” is still true if you say it once. When you need to know <b>how many</b>, it isn’t.</p></section>`),
+    see('cnt', 'Counter', 'cnt', 'Every FreeRTOS task has a number of its own: its notification value. An interrupt can add 1 to it. Tap “Event” three times.', 'value = 0;',
+      `<section><h2>Where does the number live?</h2><p>Inside the task. The kernel keeps a small record for every task, with its name, its priority and more. The notification value is in there: 32 bits, 0 at the start.</p><p>So there’s nothing to create. You only need to know <b>which task</b> to tell. That’s what a task handle is for.</p></section><section><h2>Take all, or take one?</h2><ul><li><b>Take all:</b> the value goes back to 0, and you learn how many there were. Good if the task can handle them together.</li><li><b>Take one:</b> the value goes down by 1. Good if every event needs its own round of work.</li></ul><p>The code line shows what the kernel does inside. The two calls that do this are what you’ll look for in the exercise.</p></section>`),
+    see('bit', 'Bits', 'bit', 'The same number can also say what happened, with one bit per event. Tap one event, then the others while the task is busy.', 'value = 0;',
+      `<section><h2>The | sign</h2><p><code>|</code> is OR: the result has a 1 wherever one of the two numbers has a 1. So <code>value | HEAT</code> puts the HEAT bit at 1 and leaves the others alone.</p><p>You see 3 of the 32 bits. The number on the right is the same value in hexadecimal.</p></section><section><h2>What bits can’t do</h2><p>They tell you <b>what</b> happened, but not how often, and not in which order.</p></section>`)
+  ] },
+
+  Kit.code({ lines: SRC, steps: STEPS, means, pic: codePic, big: 'Next switch',
+    intro: 'An alarm task hears about three sensors. Run it line by line, or tap a line to see what it means. “Next switch” runs until the CPU jumps.',
+    low: `<section><h2>Read the picture</h2><p>One row for the interrupt, then the tasks, the most urgent on top. Time runs to the right, in ticks of 1 ms.</p><ul><li><b>Solid</b> is <b>running</b>: it has the CPU. Only one task can have it.</li><li><b>Dashed</b> is <b>ready</b>: it could run, but a more urgent task has the CPU.</li><li><b>A thin line</b> is <b>blocked</b>: it waits for something.</li></ul><p>IDLE is a task that the kernel makes itself. It has the lowest priority, 0, and runs when nobody else can. The kernel also makes a task for timers. It runs for a moment at the start and then only waits, so it’s not in the picture.</p></section>
+<section><h2>Play with it on the laptop</h2><p>This is <code>example.c</code> in <code>freertos/04-task-notify</code>. Run it for 3 seconds, in <code>practice/freertos</code>:</p><pre class="prog"><span>make EX=04-task-notify example</span></pre><p>It’s the real FreeRTOS kernel. Only the interrupt is pretended: the kernel’s tick calls <code>sensor_isr</code>. Your times can be 1 or 2 ticks later than here, because Linux also has other things to do.</p>
+<details><summary>Change 240 to 40. What’s different?</summary><p>ALARM is now faster than the sensors, so every event gets its own wake-up: <code>0x01</code> at tick 100, <code>0x02</code> at 200 and <code>0x04</code> at 300. The task waits in between.</p></details>
+<details><summary>Delete the <code>if (hit != 0)</code>. What’s new in the output?</summary><p>You also get <code>got 0x00</code>. A notification with the number 0 changes no bit, but it’s still a notification, and it wakes the task for nothing.</p></details></section>` }),
+
+  { id: 'break-it', name: 'Break it', steps: [
+    breaker('over', 'Overwrite', `<section><h2>What you’d notice</h2><p>An alarm that is missing now and then, only when two events come close together. On your desk, with one event at a time, it always works.</p><p><code>eSetValueWithOverwrite</code> isn’t wrong in itself. It fits when only the newest value matters, such as a temperature.</p></section>`),
+    breaker('keep', 'No clear', `<section><h2>What you’d notice</h2><p>Every alarm seems to work the first time. After that, old alarms come back with each new one.</p><p>A task that <b>waits</b> for a notification looks at “is one pending?”, not at the value. That’s why ALARM can be blocked while its value is 0x07.</p></section>`),
+    breaker('count', 'Count', `<section><h2>What you’d notice</h2><p>A total that is too low, and only after busy moments. It never catches up: what’s lost stays lost.</p><p>One bit per event tells you <b>what</b> happened. To know <b>how often</b>, use the value as a number, and add what you got, not 1. Your exercise is about this.</p></section>`),
+    breaker('none', 'No handle', `<section><h2>What you’d notice</h2><p>All is fine until the first interrupt. The same happens when the interrupt comes <b>before</b> the task is created, because the handle is still NULL then. So create the task first, and switch on the interrupt after that.</p><p><code>configASSERT</code> is the kernel’s check for things that can’t be right. Your <code>FreeRTOSConfig.h</code> decides what it does. If you don’t define it, nothing is checked: the kernel then writes to memory near address 0. In the simulator that crashes with “Segmentation fault”. On a chip, it depends on what’s at that address.</p></section>`)
+  ] },
+
+  { id: 'at-work', name: 'At work', init: () => ({ n: 5, h: 120 }),
+    view(s) {
+      const a = coin(s.n, s.h, false), l = a.lost.length;
+      return { pic: shopPic(s),
+        say: `The coin slot sends ${s.n} pulse${s.n > 1 ? 's, 50 ms apart' : ''}. The task is busy for ${s.h} ms each time. ` + (l ? `The semaphore loses ${l}, the counter none.` : 'Neither version loses any.'),
+        ctl: '<span class="lab">Coin, in cents (1 pulse for every 10)</span>' + row(...[1, 2, 5, 10].map(n => btn('put', n * 10, '', { v: n, pressed: s.n === n }))) + slider('busy', 1, 30),
+        sliders: { busy: { value: s.h / 10, label: `Updating the display takes ${s.h} ms` } },
+        low: `<section><h2>What you see</h2><p>A vending machine shows how much money you put in. It’s the same coin twice, with two versions of the program. Each blue bar is one time that the task updates the display. The number in it is how many pulses it took. Between the bars, the task is blocked. Stripes are pulses that the semaphore lost.</p><p>With the counter, the task took pulses ${coinWakes(s)} and still has the right amount.</p><p>The numbers for this machine are made up. Many real coin slots send pulses like this, but with their own number of pulses and their own timing.</p></section><section><h2>Try it</h2><p>For each coin, find the longest display time with which the semaphore still counts right. For 20 cents there’s no limit.</p><details><summary>Why is there no limit for 20 cents?</summary><p>The first pulse wakes the task, and the second one waits in the flag. A flag can hold 1 event, so with 2 pulses nothing gets lost.</p></details><h2>Could a semaphore count?</h2><p>Yes. A <b>counting semaphore</b> is one that can go higher than 1. It’s the right choice when several tasks take from the same counter. For one task, the notification does the same without an extra object.</p></section>` };
+    },
+    on: { put(s, n) { s.n = n; }, busy(s, v) { s.h = v * 10; } } },
+
+  { id: 'your-turn', name: 'Your turn', steps: [
+    Kit.quiz({ ask, pic: quizPic, why,
+      ready: '<p>Then go to “Write it”, above.</p></section><section><h2>If you’re stuck</h2><ul><li>A <b>binary semaphore</b> is 0 or 1, never more.</li><li>A <b>counter</b> goes up by 1 for each event.</li><li><b>eSetBits</b> adds bits. <b>eSetValueWithOverwrite</b> replaces everything.</li><li>A task that’s <b>busy</b> gets the notification when it asks. A task that’s <b>blocked</b> gets it at once.</li><li>IDLE only runs when no other task can.</li></ul>' }),
+    Kit.write({ tasks: TASKS, run: [['On the laptop', ['cd ~/microzed-linux/practice/freertos', 'make EX=04-task-notify run']]],
+      intro: 'The starter works, with a binary semaphore. Run it first, and stop it with Ctrl-C. Compare the two numbers at the end of each line, “handled” and “ISR raised”: after each group of 3 pulses, they’re 2 further apart. Then change <code>exercise.c</code>. There are no automatic checks. It’s right when the two numbers stay equal, and tick 1000 says “got 3 event(s)”. See “Expected output” in the README.',
+      first: 'Try it on your own first, for 15 to 20 minutes. The steps are nearly the answer.',
+      after: 'Once it works, compare your code with the model answer: <code>diff -u 04-task-notify/exercise.c 04-task-notify/solution.c</code>',
+      low: `<section><h2>What’s different from the example</h2><ul><li>The event has no name. The only question is <b>how many</b> pulses there were, so the value is a number, not a set of bits.</li><li>That needs another pair of calls: one that adds 1, and one that takes. The names are in <code>task.h</code>.</li><li>The three pulses come within <b>one</b> interrupt. The task can’t run in between, however fast it is.</li></ul><h2>Good to know</h2><ul><li>Only one task can receive a notification: the one whose handle you use.</li><li>An interrupt can send one, but it can never wait for one.</li></ul></section>` })
+  ] }
+] });
+function coinWakes(s) { const n = coin(s.n, s.h, true).runs.length; return n === 1 ? 'once' : `${n} times`; }
+}
+</script>
+</body>
+</html>

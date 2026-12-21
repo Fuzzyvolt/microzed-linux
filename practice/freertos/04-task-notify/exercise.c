@@ -15,7 +15,7 @@
  * Then replace the semaphore with a direct-to-task notification (TODOs).
  * Build and run:   make EX=04-task-notify run
  *
- * Stuck? HINTS.md: a nudge for each part, then the steps.
+ * Stuck? Hints for each TODO: practice/visual/task-notify.html, "Your turn".
  */
 
 #include <stdint.h>
