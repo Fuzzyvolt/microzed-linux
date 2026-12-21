@@ -13,6 +13,8 @@ The UART receive interrupt puts bytes in, and the main loop takes them out. A ri
 ## What to write
 In `exercise.c`: `rb_next`, `rb_init`, `rb_put`, `rb_get`, `rb_count`. The rules are in `ring_buffer.h`.
 
+Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
+
 ## Run
 ```bash
 make

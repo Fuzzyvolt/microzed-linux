@@ -25,6 +25,8 @@ In `exercise.c`:
 - `fault_name`: turn the CFSR bits into a name, in the order given in `hardfault.h`.
 - `fault_print`: the report on the UART. Its layout is up to you.
 
+Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
+
 ## Run
 
 Terminal 1 (laptop):

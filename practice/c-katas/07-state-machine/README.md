@@ -10,7 +10,9 @@ main loop:   while (1) { read_inputs(&in); sm_step(&sm, &in, &out); write_output
 The diagram, the transition table and the output table are in `sample_cycle.h`. `fake_hal.c` is the same fake clock as in kata 06.
 
 ## What to write
-In `exercise.c`: `enter_state` and `time_in_state` (helpers), then `sm_init` and `sm_step`. One small function per state keeps the `switch` short (see the comment at the top of `exercise.c`).
+In `exercise.c`: `enter_state` and `time_in_state` (helpers), then `sm_init` and `sm_step`. How you split up `sm_step` is your choice: aim for short functions.
+
+Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
 
 ## Run
 ```bash

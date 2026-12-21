@@ -23,6 +23,8 @@ In `exercise.c`:
 
 The rules are in `uart_rx.h`. `uart_init()` and sending (`uart_putc`, `uart_puts`) are given in `common/uart.c`. Read it: it's the sending half you'd write yourself.
 
+Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
+
 ## Run
 
 Terminal 1 (laptop):

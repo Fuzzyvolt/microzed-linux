@@ -12,6 +12,8 @@
  * This file compiles and runs as it is (it only prints the two main lines).
  * Fill in the TODOs, then compare with solution.c.
  * Build and run:   make EX=01-tasks run
+ *
+ * Stuck? HINTS.md: a nudge for each part, then the steps.
  */
 
 #include <stdint.h>
@@ -40,14 +42,14 @@ void low_priority_task( void * parameters )
     {
         cycle = cycle + 1;
 
-        /* TODO 1: log_line() that cycle `cycle` starts its work. */
+        /* TODO 1: log that cycle `cycle` starts its work. */
 
-        /* TODO 2: pretend to work for LOW_WORK_MS with busy_wait_ticks().
-         *         Remember: it takes TICKS. Convert with pdMS_TO_TICKS(). */
+        /* TODO 2: work for LOW_WORK_MS without giving up the CPU.
+         *         The helper counts in ticks, not ms. */
 
-        /* TODO 3: log_line() that the work is done. */
+        /* TODO 3: log that the work is done. */
 
-        /* TODO 4: block for LOW_SLEEP_MS with vTaskDelay(). */
+        /* TODO 4: sleep for LOW_SLEEP_MS and let other tasks run. */
 
         /* Placeholders: delete both lines when you have written TODO 1-4.
          * The first one only silences "variable set but not used". */
@@ -62,8 +64,8 @@ void high_priority_task( void * parameters )
 
     for( ; ; )
     {
-        /* TODO 5: log "woke up", busy work HIGH_WORK_MS, log "done",
-         *         vTaskDelay() HIGH_SLEEP_MS. */
+        /* TODO 5: the same pattern for HIGH: "woke up", work, "done", sleep.
+         *         (Expected output: README.) */
 
         /* Placeholder: delete it when TODO 5 is done. */
         vTaskDelay( pdMS_TO_TICKS( 1000 ) );
@@ -76,12 +78,9 @@ int main( void )
 
     log_line( "main: creating tasks" );
 
-    /* TODO 6: create both tasks with xTaskCreate():
-     *     xTaskCreate( function, "NAME", TASK_STACK_WORDS, NULL,
-     *                  priority, NULL );
-     * Store the return value in a BaseType_t and check it with
-     *     configASSERT( result == pdPASS );
-     */
+    /* TODO 6: create both tasks with xTaskCreate(), and stop the program
+     *         if either creation fails. The arguments are documented in
+     *         task.h and in the kernel book, chapter 4. */
 
     log_line( "main: starting the scheduler (stop the program with Ctrl-C)" );
 

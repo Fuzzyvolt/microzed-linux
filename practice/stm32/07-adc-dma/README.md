@@ -40,6 +40,8 @@ In `exercise.c`, five parts. The rules and register names are in `adc_dma.h`.
 
 `adc_hw.c` is given: clocks, TIM6, the ADC scan settings, the factory values, the cache demo. Read it.
 
+Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
+
 ## Run
 
 Terminal 1 (laptop):

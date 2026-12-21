@@ -16,6 +16,8 @@ The tests use plain variables as fake registers. On a chip the same functions ta
 ## What to write
 `ones`, `reg_field_write`, `reg_field_read`, `gpio_set_mode`, `gpio_get_mode` and `gpio_write_bsrr` in `exercise.c`.
 
+Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
+
 ## Run
 ```bash
 make

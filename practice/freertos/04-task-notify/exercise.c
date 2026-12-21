@@ -14,6 +14,8 @@
  *
  * Then replace the semaphore with a direct-to-task notification (TODOs).
  * Build and run:   make EX=04-task-notify run
+ *
+ * Stuck? HINTS.md: a nudge for each part, then the steps.
  */
 
 #include <stdint.h>
@@ -31,8 +33,8 @@
 #define BURST_EVERY_N_ISR_CALLS    5
 #define PULSES_IN_A_BURST          3
 
-/* TODO 1: delete the semaphore handle and add
- *     static TaskHandle_t g_event_task_handle = NULL;            */
+/* TODO 1: the ISR must know which task to notify. What replaces this
+ *         handle? */
 static SemaphoreHandle_t g_event_semaphore = NULL;
 
 static volatile uint32_t g_isr_call_count = 0;
@@ -44,10 +46,8 @@ static void raise_one_event_from_isr( BaseType_t * higher_priority_task_woken )
 {
     g_events_raised_by_isr = g_events_raised_by_isr + 1;
 
-    /* TODO 2: replace this line with
-     *     vTaskNotifyGiveFromISR( g_event_task_handle, higher_priority_task_woken );
-     * Note: if the semaphore is already "given", this call fails and
-     * returns errQUEUE_FULL. That is where events get lost. */
+    /* TODO 2: notify the task instead. Until then: if the semaphore is
+     *         already given, this call fails, and that event is lost. */
     xSemaphoreGiveFromISR( g_event_semaphore, higher_priority_task_woken );
 }
 
@@ -83,9 +83,8 @@ void event_task( void * parameters )
 
     for( ; ; )
     {
-        /* TODO 3: replace these two lines with
-         *     uint32_t pending_events = ulTaskNotifyTake( pdTRUE, portMAX_DELAY );
-         * pdTRUE means: return the count of pending events and reset it to 0. */
+        /* TODO 3: wait for a notification instead. How many events does one
+         *         wake-up stand for now? */
         xSemaphoreTake( g_event_semaphore, portMAX_DELAY );
         uint32_t pending_events = 1;
 
@@ -104,12 +103,11 @@ int main( void )
 {
     helpers_init();
 
-    /* TODO 4: delete the semaphore creation. */
+    /* TODO 4: no longer needed. */
     g_event_semaphore = xSemaphoreCreateBinary();
     configASSERT( g_event_semaphore != NULL );
 
-    /* TODO 5: pass &g_event_task_handle as the last argument instead of
-     * NULL, so the ISR knows which task to notify. */
+    /* TODO 5: get the task's handle, so the ISR can use it. */
     BaseType_t result = xTaskCreate( event_task,
                                      "EVENT",
                                      TASK_STACK_WORDS,

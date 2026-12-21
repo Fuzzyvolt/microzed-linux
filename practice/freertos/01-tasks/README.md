@@ -39,11 +39,13 @@ LOW  (p1)       [##########  ..  #########]....sleeping.....[####  ...
 
 Open `exercise.c` and fill in TODO 1 to 6:
 
-1. In `low_priority_task`: log, `busy_wait_ticks(pdMS_TO_TICKS(LOW_WORK_MS))`, log, `vTaskDelay(pdMS_TO_TICKS(LOW_SLEEP_MS))`.
-2. In `high_priority_task`: the same pattern with the HIGH values.
-3. In `main()`: create both tasks with `xTaskCreate()` and check the result.
+1. `low_priority_task`: log, work, log, sleep.
+2. `high_priority_task`: the same pattern with the HIGH values.
+3. `main()`: create both tasks and check the result.
 
 Delete the placeholder lines as the TODOs tell you.
+
+Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
 
 ## Build and run
 

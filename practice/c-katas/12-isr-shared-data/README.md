@@ -24,11 +24,13 @@ A signal really does stop the program at a random instruction, so part 1's bugs 
 
 ## What to write
 In `exercise.c`:
-1. `stats_take`: copy `g_stats` and reset it to zero in one step, with `irq_save()` / `irq_restore()`.
-2. `timer_read64`: read HI, LO, then HI again, and retry if HI changed.
-3. `spsc_init`, `spsc_put`, `spsc_get`: kata 01's queue with `_Atomic` indices and `memory_order_acquire` / `memory_order_release`.
+1. `stats_take`: copy `g_stats` and reset it to zero in one step.
+2. `timer_read64`: read a 64-bit counter through two 32-bit registers, right even at the carry.
+3. `spsc_init`, `spsc_put`, `spsc_get`: kata 01's queue with `_Atomic` indices. You choose the memory order of each load and store.
 
 The rules and pictures are in `isr_shared.h`.
+
+Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
 
 ## Run
 ```bash

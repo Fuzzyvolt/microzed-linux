@@ -14,6 +14,8 @@ wrong:       now >= start + period
 ## What to write
 `every_init`, `every_500ms`, `debounce_init` and `debounce_update` in `exercise.c`. The timing pictures are in `timers.h`.
 
+Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
+
 ## Run
 ```bash
 make

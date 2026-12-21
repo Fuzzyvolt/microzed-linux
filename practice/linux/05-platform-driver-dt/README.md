@@ -56,6 +56,8 @@ In `dtpractice.c`:
 
 The sysfs part and `.remove` are given. Model solution: `solution/dtpractice.c` (with its own `solution/Makefile`).
 
+Stuck? [`HINTS.md`](HINTS.md) has a nudge for each part, then the steps.
+
 ## Put the node on the board
 
 You edit a copy of the board's `.dtb` on the laptop, then replace the file on the SD card's boot partition (FAT, `/dev/mmcblk0p1`). Always keep the original next to it.

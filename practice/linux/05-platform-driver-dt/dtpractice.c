@@ -16,6 +16,8 @@
  * It compiles and loads as it is, but binds to nothing until you fix the
  * match table (TODO 1). Compare when done:
  *     diff -u dtpractice.c solution/dtpractice.c
+ *
+ * Stuck? HINTS.md: a nudge for each part, then the steps.
  */
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
@@ -81,12 +83,12 @@ static int dtpractice_probe(struct platform_device *pdev)
 	priv->repeat = 0;
 
 	/*
-	 * TODO 2: read "practice,greeting" with device_property_read_string().
-	 *         If it fails, refuse to bind:
-	 *             return dev_err_probe(dev, ret, "missing practice,greeting\n");
-	 * TODO 3: read "practice,repeat" with device_property_read_u32().
-	 *         If it fails, log that and use 1.
-	 * TODO 4: log the greeting min(repeat, MAX_REPEAT) times with dev_info().
+	 * TODO 2: read "practice,greeting". It is required: without it,
+	 *         log why and refuse to bind.
+	 * TODO 3: read "practice,repeat". It is optional: default 1, and
+	 *         log that you used the default.
+	 * TODO 4: log the greeting "repeat" times, at most MAX_REPEAT.
+	 * <linux/property.h> has the functions that read properties.
 	 */
 
 	/* The sysfs show functions find priv through the device. */

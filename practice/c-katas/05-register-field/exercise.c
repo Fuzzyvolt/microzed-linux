@@ -1,34 +1,27 @@
 /*
  * Kata 05 - register fields. Your code goes here.
  * Read reg_field.h (the MODER and BSRR pictures) and README.md.
+ *
+ * Stuck? HINTS.md: a nudge for each part, then the steps.
  */
 #include "reg_field.h"
 
 /*
  * Return a mask of 'width' ones, right-aligned: width 2 -> 0x3, width 8 -> 0xFF.
  * Write this first; both reg_field functions use it.
- *
- * Trap: for width 32, (1u << 32) - 1 is undefined behaviour in C (shifting
- * by the full width of the type). The sanitizer stops the test if you do it.
- * Handle width 32 with an if.
  */
 static uint32_t ones(uint32_t width)
 {
-    /* TODO */
+    /* TODO: works for every width from 1 to 32. */
     (void)width;
     return 0;
 }
 
 void reg_field_write(volatile uint32_t *reg, uint32_t shift, uint32_t width, uint32_t value)
 {
-    /* TODO, one step per line with named variables:
-     *   field_mask   = ones(width) << shift
-     *   new_bits     = (value << shift) & field_mask   (the mask drops bits that
-     *                                                   don't fit in the field)
-     *   current     = *reg              (ONE read of the register)
-     *   updated      = (current & ~field_mask) | new_bits
-     *   *reg         = updated           (ONE write)
-     */
+    /* TODO: put value in the field, leave every other bit alone. A value
+     *       too big for the field must not spill into its neighbours.
+     *       How many times may you read *reg, and how many times write it? */
     (void)reg;
     (void)shift;
     (void)width;
@@ -38,7 +31,7 @@ void reg_field_write(volatile uint32_t *reg, uint32_t shift, uint32_t width, uin
 
 uint32_t reg_field_read(uint32_t reg, uint32_t shift, uint32_t width)
 {
-    /* TODO: shift the register right, then keep 'width' bits */
+    /* TODO: return the field right-aligned. */
     (void)reg;
     (void)shift;
     (void)width;
@@ -47,7 +40,7 @@ uint32_t reg_field_read(uint32_t reg, uint32_t shift, uint32_t width)
 
 void gpio_set_mode(volatile uint32_t *moder, uint32_t pin, uint32_t mode)
 {
-    /* TODO: 2 bits per pin -> reg_field_write with shift = 2 * pin */
+    /* TODO: use reg_field_write. */
     (void)moder;
     (void)pin;
     (void)mode;
@@ -55,7 +48,7 @@ void gpio_set_mode(volatile uint32_t *moder, uint32_t pin, uint32_t mode)
 
 uint32_t gpio_get_mode(uint32_t moder, uint32_t pin)
 {
-    /* TODO */
+    /* TODO: use reg_field_read. */
     (void)moder;
     (void)pin;
     return 0;
@@ -63,8 +56,8 @@ uint32_t gpio_get_mode(uint32_t moder, uint32_t pin)
 
 void gpio_write_bsrr(volatile uint32_t *bsrr, uint32_t pin, bool high)
 {
-    /* TODO: high -> write bit 'pin'; low -> write bit 'pin + 16'.
-     *       A plain "=" write, not "|=": BSRR is write-only. */
+    /* TODO: one write to *bsrr, no read. Which half of the register sets
+     *       a pin, and which half resets it? */
     (void)bsrr;
     (void)pin;
     (void)high;
