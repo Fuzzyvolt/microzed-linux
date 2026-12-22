@@ -2,8 +2,11 @@
 
 Interactive pages that show an idea before you write it. Open one in a browser, on the laptop or the phone. They need no server.
 
+**Start with `index.html`**, the main page. It lists the 18 lessons in the order of the short path, opens the one where you stopped, and lets you mark an exercise as done. The marks are kept in that browser only.
+
 | Page | Goes with |
 |---|---|
+| `index.html` | the main page: all lessons in order |
 | `ring-buffer.html` | C kata 01 |
 | `register-field.html` | C kata 05 |
 | `tick-timers.html` | C kata 06 |
@@ -63,6 +66,7 @@ A part can have two steps, shown as tabs (`steps`).
   For an exercise outside `c-katas/`, give its folder: `stm32/01-blinky`, `freertos/01-tasks`.
 - Compute every result a second time in a test, not with the page's own code. For the Code part, step the compiled `example.c` in gdb with `test/trace.py` and compare the lines and values with the page. For several tasks, use `test/trace_lines.py`.
 - Answer at least 50 Predict questions with a script. Give some wrong answers too.
+- After a new page, or a change to `kit.js`, `index.html` or the short path, check the main page and the links between the lessons: `node practice/visual/test/index.js /tmp/shots`.
 - Look at every part and step at 390 px and 760 px wide.
 
 ## Pages for the other parts
@@ -101,6 +105,8 @@ Kit.lesson({ parts: [
   { id: 'your-turn', name: 'Your turn', steps: [Kit.quiz({ ask, pic, why, ready }), Kit.write({ tasks, folder, low })] }
 ] });
 ```
+
+A new lesson also goes in the list `lessons` in `kit.js`, in the order of the short path, and gets a small drawing in `index.html` (`ART`) and a place in its `GROUPS`. The name must be the page's own `<h1>`: that's how the kit finds the lesson for “All lessons”, “Next lesson” and the last page you had open.
 
 - `reset` works without a function: it calls `init` again.
 - `tap(s, n)` is called when someone taps a slot or a bit in the picture.
