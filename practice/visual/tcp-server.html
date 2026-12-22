@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Threads and sockets playground</title>
+<meta name="claude:search" content="An interactive lesson on threads and sockets in embedded Linux: a small TCP server in C with bind, listen and accept, one thread per client, a mutex for the data they share, lines that arrive in pieces, and clients that leave without a word. You step through a complete program line by line, break it on purpose, repair a server in a factory, answer practice questions and get hints for writing your own server. Dark grey page with blue threads.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Mono:wght@500;700&family=Red+Hat+Text:wght@400;600&display=swap">
+<link rel="stylesheet" href="kit.css">
+<style>.say{min-height:5.6em}</style>
+</head>
+<body>
+<header class="in"><h1>Threads and sockets</h1><p>Goes with Linux exercise 07</p></header>
+<nav class="in" id="nav" aria-label="Parts of the lesson"></nav>
+<main class="in" id="main"></main>
+<script src="kit.js"></script>
+<script>
+{
+const { lanes, term, prog, vars: table, btn, row, slider, rnd } = Kit;
+const pick = (id, list, now) => row(...list.map(([v, t]) => btn(id, t, '', { v, pressed: v === now })));
+const wide = (...h) => `<div style="width:100%;align-self:start;display:grid;gap:10px">${h.join('')}</div>`;
+const two = n => String(n).padStart(2, '0');
+
+/* ---------- see it: the call ---------- */
+const CALL = [
+  ['Two programs on two computers want to talk. The board is the server: it waits. The laptop is the client: it calls.', '', '–', '–', 'not yet'],
+  ['The server makes a socket. That’s an end of a connection, and for the program it’s just a number, like an open file.', 'ls = socket(…);', 3, '–', 'not yet'],
+  ['It takes a port, a number that says which program on the board you want. A web server has 80, and we take 8000.', 'bind(ls, …);  listen(ls, 5);', '3, port 8000', '–', 'not yet'],
+  ['Now it sleeps until somebody calls. That costs no CPU time.', 'c = accept(ls, NULL, NULL);', '3, port 8000', '–', 'not yet'],
+  ['The laptop calls. accept wakes up and returns a second socket, for this client only.', 'c = accept(ls, NULL, NULL);', '3, port 8000', 4, 'connected'],
+  ['The server talks on socket 4. Socket 3 is only there for new callers.', 'send(c, "12:59\\n", 6, 0);', '3, port 8000', 4, 'got 12:59'],
+  ['Hang up. Then go back to accept, and wait for the next one.', 'close(c);', '3, port 8000', '–', 'done']
+];
+const seeCall = {
+  id: 'call', name: 'The call',
+  init: () => ({ at: 0 }),
+  view(s) {
+    const [say, line, ls, c, laptop] = CALL[s.at], old = CALL[Math.max(0, s.at - 1)];
+    return { pic: wide(table('board: the server', [['for new callers', ls, ls !== old[2]], ['for this client', c, c !== old[3]]]), table('laptop: the client', [['nc … 8000', laptop, laptop !== old[4]]])),
+      say, line: line || '/* two computers */', ctl: row(btn('next', s.at === 6 ? 'Start over' : 'Next step', 'go'), btn('back', 'Back', '', { off: !s.at })),
+      low: `<section><h2>Like a phone at a company</h2><ul><li><b>Address:</b> 10.0.0.134 is the building, your board.</li><li><b>Port:</b> 8000 is the extension.</li><li><b>listen:</b> the phone may ring now.</li><li><b>accept:</b> pick up. You get a line for this caller, and the phone can ring again.</li></ul></section>
+<section><h2>What is TCP?</h2><p>The rules for this kind of connection. All bytes arrive, in the right order, or you get an error. Your adcserve uses the same calls.</p></section>` };
+  },
+  on: { next(s) { s.at = (s.at + 1) % 7; }, back(s) { s.at--; } }
+};
+
+/* ---------- see it: two clients ---------- */
+const seeTwo = {
+  id: 'two', name: 'Two clients',
+  init: () => ({ th: 0, q: 8 }),
+  view(s) {
+    const q = s.q, B = 3, ans = s.th ? B : Math.max(B, q);
+    return { pic: lanes({ to: 14, h: 34, rows: s.th ? [{ name: 'main', kind: 'read', run: [[0, .3], [B, B + .3]], blocked: [[.3, B, ''], [B + .3, 14, 'accept']] }, { name: 'thread A', kind: 'read', run: [[q, q + .4]], blocked: [[.3, q, q > 4 ? 'read' : '']] }, { name: 'thread B', kind: 'write', run: [[B, B + .4]] }]
+        : [{ name: 'main', kind: 'read', run: [[0, .3], [q, q + .4]], blocked: [[.3, q, q > 4 ? 'read' : '']] }, { name: 'laptop A', ready: [[0, q, q > 5 ? 'says nothing' : '']] }, { name: 'phone B', kind: 'write', run: [[ans, ans + .4]], broken: ans > B ? [[B, ans, ans > 6 ? 'waits' : '']] : [] }], ticks: [[0, '0'], [B, '3'], [14, '14 s']] })
+        + table('phone B', [['asks at', B + ' s'], ['gets the answer at', ans + ' s', ans > B]]),
+      say: s.th ? 'main only picks up. Each client gets its own thread, and that thread may sleep as long as it wants. Nobody else has to wait.'
+        : ans > B ? `Laptop A has called and says nothing. The program sleeps in read, waiting for A. So phone B waits ${ans - B} s for its answer.` : 'A was quick this time, so B doesn’t notice anything. But who promises that?',
+      line: s.th ? 'pthread_create(…, client, …);' : 'read(c, …);', ctl: pick('th', [[0, 'One by one'], [1, 'A thread each']], s.th) + slider('q', 1, 12),
+      sliders: { q: { value: q, label: `Laptop A says nothing for ${q} s` } },
+      low: `<section><h2>What is a thread?</h2><p>A second place where the same program runs. It’s what FreeRTOS calls a task. Linux switches between threads, and your MicroZed has two CPU cores, so two of them can really run at the same time.</p></section>
+<section><h2>Shared, or its own?</h2><ul><li><b>Global and static variables</b> exist once. All threads see them.</li><li><b>Local variables</b> exist once per thread. Each thread has its own stack.</li></ul></section>
+<section><h2>Your board has this</h2><p>adcserve works one by one. That’s fine there, because only one laptop collects the samples. A second one has to wait.</p></section>` };
+  },
+  on: { th(s, v) { s.th = v; }, q(s, v) { s.q = v; } }
+};
+
+/* ---------- the whole example, line by line ---------- */
+/* Exactly example.c in linux/07-tcp-server. Change both together. */
+const SRC = String.raw`#include <arpa/inet.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+static pthread_mutex_t lock =
+    PTHREAD_MUTEX_INITIALIZER;
+static int min, sec;
+
+static void *clock_run(void *arg)
+{
+    (void)arg;
+    while (1) {
+        sleep(1);
+        pthread_mutex_lock(&lock);
+        sec++;
+        if (sec == 60) {
+            sec = 0;
+            min++;
+        }
+        pthread_mutex_unlock(&lock);
+    }
+    return NULL;
+}
+
+int main(void)
+{
+    struct sockaddr_in a = { 0 };
+    pthread_t t;
+    char text[32];
+    int ls, c, m, s, n;
+
+    pthread_create(&t, NULL,
+                   clock_run, NULL);
+
+    ls = socket(AF_INET,
+                SOCK_STREAM, 0);
+    a.sin_family = AF_INET;
+    a.sin_port = htons(8000);
+    if (bind(ls, (void *)&a,
+             sizeof a) < 0) {
+        perror("bind");
+        return 1;
+    }
+    listen(ls, 5);
+
+    while (1) {
+        c = accept(ls, NULL, NULL);
+        pthread_mutex_lock(&lock);
+        m = min;
+        s = sec;
+        pthread_mutex_unlock(&lock);
+        n = snprintf(text, 32,
+            "%02d:%02d\n", m, s);
+        send(c, text, (size_t)n, 0);
+        close(c);
+    }
+}`.split('\n');
+const at = (text, from = 0) => SRC.findIndex((l, i) => i >= from && l.includes(text));
+const MAIN = at('int main');
+const MEANS = {
+  '#include <arpa/inet.h>': 'htons and struct sockaddr_in.', '#include <pthread.h>': 'Threads and mutexes. Build with gcc -pthread.', '#include <stdio.h>': 'snprintf and perror.', '#include <sys/socket.h>': 'socket, bind, listen, accept, send.', '#include <unistd.h>': 'sleep and close.',
+  'static pthread_mutex_t lock =': 'A mutex: a lock that one thread can hold at a time.', 'PTHREAD_MUTEX_INITIALIZER;': 'Ready to use, and free.',
+  'static int min, sec;': 'The time. Both threads use it, and the two numbers belong together. That’s why there’s a lock.',
+  'static void *clock_run(void *arg)': 'What the second thread runs. Every thread function looks like this: a pointer in, a pointer out.',
+  '(void)arg;': 'We don’t need the pointer. This only stops a warning.', 'while (1) {': 'Forever.', 'sleep(1);': 'Only this thread sleeps.',
+  'pthread_mutex_lock(&lock);': 'Take the lock. If the other thread has it, sleep until it’s free.', 'sec++;': 'One second more.', 'if (sec == 60) {': 'Is the minute full?', 'sec = 0;': 'Start at 0 again.', 'min++;': 'And one minute more.',
+  'pthread_mutex_unlock(&lock);': 'Give it back. Never forget this one: the others would wait forever.', 'return NULL;': 'Never reached, but the function promises a pointer.',
+  'int main(void)': 'main is a thread, too: the first one.', 'struct sockaddr_in a = { 0 };': 'An address: the kind of network, a port and an IP address. All 0 means: from any network of this board.', 'pthread_t t;': 'The name of the new thread, if we want something from it later.', 'char text[32];': 'Room for the answer.', 'int ls, c, m, s, n;': 'Two sockets, a copy of the time, and a length. These are local, so they belong to main only.',
+  'pthread_create(&t, NULL,': 'Start a thread. NULL: the normal settings.', 'clock_run, NULL);': 'It runs clock_run, and gets NULL as arg.',
+  'ls = socket(AF_INET,': 'A new socket. AF_INET: normal IP addresses.', 'SOCK_STREAM, 0);': 'And TCP.', 'a.sin_family = AF_INET;': 'The address is an IP address.',
+  'a.sin_port = htons(8000);': 'The port. The network sends the high byte first, and your CPU stores the low byte first. htons swaps them.',
+  'if (bind(ls, (void *)&a,': 'Take this port. bind knows many kinds of addresses, so it wants a general pointer …', 'sizeof a) < 0) {': '… and the size. Less than 0 means that it didn’t work.', 'perror("bind");': 'Prints why, for example “Address already in use”.', 'return 1;': 'Give up.',
+  'listen(ls, 5);': 'Clients may call now. Up to about 5 can wait until we pick up.', 'c = accept(ls, NULL, NULL);': 'Sleep until a client calls. Then c is the socket for this client. NULL: we don’t ask who it is.',
+  'm = min;': 'Copy quickly …', 's = sec;': '… and nothing else, because the clock can’t go on while we have the lock.', 'n = snprintf(text, 32,': 'Write into text, at most 32 bytes. n is the length.', '"%02d:%02d\\n", m, s);': 'Two digits each, such as 12:05.',
+  'send(c, text, (size_t)n, 0);': 'Off to the client. We don’t hold the lock here, because a slow network can take long.', 'close(c);': 'Hang up.'
+};
+const means = i => MEANS[SRC[i].trim()] || '';
+const STEPS = (() => {
+  const out = [], v = { min: 0, sec: 0, lock: 'free', c: '–', m: '–', s: '–', main: 'runs', clock: '–' }, log = [];
+  const rec = (ln, say, chg = [], big = false) => out.push({ ln, say, main: big, chg, v: { ...v }, log: [...log] });
+  const L = t => at(t), M = t => at(t, MAIN);
+  rec(M('sockaddr_in a'), 'The program starts with one thread, main. This is an empty address.', [], true);
+  v.clock = 'ready'; rec(M('pthread_create'), 'A second thread. From now on, two places in this program run at the same time.', ['clock']);
+  v.main = 'ready'; v.clock = 'sleeps'; rec(L('sleep(1)'), 'The clock thread sleeps for one second, again and again.', ['clock']);
+  v.main = 'runs'; rec(M('ls = socket'), 'Meanwhile, main makes a socket: number 3.', ['main']);
+  rec(M('sin_family'), 'Fill in the address: the kind …'); rec(M('sin_port'), '… and the port.'); rec(M('if (bind'), 'The port is ours.'); rec(M('listen(ls'), 'Clients may call.');
+  v.main = 'sleeps'; rec(M('accept('), 'Nobody calls yet, so main sleeps.', ['main'], true);
+  v.min = 12; v.sec = 59; v.clock = 'runs'; rec(L('pthread_mutex_lock'), 'Almost 13 minutes later. The clock wakes up and takes the lock.', ['min', 'sec', 'lock'], true); out.at(-1).v.lock = v.lock = 'clock';
+  v.sec = 60; rec(L('sec++'), 'Now it says 12:60. That’s no time at all, but nobody can see it.', ['sec']);
+  log.push('$ nc 10.0.0.134 8000'); v.c = 4; v.main = 'waits'; rec(M('pthread_mutex_lock'), 'At this very moment, the laptop calls. main wakes up with socket 4, and wants the lock. It’s taken, so main waits.', ['c', 'main']);
+  rec(L('if (sec == 60)'), 'The clock goes on.'); v.sec = 0; rec(L('sec = 0'), 'Now it says 12:00, a whole minute too early. Still nobody can see it.', ['sec']); v.min = 13; rec(L('min++'), '13:00. The two numbers fit together again.', ['min']);
+  v.lock = 'main'; v.main = 'runs'; v.clock = 'sleeps'; rec(L('pthread_mutex_unlock'), 'Give the lock back. main was waiting for it, and gets it now.', ['lock', 'main', 'clock']);
+  v.m = 13; rec(M('m = min'), 'Copy the minutes …', ['m'], true); v.s = 0; rec(M('s = sec'), '… and the seconds.', ['s']); v.lock = 'free'; rec(M('pthread_mutex_unlock'), 'Done. The clock can have it again.', ['lock']);
+  rec(M('n = snprintf'), 'Make the text from the copies.'); log.push('13:00'); rec(M('send('), 'The laptop gets it.'); v.c = '–'; log.push('$ '); rec(M('close(c)'), 'Hang up, and nc ends.', ['c']); v.main = 'sleeps'; rec(M('accept('), 'And wait for the next call.', ['main']);
+  return out;
+})();
+const codePic = (p, start) => {
+  const v = start ? { min: 0, sec: 0, lock: 'free', c: '–', m: '–', s: '–', main: '–', clock: '–' } : p.v, c = start ? [] : p.chg, r = k => [k, v[k], c.includes(k)];
+  return wide(`<div class="split">${table('shared', [r('min'), r('sec'), r('lock')])}${table('only in main', [r('c'), r('m'), r('s')])}</div>`, table('threads', [r('main'), r('clock')]), term(start ? ['$ '] : p.log.length ? p.log : ['$ '], { h: 84 }));
+};
+
+/* ---------- break it: no lock ---------- */
+const TEAR = [['before', '12:59'], ['sec++', '12:60'], ['sec = 0', '12:00'], ['min++', '13:00']];
+const tear = {
+  id: 'tear', name: 'No lock',
+  init: () => ({ l: 0, k: 2 }),
+  view(s) {
+    const k = s.k, got = s.l && k ? '13:00' : TEAR[k][1], bad = !s.l && (k === 1 || k === 2);
+    return { pic: wide(table('clock thread', TEAR.map(([a, b], i) => [a, b, i === k])), table('laptop', [['gets', got, bad]])),
+      say: bad ? (k === 2 ? 'sec is 0 already, and min is still 12. Between the two lines, main reads both. The clock seems to jump back by a minute.' : 'main reads right after sec++. 60 seconds? No clock shows that.')
+        : s.l && (k === 1 || k === 2) ? 'main wants to read now, but the clock has the lock. So main waits until min++ is done, and then reads 13:00.' : 'Nothing goes wrong at this moment. That’s why the bug is hard to find: it nearly always works.',
+      line: s.l ? 'pthread_mutex_lock(&lock);' : 'm = min;  s = sec;', ctl: pick('l', [[0, 'No lock'], [1, 'With a lock']], s.l) + '<span class="lab">When does main read?</span>' + pick('k', TEAR.map(([a], i) => [i, i ? 'After ' + a : 'Before']), k),
+      low: `<section><h2>Does it really happen?</h2><p>A loop that counts as fast as it can, and a second thread that reads all the time: on a PC with several cores, 8 of 100 reads were wrong. On one core, 0 in 23 million. So a test on a small computer proves nothing.</p></section>
+<section><h2>Who has to lock?</h2><p><b>Everybody</b> who uses the data, also those who only read. A lock that only one side takes protects nothing.</p><p>The test in the exercise uses ThreadSanitizer. It finds a missing lock even if no value was wrong.</p></section>` };
+  },
+  on: { l(s, v) { s.l = v; }, k(s, v) { s.k = v; } }
+};
+
+/* ---------- break it: half a line ---------- */
+const PARTS = { whole: ['temp\\n'], cut: ['te', 'mp\\n'], both: ['temp\\nnumber\\n'] };
+const half = {
+  id: 'half', name: 'Half a line',
+  init: () => ({ how: 'one', in: 'cut' }),
+  view(s) {
+    const one = s.how === 'one', p = PARTS[s.in], ans = one ? { whole: ['46.9'], cut: ['?', '?'], both: ['?'] }[s.in] : { whole: ['46.9'], cut: ['46.9'], both: ['46.9', '17'] }[s.in], bad = one && s.in !== 'whole';
+    return { pic: wide(table('read() returns', p.map((t, i) => [`read ${i + 1}`, t, bad])), table('answers', [['to the client', ans.join('  '), bad]])),
+      say: !bad ? (one ? 'It works, because the line came in one piece. On your desk it nearly always does.' : s.in === 'both' ? 'The program stops at each \\n. So it finds both questions, and answers both.' : s.in === 'cut' ? 'The program collects until the \\n comes. “te” isn’t a question yet, so it goes on reading.' : 'One line, one question, one answer.')
+        : s.in === 'cut' ? 'The network cut the line in two. The program thinks that “te” is a question, and then “mp”. It knows neither.' : 'Two quick questions arrived together. The program compares the whole text with “temp”. It’s not the same.',
+      line: one ? 'n = read(c, line, 32);' : 'while (… != \'\\n\')', ctl: '<span class="lab">The program</span>' + pick('how', [['one', 'One read'], ['line', 'Until \\n']], s.how) + '<span class="lab">How the bytes arrive</span>' + pick('in', [['whole', 'Whole'], ['cut', 'Cut'], ['both', 'Two at once']], s.in),
+      low: `<section><h2>TCP carries bytes, not messages</h2><p>It’s like a pipe: all bytes come out in the right order, but nobody marks where one send ended. So you need your own mark. Here it’s the end of the line, <code>\\n</code>.</p></section>
+<section><h2>And if the client hangs up?</h2><ul><li>read returns <b>0</b>. That’s the end, not “nothing yet”.</li><li>Writing to a client that has left can send your program the signal <b>SIGPIPE</b>. It ends the whole server, for all clients! <code>send(…, MSG_NOSIGNAL)</code> returns −1 instead.</li></ul></section>` };
+  },
+  on: { how(s, v) { s.how = v; }, in(s, v) { s.in = v; } }
+};
+
+/* ---------- break it: the same variable ---------- */
+const same = {
+  id: 'same', name: 'Same variable',
+  init: () => ({ own: 0, late: 1 }),
+  view(s) {
+    const A = !s.own && s.late ? 5 : 4, bad = A === 5;
+    return { pic: wide(table('main: c', [['1st accept', 4], ['2nd accept', 5]]), table('threads', [['thread A talks on', A, bad], ['thread B talks on', 5]]), table('clients', [['laptop, 4', bad ? 'no answer, ever' : 'fine', bad], ['phone, 5', bad ? 'two threads!' : 'fine', bad]])),
+      say: s.own ? 'Each thread gets its own int, with a copy of the number. main can do with c whatever it wants.' : bad ? 'The thread got the address of c. Before it looked there, main had put the next client into c. Now two threads talk on 5, and nobody on 4.' : 'Thread A was quick, and read c before the next call. Everything works. Today.',
+      line: s.own ? 'arg = malloc(sizeof *arg);' : 'pthread_create(…, &c);', ctl: pick('own', [[0, 'Pass &c'], [1, 'Pass a copy']], s.own) + '<span class="lab">When does thread A look?</span>' + pick('late', [[0, 'At once'], [1, 'After the 2nd accept']], s.late),
+      low: `<section><h2>One pointer is all you get</h2><p>pthread_create hands exactly one pointer to the new thread. The thread starts <b>some time</b> later. So what the pointer points to must stay as it is until then.</p><p>The safe way: malloc a small box for each thread and put the number in. The thread takes it out, and calls free.</p></section>
+<section><h2>Who cleans up a thread?</h2><p>Either somebody waits for its end with <code>pthread_join</code>, or you say <code>pthread_detach</code>: nobody will wait, clean up by yourself. In a server, use detach. Waiting would make it one by one again.</p></section>` };
+  },
+  on: { own(s, v) { s.own = v; }, late(s, v) { s.late = v; } }
+};
+
+/* ---------- at work: panels in a factory ---------- */
+const MAX = 380;  /* threads that fit into a 32-bit program with 8 MB of stack addresses each. Measured on an emulated Zynq board. */
+const work = {
+  id: 'at-work', name: 'At work',
+  init: () => ({ way: 'one', n: 20 }),
+  view(s) {
+    const { way: w, n } = s, full = Math.ceil(MAX / n), stop = w === 'one' ? 1 : w === 'thread' ? full : 0, bad = stop && stop <= 60;
+    return { pic: lanes({ to: 60, h: 44, rows: [{ name: 'server', kind: 'read', run: [[0, bad ? (w === 'one' ? .7 : stop) : 60]], broken: bad ? [[w === 'one' ? .7 : stop, 60, stop < 40 ? 'no new clients' : '']] : [] }], ticks: [[0, '0'], [30, '30'], [60, '60 days']] })
+        + table('after 60 days', [['lost connections', n * 60], ['sleeping threads', w === 'one' ? '–' : w === 'thread' ? Math.min(MAX, n * 60) : 'a few', w === 'thread' && bad], ['stops on day', bad ? stop : '–', !!bad]]),
+      say: w === 'one' ? 'On the first day, a panel disappears without a word. The server sleeps in read, and waits for it forever. All the others wait, too.'
+        : w === 'limit' ? 'A thread that hears nothing for 60 seconds hangs up and ends. A panel that’s still alive simply calls again.'
+        : bad ? `Each lost panel leaves a thread that sleeps forever. On day ${stop}, there are ${MAX} of them, and no new thread fits.` : `It holds for 60 days. But the sleeping threads add up, and on day ${full} it’s full. Nobody will remember why.`,
+      line: { one: 'read(c, …);', thread: 'pthread_create(…);', limit: 'setsockopt(…, SO_RCVTIMEO …);' }[w], ctl: '<span class="lab">The server</span>' + pick('way', [['one', 'One by one'], ['thread', 'A thread each'], ['limit', 'Threads and a time limit']], w) + slider('n', 1, 40),
+      sliders: { n: { value: n, label: `Panels that disappear per day: ${n}` } },
+      low: `<section><h2>Find the right way</h2><p>Panels in a factory ask a server for values, over a bad WiFi. When the WiFi breaks, nobody hangs up. The server simply doesn’t hear anything any more.</p><details><summary>Check your answer</summary><p><b>Threads and a time limit.</b> Threads alone only hide the problem for some weeks. Anything that waits for another computer needs a time limit.</p></details></section>
+<section><h2>Why only 380?</h2><p>Each thread reserves 8 MB of addresses for its stack. It uses only a little of that memory, but a 32-bit program has just 3 GB of addresses. After about 380 threads, pthread_create fails.</p></section>
+<section><h2>The time limit in C</h2><pre class="prog"><span>struct timeval tv = { 60, 0 };</span><span>setsockopt(c, SOL_SOCKET,</span><span>  SO_RCVTIMEO, &amp;tv, sizeof tv);</span></pre><p>After 60 seconds without a byte, read returns −1. For your code, that’s the same as a client that left.</p></section>` };
+  },
+  on: { way(s, v) { s.way = v; }, n(s, v) { s.n = v; } }
+};
+
+/* ---------- your turn ---------- */
+const quiz = Kit.quiz({
+  ask() {
+    const kind = rnd(6);
+    if (kind === 0) { const ls = 3 + rnd(3), a = ls + 1, b = ls + 2, who = rnd(3), ans = [a, b, ls][who]; return { kind, ls, a, b, who, ans, choices: [ls, a, b].map(v => [v, v]), text: ['The laptop asks something. On which socket do you answer?', 'The phone asks something. On which socket do you answer?', 'A third client calls. Which socket does accept need?'][who] }; }
+    if (kind === 1) { const m = 1 + rnd(57), l = rnd(2), k = 1 + rnd(3), t = [`${two(m)}:60`, `${two(m)}:00`, `${two(m + 1)}:00`], ans = l ? t[2] : t[k - 1]; return { kind, m, l, k, ans, choices: t.map(v => [v, v]), text: `It was ${two(m)}:59. The clock has just done the marked line, and now main wants to read. What does it get?` }; }
+    if (kind === 2) { const words = Array.from({ length: 1 + rnd(3) }, () => ['temp', 'number', 'hi'][rnd(3)]), tail = rnd(2) ? ['te', 'num', 'h'][rnd(3)] : '', all = words.map(w => w + '\n').join('') + tail, c1 = 1 + rnd(all.length - 1), parts = [all.slice(0, c1), all.slice(c1)]; return { kind, parts, tail, ans: words.length, choices: [0, 1, 2, 3].map(v => [v, v]), text: 'The program collects until \\n. How many questions has it got so far?' }; }
+    if (kind === 3) { const n = 5 + rnd(20), t = 1 + rnd(n - 2), th = rnd(2), ans = th ? 0 : n - t; return { kind, n, t, th, ans, choices: [...new Set([0, n - t, t, n])].sort((a, b) => a - b).map(v => [v, v ? v + ' s' : 'Not at all']), text: `A calls, and says nothing for ${n} s. B calls ${t} s after A. How long does B wait for its answer?` }; }
+    if (kind === 4) { const n = 2 + rnd(4), g = rnd(2), ans = g ? n : 1; return { kind, n, g, ans, choices: [...new Set([1, n, n + 1])].map(v => [v, v]), text: `${n} threads run this function, once each. What is ${g ? 'all' : 'mine'} at the end${g ? '' : ', in each thread'}?` }; }
+    const f = rnd(2), other = rnd(2); return { kind, f, other, ans: f ? 'yes' : 'no', choices: [['yes', 'Yes'], ['no', 'No']], text: `A client has left, and send gets the error EPIPE. ${other ? 'Another client is still connected. ' : ''}Does the server go on?` };
+  },
+  pic(q, z) {
+    if (q.kind === 0) return prog([`ls = socket(…);     /* ${q.ls} */`, `c = accept(ls, …);  /* laptop: ${q.a} */`, `c = accept(ls, …);  /* phone: ${q.b} */`]);
+    if (q.kind === 1) return prog([...(q.l ? ['pthread_mutex_lock(&lock);'] : []), 'sec++;', 'if (sec == 60) {', '    sec = 0;', '    min++;', '}', ...(q.l ? ['pthread_mutex_unlock(&lock);'] : [])], (q.l ? 1 : 0) + [0, 2, 3][q.k - 1]);
+    if (q.kind === 2) return table('read() returned', q.parts.map((p, i) => [`read ${i + 1}`, p.replaceAll('\n', '\\n')]));
+    if (q.kind === 3) return prog(q.th ? ['c = accept(ls, NULL, NULL);', '/* a new thread for c */', 'start_client(c);'] : ['c = accept(ls, NULL, NULL);', 'read_line(c, line, 32);', 'answer(c, line);']);
+    if (q.kind === 4) return prog(['static int all = 0;', '', 'void *work(void *arg)', '{', '    int mine = 0;', '    mine++;', '    pthread_mutex_lock(&lock);', '    all++;', '    pthread_mutex_unlock(&lock);']);
+    return prog([`send(c, out, n, ${q.f ? 'MSG_NOSIGNAL' : '0'});`]);
+  },
+  why(q) {
+    if (q.kind === 0) return q.who === 2 ? 'the first socket is only there for new callers.' : 'accept returned a socket of its own for each client.';
+    if (q.kind === 1) return q.l ? 'main waits for the lock, and gets the finished time.' : q.k === 3 ? 'both lines are done, so the time is right. That was luck.' : 'no lock, so main sees the half-finished time.';
+    if (q.kind === 2) return q.tail ? `each \\n ends one. “${q.tail}” isn’t finished yet.` : 'each \\n ends one, wherever the bytes were cut.';
+    if (q.kind === 3) return q.th ? 'A’s thread sleeps, and B has its own.' : `the program sleeps in read until A says something, and that’s ${q.n - q.t} s more.`;
+    if (q.kind === 4) return q.g ? 'a static variable exists once, and every thread adds 1.' : 'a local variable exists once per thread.';
+    return q.f ? 'send returns −1, and only this client’s thread ends.' : 'the signal SIGPIPE ends the whole program, for everybody.';
+  },
+  ready: '<p>Then go to “Write it”, above.</p>'
+});
+const TASKS = [
+  { name: 'store', sig: 'void store_put(…)\nvoid store_get(…)', what: 'store_put and store_get: keep the newest sample, and copy it out. Many threads call them at the same time.', pic: table('newest', [['number', 17], ['milli_c', 46940]]),
+    nudge: 'The two numbers belong together. Which bug did you see with 12:59 and 13:00?', steps: ['Make a static mutex next to newest, as in the example.', 'In both functions: lock, copy the whole struct, unlock.', 'Both functions must use the same mutex.'] },
+  { name: 'listen_on', sig: 'int listen_on(uint16_t port)', what: 'Make a socket that waits for clients on this port. Return −1 if something fails.', pic: term(['bind: Address already in use'], { top: true, h: 44 }) + table('listen_on(5007)', [['returns', 'a socket'], ['port taken', '-1']]),
+    nudge: 'It’s nearly the example. But stop the example after a call, and start it again at once. What does it say?', steps: ['socket, then sin_family and sin_port, then bind, then listen.', 'Linux keeps the port busy for about a minute after a connection. Before bind, allow it anyway: int on = 1; then setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);', 'If bind or listen returns less than 0: close the socket, and return -1.'] },
+  { name: 'read_line', sig: 'int read_line(int fd, char *line,\n              size_t size)', what: 'Collect bytes until \\n, and make a string of them. Return its length, or −1 if the client has left.', pic: table('“te”, then “mp\\n”', [['line', 'temp'], ['returns', 4]]) + table('the client left', [['returns', '-1']]),
+    nudge: 'If you read 32 bytes at once, you may get the start of the next line, too. What’s the simplest way to never read too much?', steps: ['Read one byte at a time in a loop: ssize_t got = read(fd, &ch, 1);', 'got is 0: the client left. Less than 0: an error. Return -1 for both. Only if errno is EINTR, try again.', 'Is it \\n? Put \\0 at the end, and return the length.', 'Otherwise store it, but only if there’s still room for it and for the \\0. If not, throw it away.'] },
+  { name: 'client_thread', sig: 'void *client_thread(void *arg)', what: 'Talk to one client: read a line, answer it, and so on until the client leaves. Then close the socket.', pic: table('questions', [['temp', '46.9'], ['number', '17'], ['anything else', '?']]),
+    nudge: 'How do you find out that the client has left? There are two places: when you read, and when you write.', steps: ['while (read_line(fd, line, sizeof line) >= 0), with local arrays for the line and the answer.', 'store_get into a local struct. Then compare with strcmp(line, "temp") == 0.', 'snprintf the answer, with \\n at the end. For the temperature, use "%.1f\\n" and divide milli_c by 1000.0.', 'send(fd, out, strlen(out), MSG_NOSIGNAL). If it returns less than 0, leave the loop.'] },
+  { name: 'serve', sig: 'int serve(int listener)', what: 'Wait for clients, and start a client_thread for each. Return −1 if accept fails for good.', pic: table('threads', [['main', 'accept'], ['laptop', 'client_thread'], ['phone', 'client_thread']]),
+    nudge: 'What do you give the thread, so that it still finds the right number when the next client has called?', steps: ['Forever: int c = accept(listener, NULL, NULL). Less than 0: if errno is EINTR, go on, otherwise return -1.', 'int *arg = malloc(sizeof *arg); then *arg = c. client_thread frees it.', 'pthread_create with client_thread and arg. If it doesn’t return 0: free(arg) and close(c).', 'pthread_detach(t), because nobody will wait for it.'] }
+];
+const write = Kit.write({
+  tasks: TASKS,
+  run: [['On the laptop', ['cd ~/microzed-linux/practice/linux', 'cd 07-tcp-server', 'make']], ['Try the whole server', ['make run']], ['And in a second terminal', ['nc localhost 5007']], ['Then on the board', ['make push', 'ssh root@10.0.0.134', '/root/ex07/server']]],
+  intro: 'A server that measures the temperature of the chip, and answers everybody who asks. Write your code in <code>exercise.c</code>. <code>make</code> checks it on the laptop, and you don’t need the board for that.',
+  after: 'In nc, type temp or number, and press Enter. On the laptop, the temperature is made up. On the board it’s real: call it with nc 10.0.0.134 5007, from two terminals at the same time. When all checks pass, <code>make diff</code> compares your code with the model solution.',
+  low: '<section><h2>What’s different from the example</h2><ul><li>The clients <b>ask</b> something, so you have to read.</li><li>Each client gets its own thread, and can stay as long as it wants.</li></ul></section>'
+});
+
+Kit.lesson({
+short: {
+  is: 'A socket is one end of a network connection. A thread is a second place where your program runs. With both, one program can answer many computers.',
+  problem: ['Your board measures something, and a laptop and a phone want to see it. Both can call at any time. One of them may be slow, or disappear in the middle.', 'If your program waits for one client, it can’t do anything else. So each client gets its own thread. But then several threads use the same data.'],
+  where: ['adcserve and the web page on your MicroZed', 'Printers, routers, measuring instruments', 'Machines that report to a control room'],
+  first: [['mutex', 'what a lock is for'], ['sysfs', 'a socket is a number, like an open file'], ['tasks', 'several loops at the same time']],
+  then: ['Write a small server that several clients can use', 'Share data between threads without half-finished values', 'Handle lines that come in pieces, and clients that leave']
+},
+recap: {
+  main: 'One thread per client, one lock for what they share, and never trust the other side.',
+  lines: [['c = accept(ls, NULL, NULL);', 'Sleep until a client calls. c is its own socket.'], ['pthread_create(&t, NULL,\n               clock_run, NULL);', 'Start a second thread in clock_run.'], ['pthread_mutex_lock(&lock);', 'Everybody who uses the shared data takes the lock first.'], ['a.sin_port = htons(8000);', 'The port, with its two bytes in network order.']],
+  rules: ['Lock, copy, unlock. Don’t send while you hold the lock.', 'TCP has no messages. Collect until your end mark.', 'read returns 0: the client left. Close the socket.', 'Each thread gets its <b>own copy</b> of what it needs.', 'Give everything that waits for another computer a time limit.']
+},
+parts: [
+  { id: 'see-it', name: 'See it', steps: [seeCall, seeTwo] },
+  Kit.code({ lines: SRC, steps: STEPS, means, pic: codePic, big: 'Next part',
+    intro: 'A clock with two threads: one counts, and main tells the time to everybody who calls. The line jumps between them. Go line by line, or tap any line.',
+    low: `<section><h2>Play with it</h2><p>This is <code>example.c</code> in <code>linux/07-tcp-server</code>. On the laptop:</p><pre class="prog"><span>make example</span></pre><p>In a second terminal:</p><pre class="prog"><span>nc localhost 8000</span></pre><p><code>nc</code> is a small program that connects and shows what comes. For the board, use <code>make push-example</code>.</p></section>
+<section><h2>Try this</h2>
+<details><summary>Call it, stop it with Ctrl-C, and start it again at once. What happens?</summary><p>“bind: Address already in use”. Linux keeps the port busy for about a minute after a connection. In the exercise, you switch that off.</p></details>
+<details><summary>What happens if you forget htons?</summary><p>The server runs, but on port 16415. 8000 is 0x1F40, and with the bytes swapped it’s 0x401F.</p></details>
+<details><summary>The clock runs slow after some days. Why?</summary><p>sleep(1) takes at least a second, and the other lines come on top. For a real clock, ask Linux for the time each time.</p></details></section>
+<section><h2>Tested on</h2><p>A PC, and an emulated Zynq board with Linux 6.8, not a real MicroZed. The factory is made up.</p></section>` }),
+  { id: 'break-it', name: 'Break it', steps: [tear, half, same] },
+  work,
+  { id: 'your-turn', name: 'Your turn', steps: [quiz, write] }
+] });
+}
+</script>
+</body>
+</html>

@@ -10,6 +10,13 @@
 02-gpio-libgpiod/*_solution
 02-gpio-libgpiod/*_native
 02-gpio-libgpiod/button_v2
+07-tcp-server/test_exercise
+07-tcp-server/test_solution
+07-tcp-server/race_*
+07-tcp-server/server
+07-tcp-server/server_solution
+07-tcp-server/example
+07-tcp-server/*_native
 *.o
 *.ko
 *.mod
