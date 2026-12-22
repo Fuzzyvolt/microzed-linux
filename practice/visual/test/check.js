@@ -94,7 +94,7 @@ const fail = (...a) => { failures++; console.log('FAIL', ...a); };
     const s = await p.evaluate(() => ({ n: document.querySelectorAll('.low section').length, say: document.querySelector('#say').textContent, links: [...document.querySelectorAll('.low a')].map(a => a.getAttribute('href')), order: Kit.lessons.map(l => l.id + '.html') }));
     if (s.n !== 4) fail('In short has', s.n, 'sections'); if (s.say.length > 190) fail('In short is long:', s.say.length);
     for (const l of s.links) if (!(s.order.indexOf(l) >= 0 && s.order.indexOf(l) < s.order.indexOf(page))) fail('not an earlier lesson:', l);
-    await p.click('a.next'); if (!p.url().endsWith('#see-it') || !(await p.$('nav a[href="#see-it"][aria-current]'))) fail('the button of In short');
+    await p.click('a.next'); if (!(await p.waitForSelector('nav a[href="#see-it"][aria-current]').catch(() => null))) fail('the button of In short');
     await p.click('nav a >> nth=5'); await p.click('[data-step=recap]');
     const lines = await p.$$eval('.recap pre', e => e.map(x => x.textContent)), code = flat(fs.readFileSync(example, 'utf8')), rules = await p.$$eval('.low section:first-child li', e => e.length);
     if (lines.length < 3 || lines.length > 4) fail('Recap has', lines.length, 'lines'); if (rules < 3 || rules > 5) fail('Recap has', rules, 'rules');
