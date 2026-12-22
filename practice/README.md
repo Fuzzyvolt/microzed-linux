@@ -1,6 +1,6 @@
 # Practice kit: embedded C, embedded Linux, FreeRTOS, STM32
 
-Write real code, run it against tests, then compare it with a model solution. There are four parts. Don't do them one after the other: start with the [short path](#short-path-19-exercises) below, which mixes them.
+Write real code, run it against tests, then compare it with a model solution. There are four parts. Don't do them one after the other: start with the [short path](#short-path-21-exercises) below, which mixes them.
 
 | Part | Folder | Runs on | What it covers |
 |---|---|---|---|
@@ -11,7 +11,7 @@ Write real code, run it against tests, then compare it with a model solution. Th
 
 Each exercise folder holds:
 - a header or README with the concept and a small diagram
-- a lesson, for the warm-up and the 19 exercises of the short path: the topic explained from zero, with a complete program (`example.c`) to run and change. Each lesson is one interactive page in [`visual/`](visual/README.md): picture, code, questions and hints.
+- a lesson, for the warm-up and the 21 exercises of the short path: the topic explained from zero, with a complete program (`example.c`) to run and change. Each lesson is one interactive page in [`visual/`](visual/README.md): picture, code, questions and hints.
 - `exercise.c` (or a starter file) with `TODO`s. It compiles as it is, and the tests fail until you fill it in.
 - hints, for the short path's exercises: on the lesson page, under "Your turn". First a nudge for each part, then the detailed steps. There, the `TODO`s only say what the code must do. In the other exercises the `TODO`s still list the steps.
 - the tests, or an expected-output section for the Linux and FreeRTOS parts. The STM32 projects run their checks on the board and print `PASS`/`FAIL` over the serial port.
@@ -22,7 +22,7 @@ Each exercise folder holds:
 You can't write code for something you've never seen. Go up these steps, one topic at a time:
 
 1. **See it.** Open the exercise's lesson page (its `README.md` has the link), and go through the tabs from left to right. It explains the problem and walks through a small, complete program (`example.c`) that uses the same idea for something else.
-2. **Predict it.** Say what the program will print, then run it: `make example` for C and STM32 (both on the laptop, no board needed), `make EX=01-tasks example` for FreeRTOS, `make push-example` for Linux (on the board). A wrong guess shows you exactly what to reread.
+2. **Predict it.** Say what the program will print, then run it: `make example` for C and STM32 (both on the laptop, no board needed), `make EX=01-tasks example` for FreeRTOS, `make push-example` for Linux (on the board; Linux 01 also has `make example`). A wrong guess shows you exactly what to reread.
 3. **Change it.** Do the lesson's small edits. Break it on purpose.
 4. **Write it.** Close the example and do the exercise. Stuck? Take one hint at a time, from the page.
 5. **Still stuck?** Read `solution.c`, understand every line, close it, and write your own version from an empty starter. That's learning too, as long as you don't copy.
@@ -30,9 +30,9 @@ You can't write code for something you've never seen. Go up these steps, one top
 
 Every exercise of the short path has a lesson. Open [`visual/index.html`](visual/index.html) in a browser: it lists them in order and remembers where you stopped. For any other exercise, ask Claude: "Teach me STM32 02 first, I've never seen this." You get the same thing in chat: the idea, a different example to read and change, and then the exercise.
 
-## Short path: 19 exercises
+## Short path: 21 exercises
 
-Start here. These 19 of the 40 exercises cover the core: C on hardware, interrupts, debugging, an RTOS and kernel drivers.
+Start here. These 21 of the 40 exercises cover the core: C on hardware, interrupts, debugging, an RTOS, and Linux from a normal program down to a driver.
 
 First, **C kata 00**: a warm-up on pointers, structs and `volatile`, which every exercise uses. You know them already? Answer five of its Predict questions in a row, and skip it.
 
@@ -43,7 +43,7 @@ First, **C kata 00**: a warm-up on pointers, structs and `volatile`, which every
 5. **FreeRTOS 01–02**: tasks, queue from an ISR.
 6. **C kata 17**: interrupt priorities, and which interrupts may call FreeRTOS.
 7. **FreeRTOS 03–04**: mutex, task notifications.
-8. **Linux 04–06**: character driver, device tree, interrupt with `poll()` and `ioctl()`.
+8. **Linux 01–02, 04–06**: hardware from a normal program (a sensor through files, then pins), and after that your own drivers: character driver, device tree, interrupt with `poll()` and `ioctl()`.
 
 Before each new part (STM32, FreeRTOS, Linux), build and run one model solution. Much of the kit has not run on your hardware yet (see "What was tested where"), so this tells you whether the setup works before you debug your own code.
 
@@ -157,4 +157,5 @@ Go through this before you run `make diff`, and again in an interview before you
 - **Linux 04–06 on ARM** (2026-12-21): the starters and the model solutions build against Linux 6.12.70 for 32-bit ARM with Ubuntu's gcc 13.3, and the solutions behave as their READMEs say on an emulated ARM board (QEMU). Not built with Buildroot's compiler and kernel tree, and not run on the MicroZed.
 - **FreeRTOS 01–06** (2026-12-21): the starters and the model solutions build with gcc 13.3 against FreeRTOS V11.3.3 and run in the POSIX simulator on Ubuntu 24.04. The solutions print what the READMEs show, apart from a tick or two. Not tried on Linux Mint.
 - **Kata 17 and its lesson** (interrupt priorities, added 2026-12-22): gcc 13.3 on Ubuntu 24.04 with the sanitizers, no warnings: 38 checks, and 11 injected bugs were each caught. The page was checked like the other visual lessons, in Chromium only, with 150 Predict questions. `example.c` printed the same on an emulated Cortex-M4 (QEMU) with the real NVIC registers. That a wrong priority damages a queue was tried there too, with the real FreeRTOS V11.3.3: wrong numbers in 18 of 19 runs with priority 0, 1 or 4, in none of 12 with 5 or 6. That emulator keeps all 8 priority bits, so the 4 bits of an STM32 were not tried. Not run on a board.
-- **Linux 01–03**: not cross-compiled, and not run on the board. Their READMEs list what to check first.
+- **Linux 01 and 02 and their lessons** (added 2026-12-22): starters, solutions and examples built for 32-bit ARM with Ubuntu's gcc 13.3 and no warnings from the solutions and examples, and run on an emulated Zynq board (QEMU) with Linux 6.8: 01 with the kernel's real XADC driver (the emulated sensor always gives 0, so real numbers were only tried with the fake tree), 02 with libgpiod 1.6.3 and simulated pins. The page's claims were measured there: which file fails to open, the 16 events in the queue, “busy”, and `poll` without reading the event. The pages were checked like the other lessons, in Chromium only, with 150 Predict questions each. Not run on the MicroZed.
+- **Linux 03**: tested in a BusyBox shell on a PC only, see `linux/README.md`. Not run on the board.

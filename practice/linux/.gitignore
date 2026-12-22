@@ -3,6 +3,8 @@
 01-xadc-iio/xadc_read_solution
 01-xadc-iio/*_native
 01-xadc-iio/fake-iio/
+01-xadc-iio/example
+02-gpio-libgpiod/example
 02-gpio-libgpiod/blink
 02-gpio-libgpiod/button
 02-gpio-libgpiod/*_solution

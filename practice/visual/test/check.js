@@ -83,6 +83,10 @@ const fail = (...a) => { failures++; console.log('FAIL', ...a); };
     for (let i = 0; i < n; i++) {
       await p.click(`[data-do=f][data-v="${i}"]`); await p.click('[data-do=hint]'); await p.click('[data-do=hint]');
       if ((await p.$$('.hint')).length !== 2) fail('hints', i);
+      for (const w of [360, 390]) {
+        await p.setViewportSize({ width: w, height: 844 });
+        if (await p.$$eval('.hint, .hint ol', e => e.some(x => x.scrollWidth > x.clientWidth + 1))) fail('hint text runs out of its box at', w, 'task', i);
+      }
       const o = await wide(p); if (o.page > 0 || o.cut.length) fail('too wide', 'task', i, JSON.stringify(o));
       await p.screenshot({ path: path.join(shots, `390-task-${i}.png`), fullPage: true });
     }

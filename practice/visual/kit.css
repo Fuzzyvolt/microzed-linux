@@ -73,7 +73,7 @@ button:disabled{cursor:default}button:disabled:not(.go,.broken){opacity:.45}
 .vars{font:500 14px/1.6 "Red Hat Mono",monospace;margin:0 0 8px}
 .vars b{display:block;font-weight:700;color:var(--mute);font-size:13px;border-bottom:2px solid var(--rule);margin-bottom:3px}
 .vars span{display:flex;justify-content:space-between;gap:6px;padding:0 4px;border-radius:4px}
-.hint{background:var(--cell);border-radius:8px;padding:10px 14px;margin:0 0 10px}.hint ol{margin:0}
+.hint{overflow-wrap:anywhere;background:var(--cell);border-radius:8px;padding:10px 14px;margin:0 0 10px}.hint ol{margin:0}
 details{margin:0 0 12px;max-width:62ch}summary{cursor:pointer;font-weight:600;min-height:32px}
 /* C code: k keyword, t type, n number, s text, f function, c comment. Never coral or blue: those mean write and read. */
 pre{--k:#cfa8ff;--t:#66d4c3;--n:#f3a3d6;--s:#a9d98c}

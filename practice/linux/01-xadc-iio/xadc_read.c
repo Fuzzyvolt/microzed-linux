@@ -5,6 +5,8 @@
  * find_iio_device() works. Read README.md first. Compare with the model
  * solution when you are done:
  *     diff -u xadc_read.c solution.c
+ *
+ * Stuck? Hints for each function: practice/visual/sysfs.html, "Your turn".
  */
 #include <dirent.h>
 #include <stdio.h>
@@ -67,9 +69,8 @@ static int read_number(const char *device_dir, const char *attribute, double *va
 		return -1;
 	}
 
-	/* TODO: convert text to a number with strtod() and store it in *value.
-	 *       Why strtod() and not atoi()? Look at in_temp0_scale on the board.
-	 * TODO: use strtod()'s second argument to detect "not a number". */
+	/* TODO: turn text into a number and store it in *value.
+	 *       If text is not a number, print an error and return -1. */
 	*value = 0.0;
 	return -1;
 }
@@ -80,13 +81,9 @@ static int read_number(const char *device_dir, const char *attribute, double *va
  */
 static int find_iio_device(const char *wanted_name, char *device_dir, size_t dir_size)
 {
-	/* TODO: opendir(IIO_DIR), then call readdir() in a loop.
-	 * TODO: for each entry (skip "." and ".."), read "<IIO_DIR>/<entry>/name"
-	 *       with read_text_file().
-	 * TODO: when it equals wanted_name, write "<IIO_DIR>/<entry>" into
-	 *       device_dir with snprintf() and stop looking.
-	 * TODO: closedir() before every return.
-	 * Do NOT assume iio:device0: see README, "Common mistakes". */
+	/* TODO: go through the folders in IIO_DIR and find the one whose file
+	 *       "name" holds wanted_name. Write its path into device_dir.
+	 *       Return -1 if there is none. Do not assume iio:device0. */
 	(void)wanted_name;
 	(void)device_dir;
 	(void)dir_size;
@@ -102,18 +99,16 @@ static int print_temperature(const char *device_dir)
 		return -1;
 	}
 
-	/* TODO: read in_temp0_offset and in_temp0_scale the same way.
-	 * TODO: compute the temperature with the IIO rule (README, "Concept").
-	 *       What unit does the rule give for a temperature?
-	 * TODO: print it in degrees C with one decimal, and the three raw values. */
+	/* TODO: get the offset and the scale too, and work out the temperature.
+	 *       Print it in degrees C with one decimal, and the three values
+	 *       you read (README, "Expected output"). Return 0. */
 	return -1;
 }
 
 static int print_vccint(const char *device_dir)
 {
-	/* TODO: read in_voltage0_vccint_raw and in_voltage0_vccint_scale.
-	 *       (Is there an offset file for this channel? ls on the board.)
-	 * TODO: compute and print volts with three decimals. */
+	/* TODO: the same for the voltage in in_voltage0_vccint_*.
+	 *       Print volts with three decimals. Return 0. */
 	(void)device_dir;
 	return -1;
 }

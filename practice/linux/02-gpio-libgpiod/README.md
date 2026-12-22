@@ -1,12 +1,14 @@
 # 02: GPIO from user space with libgpiod
 
+**Start here:** [`visual/gpio-lines.html`](../../visual/gpio-lines.html). One page with the picture, an example program explained line by line, practice questions, and hints for writing it yourself. Open it in a browser, on the laptop or the phone.
+
 Two small programs with libgpiod v1 (the version on the board):
 - (a) `blink`: blink LED D3 ten times.
 - (b) `button`: wait for PB1 edges with `poll()` and print them with their timestamp.
 
 Then, optional, the same with libgpiod v2 (`solution_v2.c`), which you would meet on newer systems.
 
-Not compiled for ARM here. The v1 files and `solution_v2.c` were syntax-checked with gcc 9.4 against the function prototypes copied from the libgpiod v1.6.x and v2 headers (no warnings with `-Wall -Wextra`). Nothing was run on GPIO hardware or gpio-sim. `gpio-sim.sh` was not run.
+What was tested: the starters, the v1 solutions and the example were built for 32-bit ARM (Ubuntu's gcc 13.3, libgpiod 1.6.3) and run on an emulated Zynq board (QEMU, Linux 6.8) with simulated pins (gpio-sim). They behave as described below, also when a line is busy. `gpio-sim.sh` worked there too, without its `modprobe` line. **Not tested:** Buildroot's compiler, the real board, and `solution_v2.c`, which was only syntax-checked against the v2 header.
 
 ## Concept
 

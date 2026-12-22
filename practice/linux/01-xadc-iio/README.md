@@ -1,8 +1,10 @@
 # 01: Read the XADC through IIO sysfs
 
+**Start here:** [`visual/sysfs.html`](../../visual/sysfs.html). One page with the picture, an example program explained line by line, practice questions, and hints for writing it yourself. Open it in a browser, on the laptop or the phone.
+
 Write a C program that finds the XADC in `/sys/bus/iio/devices/`, then prints the die temperature in °C and VCCINT in volts.
 
-Not compiled for ARM here (no cross compiler or board in the session that wrote it). The laptop build (`make native`) was compiled with gcc 9.4 and run against the fake tree from `make-fake-iio.sh`: the solution prints 46.9 °C and 1.001 V, the starter exits with "no IIO device".
+What was tested: the laptop build (`make native`) against the fake tree from `make-fake-iio.sh`: the solution prints 46.9 °C and 1.001 V, the starter exits with "no IIO device". The starter, the solution and the example were also built for 32-bit ARM (Ubuntu's gcc 13.3) and run on an emulated Zynq board (QEMU, Linux 6.8) with the real XADC driver. The solution finds the XADC there, also when another device takes number 0, but the emulated sensor always gives 0. **Not tested:** Buildroot's compiler, and the real board.
 
 ## Concept
 

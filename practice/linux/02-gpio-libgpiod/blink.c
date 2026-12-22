@@ -7,6 +7,7 @@
  *     /etc/init.d/S30myled stop
  *
  * Fill in the TODOs, then compare: diff -u blink.c blink_solution.c
+ * Stuck? Hints: practice/visual/gpio-lines.html, "Your turn".
  */
 #include <errno.h>
 #include <stdio.h>
@@ -52,20 +53,13 @@ int main(int argc, char *argv[])
 		}
 	}
 
-	/* TODO step 1: open the chip by name with gpiod_chip_open_by_name().
-	 *              On NULL: perror() and return 1. */
+	/* TODO: open the chip and ask for the line as an output, dark at first.
+	 *       If somebody else has the line, print a hint about S30myled.
+	 *       On any error, return 1 and leave nothing open. */
 
-	/* TODO step 2: get the line with gpiod_chip_get_line(). */
+	/* TODO: blink BLINK_COUNT times, HALF_PERIOD_US on and HALF_PERIOD_US off. */
 
-	/* TODO step 3: request it as an output, initial value 0, with
-	 *              gpiod_line_request_output(led, CONSUMER, 0).
-	 *              If it fails and errno is EBUSY, print a hint about
-	 *              S30myled. Close the chip before returning. */
-
-	/* TODO step 4: loop BLINK_COUNT times: value 1, sleep, value 0, sleep
-	 *              (gpiod_line_set_value, usleep). */
-
-	/* TODO step 5: gpiod_line_release(), then gpiod_chip_close(). */
+	/* TODO: give the line back and close the chip. */
 
 	(void)chip;
 	(void)led;
