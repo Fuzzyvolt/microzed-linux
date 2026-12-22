@@ -465,7 +465,7 @@ short: {
   is: 'A character driver is C code inside Linux that makes a device look like a file. A program opens it and reads, and your function gives the answer.',
   problem: ['A program can’t touch the hardware or the kernel’s memory. It has to ask Linux, and Linux passes the question on to a driver.', 'Your code then runs in the kernel, where a mistake can take the whole board down. So there are a few strict rules.'],
   where: ['Everything in <code>/dev</code> that you read as a row of bytes, such as a serial port', 'Your own <code>/dev/mybutton</code> on the MicroZed', 'Sensors that have no driver yet'],
-  first: ['C with pointers and structs, and how to load a module with insmod.', ['mutex', 'a lock: the kernel has its own kind, and it works the same way']],
+  first: [['c-warm-up', 'pointers and structs'], 'How to load a module with insmod.', ['mutex', 'a lock: the kernel has its own kind, and it works the same way']],
   then: ['Write a module that programs can read from and write to', 'Return the right number of bytes, whatever size is asked for', 'Copy safely between the kernel and a program'],
 },
 recap: {

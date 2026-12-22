@@ -127,6 +127,8 @@ g[data-tap]{cursor:pointer}g[data-tap]:focus{outline:none}g[data-tap]:focus-visi
 .lane-row .sleep{border-radius:0;color:var(--mute);background:linear-gradient(var(--rule),var(--rule)) center/100% 2px no-repeat}
 .lane-row .k-write{background:var(--write);color:var(--onmark)}.lane-row .k-read{background:var(--read);color:var(--onmark)}
 .lane-row em{font:700 12px/1 "Red Hat Mono",monospace;border-left:3px solid var(--ink);padding:2px 0 0 3px;white-space:nowrap}
+/* Close to the right edge the label goes to the left of its mark. */
+.lane-row em.left{border-left:0;border-right:3px solid;padding:2px 3px 0 0;transform:translateX(-100%)}
 .lane-row em.k-write{background:none;color:var(--write);border-color:var(--write)}.lane-row em.k-read{background:none;color:var(--read);border-color:var(--read)}
 .lane-row u{width:2px;margin-left:-1px;background:var(--ink);box-shadow:0 0 0 2px var(--stage);top:-4px;bottom:-4px}
 .lane-ticks{position:relative;height:18px}.lane-ticks span.end{transform:translateX(-100%)}.lane-ticks span.start{transform:none}.lane-ticks span{position:absolute;white-space:nowrap;transform:translateX(-50%);font:500 12px/1.4 "Red Hat Mono",monospace;color:var(--mute)}

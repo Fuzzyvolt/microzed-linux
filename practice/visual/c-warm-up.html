@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>C warm-up playground</title>
+<meta name="claude:search" content="An interactive warm-up lesson on the parts of C that embedded code uses all the time: pointers and addresses, passing an address to a function, arrays, structs with dot and arrow, and volatile. You run lines of C one at a time and watch the memory change, break it with a pointer that has no address, and answer practice questions. Dark grey page with memory drawn as rows of boxes.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Mono:wght@500;700&family=Red+Hat+Text:wght@400;600&display=swap">
+<link rel="stylesheet" href="kit.css">
+<style>
+/* Only layout: every colour is one of the kit's. */
+.say{min-height:5.6em}
+@media(max-width:679px){.pic{min-height:228px}}
+.pic svg.mem{height:auto;min-height:0;max-width:400px}
+.coding .pic .mem{height:auto;min-height:0}
+.fit{width:100%;max-width:400px;display:grid;gap:10px}
+.fit .vars,.fit .cells{margin:0}
+</style>
+</head>
+<body>
+<header class="in"><h1>C warm-up</h1><p>Goes with C kata 00: pointers, structs, volatile</p></header>
+<nav class="in" id="nav" aria-label="Parts of the lesson"></nav>
+<main class="in" id="main"></main>
+<script src="kit.js"></script>
+<script>
+{
+const { cells, prog, term, vars: table, btn, row, nums, slider, esc, rnd } = Kit;
+const hex = a => '0x' + a.toString(16).toUpperCase().padStart(2, '0');
+
+/* Memory, one box per variable. rows: {n: name, a: address, v: value, chg: just changed, bad: wrong, off: not in use, hit: being read}
+   or {head: text}, the owner of the rows below it. arrow: [from, to] are names, or a list of such pairs. tap: rows can be tapped. */
+function mem(rows, { arrow, tap = false, lost = false } = {}) {
+  let y = 0; const mid = {};
+  const body = rows.map((r, i) => {
+    if (r.head) { y += 24; return `<text x="0" y="${y - 9}" font-size="13" font-weight="700" fill="var(--mute)">${esc(r.head)}</text>`; }
+    const top = y, c = top + 20; y += 44; mid[r.n] = c;
+    const full = !r.off && r.v !== '' && r.v !== '?', fill = r.bad ? 'url(#stripes)' : full ? 'var(--ink)' : 'var(--cell)', ink = full && !r.bad ? 'var(--bg)' : 'var(--ink)';
+    const edge = r.chg ? 'var(--write)' : r.hit ? 'var(--read)' : r.bad ? 'var(--ink)' : 'var(--rule)';
+    return `<g ${tap ? `data-tap="${i}" role="button" tabindex="0" aria-label="${esc(r.n)}"` : ''}><text x="0" y="${c}" font-size="15" font-weight="700" fill="var(--${r.off ? 'mute' : 'ink'})">${esc(r.n)}</text>`
+      + `<path d="M98 ${top + 2}h92a6 6 0 0 1 6 6v24a6 6 0 0 1 -6 6h-92a6 6 0 0 1 -6 -6v-24a6 6 0 0 1 6 -6Z" fill="${fill}" stroke="${edge}" stroke-width="${r.chg || r.hit ? 4 : 2}"/>`
+      + `<text x="144" y="${c + 1}" font-size="17" font-weight="700" text-anchor="middle" fill="${ink}">${esc(r.v)}</text>`
+      + `<text x="210" y="${c}" font-size="14" fill="var(--mute)">${r.a === undefined ? '' : hex(r.a)}</text></g>`;
+  }).join('');
+  const line = (!arrow ? [] : Array.isArray(arrow[0]) ? arrow : [arrow]).map(([from, to], k) => { const f = mid[from], t = mid[to], x = 322 + 26 * k; return t === undefined ? `<path d="M254 ${f}H312" stroke="var(--ink)" stroke-width="3" stroke-dasharray="5 5" fill="none"/><text x="322" y="${f}" font-size="18" font-weight="700" text-anchor="middle" fill="var(--ink)">?</text>`
+    : `<path d="M254 ${f}C${x} ${f} ${x} ${t} 262 ${t}" stroke="var(--ink)" stroke-width="3" fill="none" ${lost ? 'stroke-dasharray="5 5"' : ''} marker-end="url(#tip)"/>`; }).join('');
+  return `<svg class="mem" viewBox="0 0 334 ${y + 2}" dominant-baseline="central" role="group" aria-label="${esc(rows.filter(r => r.n).map(r => `${r.n} is ${r.v || 'empty'}`).join(', '))}"><defs><marker id="tip" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="14" markerHeight="14" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10Z" fill="var(--ink)"/></marker><pattern id="stripes" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="9" height="9" fill="var(--cell)"/><rect width="3" height="9" fill="var(--rule)"/></pattern></defs>${body}${line}</svg>`;
+}
+const fit = (...h) => `<div class="fit">${h.join('')}</div>`;
+
+/* A step that runs a few lines, one tap at a time. modes: {id: [button, frames]}. A frame: {line, say, rows, arrow, lost}. low(mode) is HTML. */
+function walk(id, name, modes, low) {
+  const ids = Object.keys(modes), many = ids.length > 1;
+  return { id, name, init: () => ({ m: ids[0], at: 0 }),
+    view(s) {
+      const F = modes[s.m][1], f = F[s.at], end = s.at === F.length - 1;
+      return { pic: mem(f.rows, f), say: f.say, line: f.line, low: low(s.m, s.at),
+        ctl: (many ? row(...ids.map(m => btn('mode', modes[m][0], '', { v: m, pressed: m === s.m }))) : '') + row(end ? btn('first', 'Start again', 'go') : btn('go', 'Next line', 'go'), btn('back', 'Back', '', { off: !s.at })) };
+    },
+    on: { mode(s, m) { s.m = m; s.at = 0; }, go(s) { s.at++; }, back(s) { s.at--; }, first(s) { s.at = 0; } } };
+}
+
+/* ---------- See it ---------- */
+const v = (n, a, val, more) => ({ n, a, v: String(val), ...more });
+const ADDRESS = [
+  { line: 'int level = 5;', say: 'Memory is a long row of numbered places. That number is the address. level lives at address 0x20, and there’s a 5 in it.', rows: [v('level', 32, 5, { chg: 1 }), v('max', 36, 9), v('p', 40, '', { off: 1 })] },
+  { line: 'int *p;', say: 'p is a variable too, but the star says: it will hold the address of an int. That’s a pointer. Nobody has filled it in yet.', rows: [v('level', 32, 5), v('max', 36, 9), v('p', 40, '?')] },
+  { line: 'p = &level;', say: '& means “the address of”. Now p holds 0x20, so it points to level.', rows: [v('level', 32, 5), v('max', 36, 9), v('p', 40, '0x20', { chg: 1 })], arrow: ['p', 'level'] },
+  { line: '*p = 7;', say: '*p means “the thing p points to”. So the 7 goes into level, although the line doesn’t mention level. p itself doesn’t change.', rows: [v('level', 32, 7, { chg: 1 }), v('max', 36, 9), v('p', 40, '0x20')], arrow: ['p', 'level'] },
+  { line: 'p = &max;', say: 'No star in front, so this changes p itself. It holds 0x24 now, and points to max.', rows: [v('level', 32, 7), v('max', 36, 9), v('p', 40, '0x24', { chg: 1 })], arrow: ['p', 'max'] },
+  { line: '*p = 3;', say: 'Again “the thing p points to”, and now that’s max. The same kind of line can change any variable. It depends only on the address in p.', rows: [v('level', 32, 7), v('max', 36, 3, { chg: 1 }), v('p', 40, '0x24')], arrow: ['p', 'max'] }
+];
+const COPY = [
+  { line: 'int tank = 5;', say: 'main has a variable, tank. A function must change it to 10. First try: give the function the number.', rows: [{ head: 'main' }, v('tank', 32, 5, { chg: 1 }), { head: 'fill (not running)' }, v('level', 40, '', { off: 1 })] },
+  { line: 'fill(tank);', say: 'fill gets a copy of the number. The 5 is now in memory twice: in tank, and in fill’s own variable level.', rows: [{ head: 'main' }, v('tank', 32, 5), { head: 'fill' }, v('level', 40, 5, { chg: 1 })] },
+  { line: 'level = 10;', say: 'fill changes its copy. tank doesn’t notice.', rows: [{ head: 'main' }, v('tank', 32, 5), { head: 'fill' }, v('level', 40, 10, { chg: 1 })] },
+  { line: '}', say: 'fill is done, and its variable is gone. tank is still 5. No error and no warning: the function just did nothing.', rows: [{ head: 'main' }, v('tank', 32, 5, { bad: 1 }), { head: 'fill (not running)' }, v('level', 40, '', { off: 1 })] }
+];
+const POINT = [
+  { line: 'int tank = 5;', say: 'The same again, but this time main tells the function where tank is.', rows: [{ head: 'main' }, v('tank', 32, 5, { chg: 1 }), { head: 'fill (not running)' }, v('level', 40, '', { off: 1 })] },
+  { line: 'fill(&tank);', say: 'fill gets the address of tank. Its own variable level is a pointer now, and it points into main.', rows: [{ head: 'main' }, v('tank', 32, 5), { head: 'fill' }, v('level', 40, '0x20', { chg: 1 })], arrow: ['level', 'tank'] },
+  { line: '*level = 10;', say: 'The star follows the arrow. The 10 goes into tank itself.', rows: [{ head: 'main' }, v('tank', 32, 10, { chg: 1 }), { head: 'fill' }, v('level', 40, '0x20')], arrow: ['level', 'tank'] },
+  { line: '}', say: 'fill is done, and its pointer is gone. But tank is 10, and stays 10.', rows: [{ head: 'main' }, v('tank', 32, 10), { head: 'fill (not running)' }, v('level', 40, '', { off: 1 })] }
+];
+const ST = (a, b, t, c = {}) => [{ head: 'roof, a tank_t' }, v('level', 32, a, c.a), v('max', 36, b, c.b), { head: 'main' }, v('t', 40, t, t ? c.t : { off: 1 })];
+const STRUCT = [
+  { line: 'tank_t roof;', say: 'A struct is a group of variables that belong together. roof is one tank, with two fields: level and max. They’re still empty.', rows: ST('?', '?', '') },
+  { line: 'roof.level = 5;', say: 'A dot picks one field of roof.', rows: ST(5, '?', '', { a: { chg: 1 } }) },
+  { line: 'roof.max = 9;', say: 'And the other field. In memory, the two lie right behind each other.', rows: ST(5, 9, '', { b: { chg: 1 } }) },
+  { line: 'tank_t *t = &roof;', say: 't is a pointer to a tank. It holds the address where roof begins. That’s also where its first field is.', rows: ST(5, 9, '0x20', { t: { chg: 1 } }), arrow: ['t', 'level'] },
+  { line: 't->level = 7;', say: 'An arrow in C: go to the struct that t points to, and take its field level. So roof.level is 7 now.', rows: ST(7, 9, '0x20', { a: { chg: 1 } }), arrow: ['t', 'level'] },
+  { line: 't->max = 12;', say: 'The same for max. A function that gets t can change every field of roof.', rows: ST(7, 12, '0x20', { b: { chg: 1 } }), arrow: ['t', 'level'] }
+];
+const RAIN = [20, 30, 15];
+const arraySay = i => i < 0 ? 'Three numbers, right behind each other. list holds the address of the first one. Tap a number for i, and see what list[i] reads.'
+  : i === 3 ? 'There is no rain[3]. But C does the sum anyway: 0x20 + 3 × 4 = 0x2C. That’s max, so you get 100. No error, no warning.'
+  : `Start at 0x20 and go ${i} int${i === 1 ? '' : 's'} further. Each int takes 4 bytes, so that’s 0x20 + ${i} × 4 = ${hex(32 + 4 * i)}. There’s ${RAIN[i]}.`;
+
+/* volatile: one look of the loop, or the interrupt. */
+const volPic = s => mem([{ head: 'memory' }, { n: 'ready', a: 32, v: String(s.mem), chg: s.did === 'irq', hit: s.did === 'load' }, { head: s.vol ? 'in the CPU: read again for every look' : 'in the CPU: a copy, read once' }, { n: 'copy', v: s.reg, hit: s.did === 'look' || s.did === 'load', bad: !s.vol && s.reg !== '' && s.reg !== String(s.mem) }]);
+
+/* ---------- Code: exactly example.c in c-katas/00-warm-up. Change both together. ---------- */
+const SRC = String.raw`#include <stdbool.h>
+#include <stdio.h>
+
+typedef struct {
+    int level;
+    int max;
+} tank_t;
+
+volatile bool alarm = false;
+
+void float_isr(void)
+{
+    alarm = true;
+}
+
+void tank_init(tank_t *t, int max)
+{
+    t->level = 0;
+    t->max = max;
+}
+
+void tank_fill(tank_t *t, int add)
+{
+    t->level = t->level + add;
+}
+
+int total(const int *list, int n)
+{
+    int sum = 0;
+    for (int i = 0; i < n; i++) {
+        sum = sum + list[i];
+    }
+    return sum;
+}
+
+bool percent(const tank_t *t,
+             int *out)
+{
+    if (t->max == 0) {
+        return false;
+    }
+    *out = t->level * 100 / t->max;
+    return true;
+}
+
+int main(void)
+{
+    int rain[3] = { 20, 30, 15 };
+    tank_t roof;
+    int litres = total(rain, 3);
+    int full = 0;
+
+    tank_init(&roof, 130);
+    tank_fill(&roof, litres);
+    if (percent(&roof, &full)) {
+        printf("%d%% full\n", full);
+    }
+
+    float_isr();
+    if (alarm) {
+        printf("stop the pump\n");
+    }
+    return 0;
+}`.split('\n');
+const at = text => SRC.findIndex(l => l.includes(text));
+const MEANS = {
+  '#include <stdbool.h>': 'Gives you bool, with the values true and false.',
+  '#include <stdio.h>': 'Gives you printf, to print text.',
+  'typedef struct {': 'Describes a new type: a group of variables. No tank exists yet. This is only the plan.',
+  'int level;': 'How many litres are in the tank.',
+  'int max;': 'How many litres fit in.',
+  '} tank_t;': 'The name of the new type. From here on you can use it like int.',
+  'volatile bool alarm = false;': 'A variable outside all functions, so every function can use it. volatile: it can change at any moment, so read it from memory every time.',
+  'void float_isr(void)': 'The interrupt of a float switch in the tank. ISR means interrupt service routine. On a real chip, the hardware calls it.',
+  'alarm = true;': 'All it does is raise a flag. The main program looks at it later.',
+  'void tank_init(tank_t *t, int max)': 'void: it returns nothing. tank_t *t: it gets the address of a tank that belongs to somebody else.',
+  't->level = 0;': 'Go to the tank that t points to, and put 0 in its field level.',
+  't->max = max;': 'Two different things with the same name. t->max is the field in the tank, and max is the number that was passed in.',
+  'void tank_fill(tank_t *t, int add)': 'It gets the address of a tank, and how many litres to add.',
+  't->level = t->level + add;': 'Read the level, add to it, and store the result in the same place.',
+  'int total(const int *list, int n)': 'It gets the address of the first number, and how many there are. A pointer alone doesn’t say how long the array is. const: it promises not to change them.',
+  'int sum = 0;': 'A variable of this function. It’s gone when the function returns.',
+  'for (int i = 0; i < n; i++) {': 'A loop: i starts at 0, goes up by 1 each round, and stops before it reaches n.',
+  'sum = sum + list[i];': 'list[i] is the number i places after the first one.',
+  'return sum;': 'Hands a copy of the number back to the caller. That’s fine for a single result.',
+  'bool percent(const tank_t *t,': 'It gets two addresses. This is the first: the tank to look at. const: only look, don’t change it.',
+  'int *out)': 'The second one: the place for the answer. The return value is already used to say whether it worked.',
+  'if (t->max == 0) {': 'Dividing by 0 isn’t possible, so check that first.',
+  'return false;': 'It didn’t work. *out is left alone.',
+  '*out = t->level * 100 / t->max;': 'The star: put the answer in the variable that out points to. Multiply first, because whole numbers drop everything after the point.',
+  'return true;': 'It worked, and the answer is where out points.',
+  'int main(void)': 'The program starts here.',
+  'int rain[3] = { 20, 30, 15 };': 'An array: three numbers in a row. They’re rain[0], rain[1] and rain[2].',
+  'tank_t roof;': 'Now there’s a real tank, called roof. Its fields hold leftovers until someone fills them.',
+  'int full = 0;': 'A normal variable, for the answer.',
+  'tank_init(&roof, 130);': '&roof is the address of roof. That’s how tank_init can change it.',
+  'int litres = total(rain, 3);': 'Call total, and keep its result. rain needs no &: the name of an array already stands for the address of its first number.',
+  'tank_fill(&roof, litres);': 'The address of the tank, because it must change. For litres a copy is fine.',
+  'if (percent(&roof, &full)) {': 'Two addresses, and only if it returned true is there something to print.',
+  'printf("%d%% full\\n", full);': '%d is replaced by full, and %% prints one percent sign. \\n starts a new line.',
+  'float_isr();': 'Here the program plays the hardware. On a real chip nobody calls an ISR in the code: it just happens.',
+  'if (alarm) {': 'Look at the flag. Thanks to volatile, this really reads the memory.',
+  'printf("stop the pump\\n");': 'The slow work happens here, and not in the interrupt.',
+  'return 0;': 'All went well.'
+};
+const means = i => MEANS[SRC[i].trim()] || '';
+
+/* Runs the program once and writes down every line. */
+const STEPS = (() => {
+  const out = [], g = { alarm: 'false' }, roof = { level: '?', max: '?' }, main = {}; let fn = null;
+  const rec = (text, say, chg = [], hit = -1) => out.push({ ln: at(text), say, main: !fn, chg, hit, roof: { ...roof }, g: { ...g }, m: { ...main }, fn: fn && { name: fn.name, vars: { ...fn.vars } } });
+  main.rain = 1; rec('int rain[3]', 'Three numbers in a row: how many litres of rain came down each hour.', ['rain']);
+  rec('tank_t roof;', 'roof exists now, but nobody has filled in its fields.');
+  rec('int litres', 'Call total, with the address of rain and the 3.');
+  fn = { name: 'total', vars: { list: '→ rain', n: 3 } };
+  fn.vars.sum = 0; rec('int sum = 0;', 'sum starts at 0.', ['sum']);
+  for (let i = 0; i < 4; i++) {
+    fn.vars.i = i; rec('for (int i', i === 3 ? 'i is 3, and that’s not below 3. The loop is over.' : i ? `Next round: i is ${i}.` : 'The loop starts with i = 0.', ['i']);
+    if (i < 3) { fn.vars.sum += RAIN[i]; rec('sum = sum +', `list[${i}] is ${RAIN[i]}, so sum is ${fn.vars.sum}.`, ['sum'], i); }
+  }
+  delete fn.vars.i; main.litres = 65; rec('return sum;', 'total gives 65 back, and main keeps it in litres.');
+  fn = null; main.full = 0; rec('int full = 0;', 'full will get the answer later.', ['full']);
+  rec('tank_init(&roof', 'Call tank_init, with the address of roof.');
+  fn = { name: 'tank_init', vars: { t: '→ roof', max: 130 } };
+  roof.level = 0; rec('t->level = 0;', 't points to roof, so roof.level is 0 now.', ['level']);
+  roof.max = 130; rec('t->max = max;', 'roof.max is 130. tank_init is done, back to main.', ['max']);
+  fn = null; rec('tank_fill(&roof', 'Call tank_fill, with the address of roof and the 65 litres.');
+  fn = { name: 'tank_fill', vars: { t: '→ roof', add: 65 } };
+  roof.level = 65; rec('t->level + add', '0 + 65 is 65. It’s stored in roof, because that’s where t points.', ['level']);
+  fn = null; rec('if (percent', 'Call percent. It gets two addresses: the tank, and the place for the answer.');
+  fn = { name: 'percent', vars: { t: '→ roof', out: '→ full' } };
+  rec('if (t->max == 0)', 'Is max 0? No, it’s 130.');
+  main.full = 50; rec('*out =', '65 × 100 / 130 is 50. out points to full, so full in main becomes 50.', ['full']);
+  rec('return true;', 'Report that it worked.');
+  fn = null; rec('printf("%d', 'percent returned true, so this prints “50% full”.');
+  rec('float_isr();', 'Now the float switch reports: the water is too high. The interrupt runs.');
+  fn = { name: 'float_isr', vars: {} };
+  g.alarm = 'true'; rec('alarm = true;', 'The interrupt raises the flag, and it’s over again.', ['alarm']);
+  fn = null; rec('if (alarm)', 'main looks at alarm. It’s true.');
+  rec('printf("stop', 'This prints “stop the pump”.');
+  rec('return 0;', 'The end. Every function changed something in main, because main told it where.');
+  return out;
+})();
+const codePic = (p, start) => {
+  if (start) return `<div class="split">${cells({ cells: ['', '', ''] })}</div>`;
+  const c = n => p.chg.includes(n), show = o => Object.entries(o).map(([n, x]) => [n, x, c(n)]), inFn = p.fn && p.fn.name !== 'float_isr' && !c('full');
+  return `<div class="split">${cells({ cells: RAIN, hit: p.hit >= 0 ? { [p.hit]: 'read' } : {} })}`
+    + table('roof', [['level', p.roof.level, c('level')], ['max', p.roof.max, c('max') && !!p.fn]])
+    + (inFn ? table(p.fn.name, show(p.fn.vars)) : table('main', [...['litres', 'full'].filter(n => n in p.m).map(n => [n, p.m[n], c(n)]), ['alarm', p.g.alarm, c('alarm')]])) + '</div>';
+};
+
+/* ---------- Break it ---------- */
+const WILD = {
+  a: ['It hits something', [
+    { line: 'int *p;', say: 'p is there, but nobody has given it an address. What’s in it? Whatever was in that memory before.', rows: [v('speed', 32, 40), v('limit', 36, 90), v('p', 40, '?')], arrow: ['p', ''] },
+    { line: '*p = 7;', say: 'By chance, the leftover was 0x24. So the 7 went into limit, a variable that has nothing to do with this code. The program runs on.', rows: [v('speed', 32, 40), v('limit', 36, 7, { bad: 1 }), v('p', 40, '0x24')], arrow: ['p', 'limit'], lost: true }]],
+  b: ['It hits nothing', [
+    { line: 'int *p;', say: 'The same code on another day. Again, nobody has given p an address.', rows: [v('speed', 32, 40), v('limit', 36, 90), v('p', 40, '?')], arrow: ['p', ''] },
+    { line: '*p = 7;', say: 'This time the leftover was 0xF3. There’s no memory at that address, so the program crashes. That’s the lucky case: you see it.', rows: [v('speed', 32, 40), v('limit', 36, 90), v('p', 40, '0xF3', { bad: 1 })], arrow: ['p', ''] }]]
+};
+const GR = (n, val, p, more = {}, head) => [{ head: 'for the whole program' }, v('p', 32, p, more.p), { head: head || (n ? n + ' is running' : 'nobody uses this place now') }, v(more.name || 'free', 40, val, more.v)];
+const GONE = [
+  { line: 'int value = 21;', say: 'measure has a variable of its own, value. It has a place in memory for as long as measure runs.', rows: GR('measure', 21, '', { name: 'value', v: { chg: 1 }, p: { off: 1 } }) },
+  { line: 'p = &value;', say: 'measure stores the address of value in p, so that others can find the result. So far, all is well.', rows: GR('measure', 21, '0x28', { name: 'value', p: { chg: 1 } }), arrow: ['p', 'value'] },
+  { line: '}', say: 'measure is over, and value with it. p still holds the address, but the place may be used for something else now.', rows: GR('', '21', '0x28', { name: 'free', v: { off: 1 } }), arrow: ['p', 'free'], lost: true },
+  { line: 'int times = 3;', say: 'The next function needs a variable, and gets the same place. The 21 is gone.', rows: GR('beep', 3, '0x28', { name: 'times', v: { chg: 1 } }), arrow: ['p', 'times'], lost: true },
+  { line: 'printf("%d\\n", *p);', say: 'You wanted the measurement. You get what beep left there.', rows: GR('', 3, '0x28', { name: 'free', v: { bad: 1 } }), arrow: ['p', 'free'], lost: true }
+];
+
+/* ---------- At work: three tanks ---------- */
+const TANKS = [['roof', 40, 130], ['shed', 10, 60], ['well', 90, 400]];
+function tanks(s) {
+  return `<svg viewBox="0 0 330 262" style="height:auto;min-height:0;max-width:420px" text-anchor="middle" role="img" aria-label="Three tanks"><defs><pattern id="stripes" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="9" height="9" fill="var(--cell)"/><rect width="3" height="9" fill="var(--rule)"/></pattern></defs>`
+    + TANKS.map(([n, , max], i) => {
+      const x = 12 + i * 108, l = s.level[i], over = l > max, h = Math.min(1, l / max) * 150, on = s.sel === i;
+      return `<rect x="${x}" y="36" width="90" height="150" rx="8" fill="var(--cell)" stroke="var(--${on ? 'ink' : 'rule'})" stroke-width="${on ? 4 : 2}"/><rect x="${x + 4}" y="${40 + 142 - h * 142 / 150}" width="82" height="${h * 142 / 150}" rx="5" fill="${over ? 'url(#stripes)' : 'var(--ink)'}"/>`
+        + `<text x="${x + 45}" y="208" font-size="16" font-weight="700" fill="var(--ink)">${n}</text><text x="${x + 45}" y="230" font-size="14" fill="var(--ink)">level ${l}</text><text x="${x + 45}" y="250" font-size="14" fill="var(--mute)">max ${max}</text>`
+        + (on ? `<text x="${x + 45}" y="13" font-size="16" font-weight="700" fill="var(--ink)">t</text><path d="M${x + 45} 32L${x + 37} 20H${x + 53}Z" fill="var(--ink)"/>` : '');
+    }).join('') + '</svg>';
+}
+
+/* ---------- Predict ---------- */
+const shuffle = a => a.map(x => [Math.random(), x]).sort((x, y) => x[0] - y[0]).map(x => x[1]);
+const pick = a => a[rnd(a.length)], some = (n, not = []) => { let x; do x = 1 + rnd(n); while (not.includes(x)); return x; };
+const VOL = [
+  ['An interrupt counts pulses in this variable. The main loop reads it.', 1, 'the interrupt changes it behind the main loop’s back.'],
+  ['The variable i counts the rounds of a for loop.', 0, 'only this function changes it, so the compiler sees everything that happens to it.'],
+  ['You read a register of the chip, and the hardware changes it.', 1, 'the hardware can change it at any moment.'],
+  ['A function adds up an array in the variable sum.', 0, 'nobody else can touch sum while the function runs.'],
+  ['The main loop waits until an interrupt sets the flag done.', 1, 'without it, the loop may look at an old copy forever.']
+];
+const ASK = [
+  () => { /* what is in a or b after three lines? */
+    const a = some(9), b = some(9, [a]), n = some(9, [a, b]), k = rnd(4);
+    const code = [['p = &a;', `*p = ${n};`, 'p = &b;'], ['p = &a;', 'p = &b;', `*p = ${n};`], ['p = &b;', 'a = *p;', `*p = ${n};`], ['p = &a;', 'b = *p;', `*p = ${n};`]][k], who = pick(['a', 'b']);
+    const end = [{ a: n, b }, { a, b: n }, { a: b, b: n }, { a: n, b: a }][k];
+    return { kind: 'lines', a, b, code, who, line: code.join('\n'), ans: end[who], choices: [a, b, n].sort((x, y) => x - y).map(x => [x, String(x)]), text: `These three lines run. What’s in ${who} afterwards?`, end };
+  },
+  () => { /* tap what *p changes */
+    const names = shuffle(['speed', 'level', 'limit', 'count']).slice(0, 3), to = rnd(3), start = pick([16, 32, 48, 64]);
+    return { kind: 'tap', names, start, to, tap: true, ans: to, line: '*p = 1;\n\n', text: 'Which variable does this line change? Tap it.', vals: names.map(() => some(99)) };
+  },
+  () => { /* copy or address */
+    const a = some(9), n = some(9, [a]), ptr = rnd(2);
+    return { kind: 'call', a, n, ptr, ans: ptr ? n : a, choices: [a, n].sort((x, y) => x - y).map(x => [x, String(x)]).concat([[0, '0']]), line: ptr ? `void set(int *x) { *x = ${n}; }\n\nset(&a);` : `void set(int x) { x = ${n}; }\n\nset(a);`, text: `a is ${a}. Then set is called as in the last line. What’s in a afterwards?` };
+  },
+  () => { /* where is list[i] */
+    const size = pick([1, 4]), i = 1 + rnd(3), base = pick([32, 64]), ans = base + i * size;
+    const c = [...new Set([ans, base + i, base + i * 4, base + i * size + size])].slice(0, 4).sort((x, y) => x - y);
+    return { kind: 'where', size, i, base, ans, choices: c.map(x => [x, hex(x)]), line: `${size === 1 ? 'uint8_t' : 'int'} list[5];\n\nx = list[${i}];`, text: `list begins at ${hex(base)}. ${size === 1 ? 'A uint8_t takes 1 byte' : 'An int takes 4 bytes'}. Which address does the last line read?` };
+  },
+  () => { /* dot or arrow */
+    const ptr = rnd(2), n = some(9), who = ptr ? 't' : 'roof', f = pick(['level', 'max']);
+    return { kind: 'sign', ptr, ans: ptr ? 'arrow' : 'dot', choices: [['dot', `${who}.${f} = ${n};`], ['arrow', `${who}->${f} = ${n};`]], line: ptr ? 'tank_t *t = &roof;\n\n' : 'tank_t roof;\n\n', text: `You have ${who}, as in the line below. Which line puts ${n} into its field ${f}?` };
+  },
+  () => { const [text, ans, why] = pick(VOL); return { kind: 'vol', ans, why, choices: [[1, 'Yes, volatile'], [0, 'Not needed']], text: text + ' Does it need volatile?' }; }
+];
+function quizPic(q, z) {
+  const d = z.done;
+  if (q.kind === 'lines') { const e = d ? q.end : q, b = d && q.code.lastIndexOf('p = &b;') > q.code.lastIndexOf('p = &a;'); return mem([v('a', 32, e.a, { hit: d && q.who === 'a' }), v('b', 36, e.b, { hit: d && q.who === 'b' }), v('p', 40, d ? b ? '0x24' : '0x20' : '?')], d ? { arrow: ['p', b ? 'b' : 'a'] } : {}); }
+  if (q.kind === 'tap') return mem([...q.names.map((n, i) => v(n, q.start + 4 * i, d && i === q.to ? 1 : q.vals[i], { hit: d && i === q.to })), v('p', q.start + 12, hex(q.start + 4 * q.to))], { tap: !d, ...(d ? { arrow: ['p', q.names[q.to]] } : {}) });
+  if (q.kind === 'call') return mem([{ head: 'main' }, v('a', 32, d ? q.ans : q.a, { hit: d }), { head: 'set' }, v('x', 40, q.ptr ? '0x20' : d ? q.n : q.a)], q.ptr ? { arrow: ['x', 'a'] } : {});
+  if (q.kind === 'where') return mem([0, 1, 2, 3].map(i => ({ n: `list[${i}]`, a: i && !d ? undefined : q.base + i * q.size, v: '', hit: d && i === q.i })));
+  if (q.kind === 'sign') return mem([{ head: 'roof' }, v('level', 32, 5), v('max', 36, 9), ...(q.ptr ? [{ head: 'main' }, v('t', 40, '0x20')] : [])], q.ptr ? { arrow: ['t', 'level'] } : {});
+  return mem([{ head: d ? q.ans ? 'someone else changes it' : 'only this code changes it' : 'Who changes it?' }, { n: 'it', a: 32, v: d ? q.ans ? '!' : 'ok' : '?', chg: d && q.ans }]);
+}
+function why(q) {
+  return { lines: () => `follow p. ${q.code[0].includes('&a') ? 'First it points to a' : 'It points to b'}${q.code.filter(l => l.startsWith('p =')).length > 1 ? ', then to b' : ''}. In the end a is ${q.end.a} and b is ${q.end.b}.`,
+    tap: () => `p holds ${hex(q.start + 4 * q.to)}, and that’s the address of ${q.names[q.to]}.`,
+    call: () => q.ptr ? 'set got the address of a, so the star changes a itself.' : 'set got a copy. It changes the copy, and a stays as it was.',
+    where: () => `${hex(q.base)} + ${q.i} × ${q.size} = ${hex(q.ans)}.`,
+    sign: () => q.ptr ? 't is a pointer, so you need the arrow.' : 'roof is the struct itself, so you need the dot.',
+    vol: () => q.why }[q.kind]();
+}
+
+/* ---------- Write it ---------- */
+const TASKS = [
+  { name: 'swap', sig: 'void swap(int *a, int *b)', what: 'Exchange two numbers that live in somebody else’s variables. a and b point to them.', pic: mem([{ head: 'the test' }, v('x', 32, 5), v('y', 36, 9), { head: 'swap' }, v('a', 44, '0x20'), v('b', 48, '0x24')], { arrow: [['a', 'x'], ['b', 'y']] }),
+    nudge: 'Say you start with *a = *b. Where is the first number now? What do you need before that line?', steps: ['Make a variable of your own, and keep the number that a points to in it.', 'Put the number that b points to where a points.', 'Put your kept number where b points.'] },
+  { name: 'thermo_init', sig: 'void thermo_init(thermo_t *t,\n                 int first)', what: 'A thermometer gets its first value. That’s the newest, the lowest and the highest one, all at once.', pic: mem([{ head: 'before' }, v('now', 32, '?'), v('low', 36, '?'), v('high', 40, '?')]),
+    nudge: 't is a pointer to a struct. Which sign takes you to a field? tank_init in the example does the same for two fields.', steps: ['Store first in the field now.', 'Do the same for low and for high.'] },
+  { name: 'thermo_add', sig: 'void thermo_add(thermo_t *t,\n                int value)', what: 'A new value comes in. now always changes. low and high change only if the value is lower or higher than all before.', pic: mem([{ head: '23 comes in. What changes?' }, v('now', 32, 25), v('low', 36, 21), v('high', 40, 25)]),
+    nudge: 'Three questions: what always happens? When does low change? When does high change?', steps: ['Store value in now.', 'If value is smaller than low, store it in low.', 'If value is larger than high, store it in high.'] },
+  { name: 'find_byte', sig: 'bool find_byte(\n    const uint8_t *data, int len,\n    uint8_t wanted, int *where)', what: 'Look for a byte in an array. Found: say where, and return true. Not found: return false, and leave *where alone.', pic: fit(cells({ cells: ['10', '7E', '33', '7E', '00'] }), table('for example', [['wanted', '7E'], ['*where', '1'], ['returns', 'true']])),
+    nudge: 'total in the example walks through an array the same way. What do you do at the first match? And what do you know when the loop is over?', steps: ['Loop over the positions from 0 up to, but not including, len.', 'Is the byte at this position the wanted one? Then store the position where “where” points, and return true.', 'After the loop, return false.'] },
+  { name: 'wait_ready', sig: 'bool wait_ready(\n    const volatile bool *ready,\n    uint32_t looks)', what: 'Wait for an interrupt, but not forever. Look at *ready again and again, at most “looks” times.', pic: mem([{ head: 'the interrupt sets this' }, v('ready', 32, 0), { head: 'wait_ready' }, v('looks', 40, 1000)]),
+    nudge: 'It’s a loop with a limit. What do you look at in each round, and when can you stop early?', steps: ['Make a loop that runs “looks” times. Give i the type uint32_t, the same as looks.', 'In each round, look at what ready points to. If it’s true, return true.', 'After the loop, return false.'] }
+];
+
+const SH = (...lines) => `<pre class="prog">${lines.map(l => `<span>${esc(l)}</span>`).join('')}</pre>`;
+
+Kit.lesson({
+short: {
+  is: 'C programs work with memory directly. A pointer says where something is, a struct keeps things together, and volatile warns that a value can change by itself.',
+  problem: ['Every lesson after this one uses these three. If <code>log-&gt;next</code> or <code>&amp;room</code> looks like a riddle, the rest is twice as hard.', 'On a small chip you also can’t avoid them. The hardware itself sits at fixed addresses in memory.'],
+  where: ['A function that must change something, or give back more than one result', 'A driver that works for three serial ports: you pass it the address of one', 'A flag that an interrupt sets for the main program'],
+  first: ['Variables, <code>if</code>, <code>for</code> and how to call a function. Nothing else.', 'You know all this already? Then try the questions under “Your turn”. Five in a row, and you can skip this page.'],
+  then: ['Read <code>*p</code>, <code>&amp;x</code>, <code>t-&gt;level</code> and <code>list[i]</code> without stopping', 'Write a function that changes its caller’s variables', 'Say when a variable needs <code>volatile</code>']
+},
+recap: {
+  main: 'A function gets copies. Give it an address, and it can change the original.',
+  lines: [
+    ['tank_init(&roof, 130);', '&: the address of roof.'],
+    ['t->level = t->level + add;', '->: the field level of the struct that t points to.'],
+    ['*out = t->level * 100 / t->max;', '*: put it in the variable that out points to.'],
+    ['volatile bool alarm = false;', 'Can change at any moment: read it from memory every time.']],
+  rules: ['Dot for the struct itself, arrow for a pointer to it: <code>roof.level</code>, but <code>t-&gt;level</code>.', 'A pointer needs an address before you use it.', 'Never keep the address of a variable in a function that has ended.', 'An array passed to a function is only an address. Pass its length too.', 'Read the compiler’s warnings. It spots many wrong pointers, but not all.']
+},
+parts: [
+  { id: 'see-it', name: 'See it', steps: [
+    walk('address', 'Address', { a: ['', ADDRESS] }, () => `<section><h2>Two signs</h2><ul><li><code>&amp;level</code>: the <b>address</b> of level.</li><li><code>*p</code>: the thing that p <b>points to</b>. You can read it or write to it.</li></ul><p>The star has a second job: in <code>int *p;</code> it only says that p is a pointer.</p></section><section><h2>About the numbers</h2><p>0x means hexadecimal: 0x20 is 32. Most memory addresses are written that way.</p><p>These are short, made-up addresses. On your STM32, a variable lives at something like 0x20000020. The next int comes 4 further, because an int takes 4 bytes there.</p><p>You almost never need the number itself. What counts is where the arrow points.</p></section>`),
+    walk('call', 'Call', { a: ['fill(tank)', COPY], b: ['fill(&tank)', POINT] }, m => `<section><h2>The function</h2>${prog(m === 'a' ? ['void fill(int level)', '{', '    level = 10;', '}'] : ['void fill(int *level)', '{', '    *level = 10;', '}'])}<p>${m === 'a' ? 'C always copies what you pass. Now try the other button.' : 'C still copies what you pass. But a copy of an address leads to the same place.'}</p></section><section><h2>When do you need this?</h2><ul><li>The function must change something of yours.</li><li>It has more than one result. <code>return</code> can give back only one.</li><li>The thing is big. An address is quicker to pass than a copy.</li></ul></section>`),
+    { id: 'array', name: 'Array', init: () => ({ i: -1 }),
+      view: s => ({ pic: mem([...RAIN.map((x, i) => v(`rain[${i}]`, 32 + 4 * i, x, { hit: s.i === i })), v('max', 44, 100, s.i === 3 ? { bad: 1 } : {}), v('list', 48, '0x20')], { arrow: ['list', 'rain[0]'] }), say: arraySay(s.i), line: s.i < 0 ? 'int *list = rain;' : `x = list[${s.i}];`,
+        ctl: nums('i', 'i', 0, 3, s.i), low: '<section><h2>An array is an address</h2><p>The name <code>rain</code> stands for the address of its first number. That’s why <code>list = rain</code> needs no &amp;.</p><p><code>list[2]</code> means: go 2 places further, and take what’s there. The places count from 0.</p></section><section><h2>Nobody checks the end</h2><p>list knows where the array begins. It doesn’t know where it ends. So a function that gets an array needs two things: the address and the number of items.</p><p>What lies behind an array depends on the compiler. Here it’s max.</p></section>' }),
+      on: { i(s, n) { s.i = n; } } },
+    walk('struct', 'Struct', { a: ['', STRUCT] }, () => `<section><h2>The plan of a tank</h2>${prog(['typedef struct {', '    int level;', '    int max;', '} tank_t;'])}<p>This describes the type. <code>tank_t roof;</code> then makes a real one.</p></section><section><h2>Dot or arrow?</h2><ul><li>You have the struct itself: <code>roof.level</code></li><li>You have a pointer to it: <code>t-&gt;level</code></li></ul><p>The arrow is short for <code>(*t).level</code>: follow the pointer, then take the field.</p><p>Use the wrong one, and the program doesn’t compile. So you can’t get this wrong for long.</p></section>`),
+    { id: 'vol', name: 'volatile', init: () => ({ vol: 0, mem: 0, reg: '', looks: 0, did: '', out: false, say: 'The program waits until ready is 1. An interrupt will set it. Look a few times, then let the interrupt come, and look again.' }),
+      view: s => ({ pic: volPic(s), say: s.say, line: `${s.vol ? 'volatile ' : ''}int ready;\nwhile (!ready) { }`,
+        ctl: row(btn('kind', 'Without volatile', '', { v: 0, pressed: !s.vol }), btn('kind', 'With volatile', '', { v: 1, pressed: !!s.vol })) + row(btn('look', 'One look', 'r', { off: s.out }), btn('irq', 'Interrupt', 'w', { off: !!s.mem }), btn('again', 'Start again')),
+        low: '<section><h2>What the compiler thinks</h2><p>It wants to make your program fast. In this loop nothing changes ready, so it reads the memory once and keeps the copy. That’s allowed in C, and gcc really does it when optimising is on.</p><p>It can’t know that an interrupt will come. <code>volatile</code> tells it: read this from memory every time, and don’t skip a write.</p></section><section><h2>Where you need it</h2><ul><li>A variable that an interrupt changes</li><li>A register of the hardware</li></ul><p>volatile doesn’t solve everything. An interrupt can still come at a bad moment, in the middle of what you’re doing. That’s the lesson “Sharing data with an interrupt”.</p></section>' }),
+      on: {
+        kind(s, k) { Object.assign(s, { vol: k, mem: 0, reg: '', looks: 0, did: '', out: false, say: k ? 'Now with volatile. Look a few times, let the interrupt come, and look again.' : 'Without volatile. Look a few times, let the interrupt come, and look again.' }); },
+        again(s) { this.kind(s, s.vol); },
+        irq(s) { s.mem = 1; s.did = 'irq'; s.say = 'An interrupt comes and sets ready to 1, in memory. Does the loop notice? Look again.'; },
+        look(s) {
+          s.looks++; const load = s.vol || s.reg === ''; if (load) s.reg = String(s.mem); s.did = load ? 'load' : 'look'; s.out = s.reg === '1';
+          s.say = s.out ? 'The CPU read the memory and found the 1. The loop is over, and the program goes on.'
+            : load ? s.vol ? 'The CPU reads the memory: 0. So the loop goes round again, and next time it will read the memory again.' : 'The CPU reads the memory: 0. It keeps a copy, and goes round again.'
+            : s.mem ? 'The CPU looks at its copy, and that’s still 0. The 1 is right there in memory, but the loop never ends.' : 'The CPU only looks at its copy: 0. That’s faster than reading the memory.';
+        } } }
+  ] },
+
+  Kit.code({ lines: SRC, steps: STEPS, means, pic: codePic,
+    intro: 'A complete program: how full is the rain tank on the roof? Run it line by line, or tap any line to see what it means.',
+    low: `<section><h2>Who lives where?</h2><p>rain, roof and full belong to main. The other functions only get their addresses, shown as → in the picture.</p><p>When a function returns, its own variables are gone. What it changed in main stays.</p></section>
+<section><h2>Play with it on the laptop</h2><p>This is <code>example.c</code> in <code>c-katas/00-warm-up</code>. Run it there with <code>make example</code>, then change it:</p>
+<details><summary>Pass 2 to total instead of 3. What does it print?</summary><p>“38% full”. The first two numbers make 50, and 50 × 100 / 130 is 38.46. Whole numbers drop the part after the point.</p></details>
+<details><summary>Pass 4. What happens?</summary><p>total reads one number too many. On the laptop, <code>make example</code> has a checker switched on, and it stops the program with “stack-buffer-overflow”. On a microcontroller you’d just get a wrong number.</p></details>
+<details><summary>Change tank_init to get a tank_t without the star. What does the compiler say?</summary><p>An error at every arrow: “invalid type argument of ‘-&gt;’”. The arrow needs a pointer.</p></details></section>` }),
+
+  { id: 'break-it', name: 'Break it', steps: [
+    walk('wild', 'No address', WILD, () => `<section><h2>What really happened</h2>${term(['$ gcc -Wall wild.c -o wild', "warning: 'p' is used uninitialized", '$ ./wild', 'done', '$ gcc -Wall -O1 wild.c -o wild', '$ ./wild', 'Segmentation fault'], { top: true, h: 190, mark: ['done', 'Segmentation'] })}<p>Recorded on a PC. The same program: without optimising (the first run) it wrote the 7 somewhere and went on. With <code>-O1</code> it crashed. The second warning was the same, and is left out.</p></section><section><h2>What you’d notice</h2><p>On a microcontroller, often nothing at first. Then some other value is wrong, far away from the bug. Or the chip stops with a HardFault, which has a lesson of its own.</p><p><b>The fix:</b> give a pointer its address right away: <code>int *p = &amp;level;</code>. And read the warnings. This one told you.</p></section>`),
+    walk('gone', 'Gone', { a: ['', GONE] }, () => `<section><h2>What you’d notice</h2><p>It works on your desk and fails after a small change. When we ran this on a PC, it printed 21 without optimising, so it looked fine. With <code>-O1</code> it printed 32766.</p><p>gcc warned both times: “storing the address of local variable”. In bigger programs it doesn’t always see it.</p></section><section><h2>The fix</h2>${prog(['void measure(int *out)', '{', '    *out = 21;', '}'])}<p>Let the caller own the variable, and get its address. The caller is still running when you’re done, so the place is safe.</p></section>`),
+    { id: 'size', name: 'sizeof', init: () => ({ chip: 0 }),
+      view(s) {
+        const p = s.chip ? 4 : 8;
+        return { pic: fit(cells({ cells: RAIN }), table('in main', [['sizeof(rain)', '12 bytes'], ['sizeof(rain[0])', '4 bytes'], ['12 / 4', 3]]), table('in count(const int *list)', [['sizeof(list)', p + ' bytes'], ['sizeof(list[0])', '4 bytes'], [`${p} / 4`, p / 4, true]])),
+          say: s.chip ? 'On the STM32, an address takes 4 bytes. So count says there’s 1 number, although there are 3.' : 'sizeof says how many bytes something takes. In main it works: 3 numbers. In the function, list is only an address, so count says 2.',
+          line: 'n = sizeof(list)\n    / sizeof(list[0]);', ctl: row(btn('chip', 'On the laptop', '', { v: 0, pressed: !s.chip }), btn('chip', 'On the STM32', '', { v: 1, pressed: !!s.chip })),
+          low: '<section><h2>What you’d notice</h2><p>The function handles only the first one or two items. A checksum over a message is wrong, or the end of a text is never sent.</p><p>It even changes between the laptop and the chip, because their addresses don’t have the same size.</p></section><section><h2>The fix</h2><p>Count the items where the array was made, and pass the number along: <code>total(rain, 3)</code>.</p><p>gcc warns about this exact line. Run on a PC, it printed 3 and 2. For the STM32 it was only compiled: count returns 1 there.</p></section>' };
+      },
+      on: { chip(s, c) { s.chip = c; } } }
+  ] },
+
+  { id: 'at-work', name: 'At work', init: () => ({ level: TANKS.map(t => t[1]), sel: 0, add: 25, say: 'A garden with three tanks, and one function for all of them. Choose a tank, set the litres, and fill it.' }),
+    view(s) {
+      return { pic: tanks(s), say: s.say, line: `tank_fill(&${TANKS[s.sel][0]}, ${s.add});`, sliders: { add: { value: s.add, label: `${s.add} litres` } },
+        ctl: row(...TANKS.map(([n], i) => btn('sel', '&' + n, '', { v: i, pressed: s.sel === i }))) + slider('add', 5, 80) + row(btn('fill', 'Fill it', 'go'), btn('reset', 'Start again')),
+        low: `<section><h2>One function, many devices</h2><p>tank_fill doesn’t know the names of your tanks. It gets the address of one, and works on that. A fourth tank needs no new code.</p><p>Fill the shed until it’s more than full. What’s missing in tank_fill? What would you add?</p><details><summary>Check your answer</summary><p>A comparison with t-&gt;max. The function can do that by itself, because max is in the same struct.</p></details></section><section><h2>The same in real firmware</h2>${prog(['HAL_UART_Transmit(&huart3,', '    data, len, 100);'])}<p>This is ST’s function to send bytes. It has everything from this page: the address of a struct says <b>which</b> serial port, data is the address of an array, and len says how long it is. The 100 is a time limit in ms.</p>${prog(['GPIOE->ODR = 1;'])}<p>And this writes to the hardware. GPIOE is a pointer to a fixed address, and ODR is a field there. It’s volatile, because the hardware is on the other side. The lesson “Pins and the tick” starts with that.</p></section>` };
+    },
+    on: {
+      sel(s, i) { s.sel = i; s.say = `t would now hold the address of ${TANKS[i][0]}. The function stays the same.`; }, add(s, n) { s.add = n; },
+      fill(s) {
+        const [n, , max] = TANKS[s.sel], from = s.level[s.sel], to = s.level[s.sel] = Math.min(9999, from + s.add);
+        s.say = `t points to ${n}, so only ${n} changes: ${from} + ${s.add} = ${to}.` + (to > max ? ` But it holds ${max} at most, and nobody checked.` : '');
+      } } },
+
+  { id: 'your-turn', name: 'Your turn', steps: [
+    Kit.quiz({ ask: () => pick(ASK)(), pic: quizPic, why,
+      ready: '<p>Then go to “Write it”, above. If this was all easy, go straight on to the ring buffer.</p></section><section><h2>How to find the answer</h2><ul><li>Draw the arrow in your head: which address is in the pointer?</li><li>A star changes what’s at the end of the arrow. No star changes the pointer itself.</li><li>A function call without an address gives a copy.</li></ul>' }),
+    Kit.write({ tasks: TASKS, folder: '00-warm-up',
+      low: `<section><h2>Your first exercise?</h2><p>Do this once, before you begin. It gives your answers a branch of their own, so new lessons never get in the way:</p>${SH('cd ~/microzed-linux', 'git switch -c my-answers')}<h2>What you’ll see</h2><p>At first, most checks say <b>FAIL</b>. That’s normal, because the functions are empty. Each line says what was expected and what your code gave:</p>${SH('FAIL  33 is at position:', '      expected 2, got -1')}<p>The lines <code>(void)a;</code> in <code>exercise.c</code> only keep the compiler quiet about variables you don’t use yet. Delete them as you go.</p></section>` })
+  ] }
+] });
+}
+</script>
+</body>
+</html>

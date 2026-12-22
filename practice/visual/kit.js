@@ -124,7 +124,7 @@ const Kit = (() => {
     const bar = (cls, kind) => ([a, b, text = '']) => b <= from || a >= to ? '' : `<i class="${cls} ${kind ? 'k-' + kind : ''}" style="left:${x(a)}%;width:max(3px,${(x(b) - x(a)).toFixed(2)}%)">${text === '' ? '' : `<s>${esc(text)}</s>`}</i>`;
     return `<div class="lanes" style="--h:${h}px">` + rows.map((r, i) => `<b>${esc(r.name)}</b><div class="lane-row">`
       + (r.blocked || []).map(bar('sleep')).join('') + (r.ready || []).map(bar('ready')).join('') + (r.run || []).map(bar('run', r.kind)).join('') + (r.broken || []).map(bar('broken')).join('')
-      + marks.filter(m => m.row === i).map(m => `<em class="k-${m.kind || 'ink'}" style="left:${x(m.at)}%">${esc(m.text || '')}</em>`).join('')
+      + marks.filter(m => m.row === i).map(m => `<em class="k-${m.kind || 'ink'}${x(m.at) > 85 ? ' left' : ''}" style="left:${x(m.at)}%">${esc(m.text || '')}</em>`).join('')
       + (now === undefined ? '' : `<u style="left:${x(now)}%"></u>`) + '</div>').join('')
       + (ticks.length ? `<b></b><div class="lane-ticks">${ticks.map(([t, l]) => `<span class="${x(t) > 90 ? 'end' : x(t) < 5 ? 'start' : ''}" style="left:${x(t)}%">${esc(l)}</span>`).join('')}</div>` : '') + '</div>';
   }
@@ -249,6 +249,7 @@ const Kit = (() => {
   const line = (d, c) => `<path d="${d}" class="${c}"/>`;
   const slot = k => { const p = (r, a) => `${(28 + r * Math.sin(a * Math.PI / 180)).toFixed(1)} ${(28 - r * Math.cos(a * Math.PI / 180)).toFixed(1)}`, a = k * 45 + 3, b = a + 39; return `M${p(24, a)}A24 24 0 0 1 ${p(24, b)}L${p(12, b)}A12 12 0 0 0 ${p(12, a)}Z`; };
   const ART = {
+    'c-warm-up': box(5, 8, 20, 15, 'q') + line('M25 15.5H39V31M33.5 26L39 32L44.5 26', 'li') + box(28, 36, 22, 15, 'i'),
     'ring-buffer': [0, 1, 2, 3, 4, 5, 6, 7].map(k => line(slot(k), k === 5 ? 'w' : k === 1 ? 'r' : k > 1 && k < 5 ? 'i' : 'q')).join(''),
     'register-field': [0, 1, 2, 3].map(k => box(5 + 12 * k, 12, 9, 13, [1, 0, 1, 1][k] ? 'i' : 'q') + box(5 + 12 * k, 31, 9, 13, [1, 1, 0, 1][k] ? 'i' : 'q')).join('') + line('M17 50H38', 'lw'),
     'bug-hunt': line('M5 12H30M5 22H18M5 32H15M5 42H20', 'lq') + dot(34, 29, 13, 'li') + line('M43.5 39L52 48', 'li') + dot(34, 29, 5, 'w'),
@@ -362,9 +363,10 @@ const Kit = (() => {
     const i = here(); if (i >= 0) save({ ...load(), last: { id: lessons[i].id, part: S.part } });
   }
 
-  /* All lessons, in the order of the short path in practice/README.md. The main page and the links between lessons use this list.
+  /* The warm-up and then all lessons, in the order of the short path in practice/README.md. The main page and the links between lessons use this list.
      id: the file name without .html. name: the page's own title. */
   const lessons = [
+    ['c-warm-up', 'C warm-up', 'C kata 00', 'Pointers, structs and volatile, from zero'],
     ['ring-buffer', 'Ring buffer', 'C kata 01', 'A few slots of memory, used again and again'],
     ['register-field', 'Register bits', 'C kata 05', 'Change some bits and leave the others alone'],
     ['bug-hunt', 'Bug hunt', 'C kata 13', 'Let gdb and other tools show you the bug'],
@@ -394,7 +396,7 @@ const Kit = (() => {
   const here = () => lessons.findIndex(l => l.name === document.querySelector('header h1')?.textContent);
   function links() {
     const i = here(), next = lessons[i + 1]; if (i < 0) return;
-    document.querySelector('header').insertAdjacentHTML('beforebegin', `<div class="in home"><a href="index.html">All lessons</a><span>${i + 1} of ${lessons.length}</span></div>`);
+    document.querySelector('header').insertAdjacentHTML('beforebegin', `<div class="in home"><a href="index.html">All lessons</a><span>${i ? `${i} of ${lessons.length - 1}` : 'Before lesson 1'}</span></div>`);
     $('main').insertAdjacentHTML('afterend', `<footer class="in"><a href="${next ? next.id : 'index'}.html"><span>${next ? 'Next lesson' : 'This was the last one'}</span><b>${esc(next ? next.name : 'All lessons')}</b></a></footer>`);
   }
 

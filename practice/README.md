@@ -4,14 +4,14 @@ Write real code, run it against tests, then compare it with a model solution. Th
 
 | Part | Folder | Runs on | What it covers |
 |---|---|---|---|
-| 1 | [`c-katas/`](c-katas/) | Mint laptop (gcc, make) | 01–07: ring buffer, byte order, CRC-16/CRC-32, frame check, register fields, tick timers and debounce, non-blocking state machine. 08–11: firmware image check and A/B rollback, Modbus RTU, fixed-point sensor maths, partial `read()`/`write()`. 12–14: data shared with an interrupt (critical sections, 64-bit timer read, C11 atomics), bug hunt with strace/gdb/valgrind/addr2line, startup code and memory sections. 15–16: struct padding, packing, unions and a function-pointer command table; settings in flash that survive a power cut |
+| 1 | [`c-katas/`](c-katas/) | Mint laptop (gcc, make) | 00: a warm-up on pointers, structs and `volatile`. 01–07: ring buffer, byte order, CRC-16/CRC-32, frame check, register fields, tick timers and debounce, non-blocking state machine. 08–11: firmware image check and A/B rollback, Modbus RTU, fixed-point sensor maths, partial `read()`/`write()`. 12–14: data shared with an interrupt (critical sections, 64-bit timer read, C11 atomics), bug hunt with strace/gdb/valgrind/addr2line, startup code and memory sections. 15–16: struct padding, packing, unions and a function-pointer command table; settings in flash that survive a power cut |
 | 2 | [`linux/`](linux/README.md) | MicroZed (cross-compiled on the laptop) | XADC through IIO sysfs, libgpiod and `poll()` on edges, BusyBox init script and respawn, misc character driver, platform driver and device tree, button interrupt with blocking `read()`, `poll()` and `ioctl()` |
 | 3 | [`freertos/`](freertos/README.md) | Mint laptop (FreeRTOS POSIX simulator) | tasks, queue from an ISR, mutex, task notification, delay-until, event-group watchdog |
 | 4 | [`stm32/`](stm32/README.md) | STM32H735G-DK board (bare metal, built on the laptop) | 01–06: LEDs and the SysTick tick, button debounce, UART receive interrupt, data shared with an interrupt, HardFault handler, stack painting. 07–11: ADC with DMA and the D-cache, I²C, flash driver with reset cause and watchdog, PWM and input capture, a bootloader. Registers only, no HAL |
 
 Each exercise folder holds:
 - a header or README with the concept and a small diagram
-- a lesson, for the 18 exercises of the short path: the topic explained from zero, with a complete program (`example.c`) to run and change. Each lesson is one interactive page in [`visual/`](visual/README.md): picture, code, questions and hints.
+- a lesson, for the warm-up and the 18 exercises of the short path: the topic explained from zero, with a complete program (`example.c`) to run and change. Each lesson is one interactive page in [`visual/`](visual/README.md): picture, code, questions and hints.
 - `exercise.c` (or a starter file) with `TODO`s. It compiles as it is, and the tests fail until you fill it in.
 - hints, for the short path's exercises: on the lesson page, under "Your turn". First a nudge for each part, then the detailed steps. There, the `TODO`s only say what the code must do. In the other exercises the `TODO`s still list the steps.
 - the tests, or an expected-output section for the Linux and FreeRTOS parts. The STM32 projects run their checks on the board and print `PASS`/`FAIL` over the serial port.
@@ -34,6 +34,8 @@ Every exercise of the short path has a lesson. Open [`visual/index.html`](visual
 
 Start here. These 18 of the 39 exercises cover the core: C on hardware, interrupts, debugging, an RTOS and kernel drivers.
 
+First, **C kata 00**: a warm-up on pointers, structs and `volatile`, which every exercise uses. You know them already? Answer five of its Predict questions in a row, and skip it.
+
 1. **C katas 01, 05, 13, 06, 07**: ring buffer, register fields, the debugging tools, tick timers, state machine.
 2. **STM32 01**: LEDs and the tick. Katas 05 and 06 on a real chip.
 3. **C kata 12**: data shared with an interrupt.
@@ -48,7 +50,7 @@ About a week after you finish an exercise, do it again from the starter file wit
 
 ## Full path
 
-All 39 exercises. Each step builds on the ones before it. Within a part, the exercise numbers are already in a working order (04 uses 03's CRC, 07 uses 06's timers, 12 rebuilds 01's ring buffer).
+All 39 exercises, after the same warm-up (C kata 00). Each step builds on the ones before it. Within a part, the exercise numbers are already in a working order (04 uses 03's CRC, 07 uses 06's timers, 12 rebuilds 01's ring buffer).
 
 1. **C katas 01–05 and 15**: ring buffer, byte order, CRC, frame check, register fields, structs and packing. The basics everything else uses.
 2. **C kata 13**: bug hunt. It needs no other kata, and its tools (strace, gdb, valgrind, addr2line) help with every exercise after it.
@@ -80,7 +82,7 @@ git switch -c my-answers
 Run the first kata:
 
 ```bash
-cd ~/microzed-linux/practice/c-katas/01-ring-buffer && make
+cd ~/microzed-linux/practice/c-katas/00-warm-up && make
 ```
 
 ## How to work one exercise
@@ -142,6 +144,7 @@ Go through this before you run `make diff`, and again in an interview before you
 
 - **C katas**: every model solution passes its tests with `-Wall -Wextra -Wconversion` and no warnings. This was checked with gcc 16 (MSYS2, Windows) and with gcc 9 on Ubuntu 20.04 (WSL) with ASan and UBSan. 56 deliberately injected classic bugs were each caught by the tests with a clear message: 24 in katas 01–07 and 32 in katas 08–11. They include a forgotten `rb->tail = next`, cast before shift, `len - 2` underflow, `now >= start + period`, a Modbus CRC in the wrong byte order, a 32-bit overflow in calibration, and a partial write that doesn't advance the buffer.
 - **Lessons** (added 2026-12-21, katas 01, 05, 06, 07, 12, 13): gcc 13.3 on Ubuntu 24.04. The examples build without warnings, and the outputs, the answers to the "change it" questions and kata 13's gdb steps were run.
+- **C warm-up** (kata 00 and its lesson, added 2026-12-22): the model solution passes with gcc 13 and both sanitizers, and 12 typical mistakes, put in one at a time, each made the tests fail. The walkthrough was compared with `example.c` in gdb: the same lines in the same order. The bugs under “Break it” were run on a PC; for the STM32 the code was only compiled. The page was checked like the other lessons, in Chromium only.
 - **Visual lessons for the C katas** (added 2026-12-21, katas 01, 05, 06, 07, 12, 13): each code walkthrough was compared with the compiled `example.c` stepped in gdb: the same lines in the same order (kata 01's loop lines were left out) and the same values. The pages were run in Chromium at phone and laptop width, the results were computed a second time outside the page, and at least 60 Predict questions per page were answered by a script. The tool output on kata 13's page was recorded from the real tools on Ubuntu 24.04. Not tried in Safari, in Firefox or on a real phone, and that goes for the main page (`visual/index.html`) too. The remarks about real microcontrollers were not tried on a board.
 - **Visual lessons for STM32, FreeRTOS and Linux** (added 2026-12-21, the other 12 exercises of the short path): checked in the same way, with each example run where it belongs. FreeRTOS: the real kernel V11.3.3 in the POSIX simulator. Linux: Linux 6.12.70 on an emulated 32-bit ARM board (QEMU). STM32: a pretend chip on the laptop, and the same code compiled against ST's CMSIS headers. Project 05's page and example also ran on an emulated Cortex-M7 (QEMU), and so did its 31 checks, with an answer written from the header; menu 5 and 6 were not tried. **Nothing ran on a real board.** Each page says what was emulated or pretended.
 - **Hints split** (2026-12-21): in 17 starters the detailed `TODO` steps moved to `HINTS.md`, and later to the lesson pages. Only comments changed in the starters: the code is the same as before with the comments removed.
