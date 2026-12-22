@@ -274,6 +274,7 @@ const Kit = (() => {
     'boot': box(8, 8, 26, 9, 'q') + box(8, 23, 34, 9, 'i') + box(8, 38, 26, 9, 'q') + line('M46 14V42M40 36L46 42L52 36', 'lw'),
     'char-driver': line('M13 6H34L43 15V50H13Z', 'li') + line('M20 25H36M20 33H36M20 41H29', 'lq'),
     'device-tree': line('M13 12V44H26M13 28H26', 'lq') + box(6, 5, 15, 11, 'i') + box(28, 22, 21, 11, 'q') + box(28, 39, 21, 11, 'i'),
+    'tcp-server': box(4, 20, 16, 16, 'i') + line('M20 28H28M28 28V11H36M28 28V45H36', 'lw') + box(36, 3, 16, 16, 'r') + box(36, 37, 16, 16, 'r'),
     'driver-irq': line('M4 40H28', 'lq') + line('M30 8V48', 'lw') + box(34, 32, 19, 15, 'r'),
     'adc-dma': line('M4 30C10 8 18 8 25 28S42 50 52 24', 'lq') + [[7, 21], [15, 13], [23, 22.5], [31, 38], [40, 42], [49, 30]].map(([x, y]) => dot(x, y, 3.6, 'w')).join(''),
     'i2c': line('M4 34H52M4 43H52', 'li') + box(6, 10, 15, 14, 'i') + box(34, 10, 15, 14, 'q') + line('M11 24V34M16 24V43M39 24V34M44 24V43', 'li')
@@ -397,7 +398,8 @@ const Kit = (() => {
     ['boot', 'Starting at boot', 'Linux 03', 'Let your program start by itself, and stop it cleanly'],
     ['char-driver', 'Character driver', 'Linux 04', 'A kernel module you can read like a file'],
     ['device-tree', 'Device tree and drivers', 'Linux 05', 'How a driver finds its hardware'],
-    ['driver-irq', 'Interrupts in a driver', 'Linux 06', 'Let a program sleep until something happens']
+    ['driver-irq', 'Interrupts in a driver', 'Linux 06', 'Let a program sleep until something happens'],
+    ['tcp-server', 'Threads and sockets', 'Linux 07', 'Answer several computers at the same time']
   ].map(([id, name, goes, text]) => ({ id, name, goes, text }));
 
   /* What this browser remembers: { last: {id, part}, done: {id: 1} }. It can fail (private window), and then nothing is kept. */

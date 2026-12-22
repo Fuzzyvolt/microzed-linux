@@ -1,6 +1,6 @@
 # Embedded Linux practice on the MicroZed
 
-Six short exercises, each in its own folder, from user space down to a device tree driver. Each folder has a README (concept first, then what to write, commands, expected output, questions, common mistakes), a starter file with `TODO`s that already compiles, a model solution, and a Makefile.
+Seven short exercises, each in its own folder, from user space down to a device tree driver. Each folder has a README (concept first, then what to write, commands, expected output, questions, common mistakes), a starter file with `TODO`s that already compiles, a model solution, and a Makefile.
 
 | # | Folder | You write | Runs as |
 |---|---|---|---|
@@ -10,6 +10,7 @@ Six short exercises, each in its own folder, from user space down to a device tr
 | 04 | `04-misc-driver/` | misc character driver `/dev/practice`: read/write, `*ppos`, `copy_*_user`, mutex | kernel module |
 | 05 | `05-platform-driver-dt/` | platform driver bound by a device tree node, probe reads properties | kernel module + `.dtb` edit |
 | 06 | `06-irq-poll-ioctl/` | PB1 interrupt: hard handler + IRQ thread with debounce, spinlock-protected kfifo of events, blocking `read()`, `poll()`, `ioctl()` | kernel module + `.dtb` edit |
+| 07 | `07-tcp-server/` | a small TCP server for the temperature: a thread per client, a mutex for the newest sample, lines that arrive in pieces | user program, with checks on the laptop |
 
 Do them in order. 03 uses the program from 01. 04 is the first kernel module; 05 adds the device tree on top of it; 06 adds an interrupt, a wait queue, `poll()` and `ioctl()` to 05.
 
@@ -34,9 +35,9 @@ Do them in order. 03 uses the program from 01. 04 is the first kernel module; 05
   ```
 
 Every Makefile has the same targets:
-- `make`: build your version (the starter you edit)
+- `make`: build your version (the starter you edit). In 07, `make` runs the checks on the laptop instead, and `make solution` does the same with the model solution.
 - `make solution`: build the model solution instead
-- `make push-example`: build the lesson's example and copy it to the board, as `/root/exNN/example` (01 and 02), as `/root/ex03/logweb` (03) or into the folder `/root/exNN/example/` (04, 05 and 06). In 01, `make example` runs it on the laptop. The lesson pages are in [`../visual/`](../visual/README.md), with the hints: start there if the topic is new.
+- `make push-example`: build the lesson's example and copy it to the board, as `/root/exNN/example` (01, 02 and 07), as `/root/ex03/logweb` (03) or into the folder `/root/exNN/example/` (04, 05 and 06). In 01 and 07, `make example` runs it on the laptop. The lesson pages are in [`../visual/`](../visual/README.md), with the hints: start there if the topic is new.
 - `make push` / `make push-solution`: build, then `scp -O` to the board, into `/root/exNN/` (03 installs into `/usr/bin` and `/etc/init.d`)
 
 ## GPIO ownership (exercise 02)
@@ -91,6 +92,7 @@ The kit was written without the board and without your Buildroot tree. In detail
 - 01: run on the laptop against a fake IIO tree (`make native`), and on an emulated Zynq board (QEMU, Linux 6.8) with the real XADC driver. The emulated sensor always gives 0.
 - 02: the libgpiod v1 programs ran on the same emulated board with simulated pins (gpio-sim), not on GPIO hardware. The v2 program was only syntax-checked.
 - 03: ran on the same emulated board with BusyBox 1.37.0 as the first process, built with Buildroot's settings: at boot, by hand, with respawn, and with syslogd.
+- 07: the checks run on the laptop. They, the server and the example also ran on the emulated Zynq board, over its internal network only.
 - 05: `add-practice-node.sh` tested on a small test `.dtb`, not on the board's `system.dtb`. The `.dtb` file name (`system.dtb`) is Buildroot's default for Zynq; check your `extlinux.conf`.
 - Board facts taken from Buildroot's defaults, not from your board: `S01syslogd` present, no `logread`, `FEATURE_KILL_REMOVED=y`. The first command of exercise 03 checks them.
 

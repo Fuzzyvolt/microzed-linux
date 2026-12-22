@@ -2,7 +2,7 @@
 
 Interactive pages that show an idea before you write it. Open one in a browser, on the laptop or the phone. They need no server.
 
-**Start with `index.html`**, the main page. It lists a warm-up and the 22 lessons in the order of the short path, opens the one where you stopped, and lets you mark an exercise as done. The marks are kept in that browser only.
+**Start with `index.html`**, the main page. It lists a warm-up and the 23 lessons in the order of the short path, opens the one where you stopped, and lets you mark an exercise as done. The marks are kept in that browser only.
 
 | Page | Goes with |
 |---|---|
@@ -30,6 +30,7 @@ Interactive pages that show an idea before you write it. Open one in a browser, 
 | `char-driver.html` | Linux 04 |
 | `device-tree.html` | Linux 05 |
 | `driver-irq.html` | Linux 06 |
+| `tcp-server.html` | Linux 07 |
 | `design.html` | the design sheet: four small pictures in the shared style |
 
 ## One page per topic
@@ -89,6 +90,7 @@ The page has the same six parts. What differs is how `example.c` runs:
 | Linux 01, 02 | a normal program | `make push-example`, then run it on the board | gdb, and an emulated Zynq board (QEMU) with Linux 6.8 and simulated pins |
 | Linux 03 | a shell script, `example.sh`. The page sets `shell: true` in `Kit.lesson` | `make push-example`, then run it on the board | `bash -x`, and an emulated Zynq board with BusyBox init, built like Buildroot's |
 | Linux 04–06 | a real module, `example/example.c`, with its own one-line `Makefile` | `make push-example`, then load it on the board | an emulated ARM board (QEMU) with Linux 6.12 |
+| Linux 07 | a normal program with two threads | `make example` on the laptop | gdb, and the emulated Zynq board |
 
 - The page says where the example runs, and what is pretended.
 - Shorten long lines by breaking them, not by shortening the kernel's or ST's names.
