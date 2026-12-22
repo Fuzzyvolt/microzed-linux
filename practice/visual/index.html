@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Embedded lessons</title>
-<meta name="claude:search" content="The main page of 18 interactive lessons and a warm-up on embedded C, STM32, FreeRTOS and Linux drivers. The lessons are listed in the order to do them, each with a small picture. You open one, go on where you stopped, and tap its number when you have finished the exercise. Dark grey page with white, coral and blue drawings.">
+<meta name="claude:search" content="The main page of 19 interactive lessons and a warm-up on embedded C, STM32, FreeRTOS and Linux drivers. The lessons are listed in the order to do them, each with a small picture. You open one, go on where you stopped, and tap its number when you have finished the exercise. Dark grey page with white, coral and blue drawings.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Mono:wght@500;700&family=Red+Hat+Text:wght@400;600&display=swap">
 <link rel="stylesheet" href="kit.css">
 <style>
@@ -31,7 +31,7 @@
 </style>
 </head>
 <body>
-<header class="in"><h1>Embedded lessons</h1><p>A warm-up and 18 lessons, in the order to do them</p></header>
+<header class="in"><h1>Embedded lessons</h1><p>A warm-up and 19 lessons, in the order to do them</p></header>
 <main class="in">
 <div class="go-on" id="go-on"></div>
 <p class="how">Tap a number when you’ve finished that exercise.</p>
@@ -45,7 +45,7 @@ const $ = id => document.getElementById(id), { lessons, load, save, esc } = Kit,
 
 const PARTS = { 'in-short': 'In short', 'see-it': 'See it', code: 'Code', 'break-it': 'Break it', 'at-work': 'At work', 'your-turn': 'Your turn' };
 /* Heading, and how many lessons of the list are under it. The second half stands beside the first on a wide screen. */
-const GROUPS = [[['C on the laptop', 6], ['First steps on the STM32', 4]], [['FreeRTOS on the laptop', 4], ['Drivers on the MicroZed', 3], ['Back to the STM32', 2]]];
+const GROUPS = [[['C on the laptop', 6], ['On the STM32', 6]], [['FreeRTOS on the laptop', 5], ['Drivers on the MicroZed', 3]]];
 
 let data = load(), kept = true;
 /* Which lesson the big button opens: the last one you had open, or the next one that isn't done. */

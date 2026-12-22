@@ -304,7 +304,7 @@ const noInv = {
       line: s.inv ? 'SCB_InvalidateDCache_by_Addr…' : '// no invalidate',
       ctl: row(btn('next', 'Next half', 'go', { off: n === 6 }), btn('again', 'Start again')) + '<span class="lab">The invalidate is</span>' + row(btn('inv', 'Deleted', '', { v: 0, pressed: !s.inv }), btn('inv', 'There', '', { v: 1, pressed: !!s.inv })),
       low: `<section><h2>What you’d notice</h2><p>The first values are right, and then the numbers stop following the sound. No error, no crash, and every value looks normal.</p><p>On a real chip it can be even more confusing. The cache is small, so an old copy is sometimes pushed out by other data. Then the meter is right for a moment.</p></section>
-<section><h2>How to make it visible</h2><p>Project 07 fills each half with 0xFFFF after reading it. A 12-bit ADC can never give that number. If you see it again, you’ve read an old copy.</p><p>The printed lines were recorded from the example, with six halves instead of three: once with the invalidate and once without. The pretend chip in <code>example.h</code> copies this behaviour of the cache.</p></section>` };
+<section><h2>How to make it visible</h2><p>Project 07 fills each half with 0xFFFF after reading it. A 12-bit ADC can never give that number. If you see it again, you’ve read an old copy.</p></section>` };
   },
   on: { next(s) { s.n++; }, again(s) { s.n = 0; }, inv(s, v) { s.inv = v; s.n = 0; } }
 };

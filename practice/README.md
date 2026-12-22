@@ -1,17 +1,17 @@
 # Practice kit: embedded C, embedded Linux, FreeRTOS, STM32
 
-Write real code, run it against tests, then compare it with a model solution. There are four parts. Don't do them one after the other: start with the [short path](#short-path-18-exercises) below, which mixes them.
+Write real code, run it against tests, then compare it with a model solution. There are four parts. Don't do them one after the other: start with the [short path](#short-path-19-exercises) below, which mixes them.
 
 | Part | Folder | Runs on | What it covers |
 |---|---|---|---|
-| 1 | [`c-katas/`](c-katas/) | Mint laptop (gcc, make) | 00: a warm-up on pointers, structs and `volatile`. 01–07: ring buffer, byte order, CRC-16/CRC-32, frame check, register fields, tick timers and debounce, non-blocking state machine. 08–11: firmware image check and A/B rollback, Modbus RTU, fixed-point sensor maths, partial `read()`/`write()`. 12–14: data shared with an interrupt (critical sections, 64-bit timer read, C11 atomics), bug hunt with strace/gdb/valgrind/addr2line, startup code and memory sections. 15–16: struct padding, packing, unions and a function-pointer command table; settings in flash that survive a power cut |
+| 1 | [`c-katas/`](c-katas/) | Mint laptop (gcc, make) | 00: a warm-up on pointers, structs and `volatile`. 01–07: ring buffer, byte order, CRC-16/CRC-32, frame check, register fields, tick timers and debounce, non-blocking state machine. 08–11: firmware image check and A/B rollback, Modbus RTU, fixed-point sensor maths, partial `read()`/`write()`. 12–14: data shared with an interrupt (critical sections, 64-bit timer read, C11 atomics), bug hunt with strace/gdb/valgrind/addr2line, startup code and memory sections. 15–16: struct padding, packing, unions and a function-pointer command table; settings in flash that survive a power cut. 17: interrupt priorities |
 | 2 | [`linux/`](linux/README.md) | MicroZed (cross-compiled on the laptop) | XADC through IIO sysfs, libgpiod and `poll()` on edges, BusyBox init script and respawn, misc character driver, platform driver and device tree, button interrupt with blocking `read()`, `poll()` and `ioctl()` |
 | 3 | [`freertos/`](freertos/README.md) | Mint laptop (FreeRTOS POSIX simulator) | tasks, queue from an ISR, mutex, task notification, delay-until, event-group watchdog |
 | 4 | [`stm32/`](stm32/README.md) | STM32H735G-DK board (bare metal, built on the laptop) | 01–06: LEDs and the SysTick tick, button debounce, UART receive interrupt, data shared with an interrupt, HardFault handler, stack painting. 07–11: ADC with DMA and the D-cache, I²C, flash driver with reset cause and watchdog, PWM and input capture, a bootloader. Registers only, no HAL |
 
 Each exercise folder holds:
 - a header or README with the concept and a small diagram
-- a lesson, for the warm-up and the 18 exercises of the short path: the topic explained from zero, with a complete program (`example.c`) to run and change. Each lesson is one interactive page in [`visual/`](visual/README.md): picture, code, questions and hints.
+- a lesson, for the warm-up and the 19 exercises of the short path: the topic explained from zero, with a complete program (`example.c`) to run and change. Each lesson is one interactive page in [`visual/`](visual/README.md): picture, code, questions and hints.
 - `exercise.c` (or a starter file) with `TODO`s. It compiles as it is, and the tests fail until you fill it in.
 - hints, for the short path's exercises: on the lesson page, under "Your turn". First a nudge for each part, then the detailed steps. There, the `TODO`s only say what the code must do. In the other exercises the `TODO`s still list the steps.
 - the tests, or an expected-output section for the Linux and FreeRTOS parts. The STM32 projects run their checks on the board and print `PASS`/`FAIL` over the serial port.
@@ -30,19 +30,20 @@ You can't write code for something you've never seen. Go up these steps, one top
 
 Every exercise of the short path has a lesson. Open [`visual/index.html`](visual/index.html) in a browser: it lists them in order and remembers where you stopped. For any other exercise, ask Claude: "Teach me STM32 02 first, I've never seen this." You get the same thing in chat: the idea, a different example to read and change, and then the exercise.
 
-## Short path: 18 exercises
+## Short path: 19 exercises
 
-Start here. These 18 of the 39 exercises cover the core: C on hardware, interrupts, debugging, an RTOS and kernel drivers.
+Start here. These 19 of the 40 exercises cover the core: C on hardware, interrupts, debugging, an RTOS and kernel drivers.
 
 First, **C kata 00**: a warm-up on pointers, structs and `volatile`, which every exercise uses. You know them already? Answer five of its Predict questions in a row, and skip it.
 
 1. **C katas 01, 05, 13, 06, 07**: ring buffer, register fields, the debugging tools, tick timers, state machine.
 2. **STM32 01**: LEDs and the tick. Katas 05 and 06 on a real chip.
 3. **C kata 12**: data shared with an interrupt.
-4. **STM32 03, 05**: UART receive interrupt, HardFault handler. For 03, copy your ring buffer from kata 01.
-5. **FreeRTOS 01–04**: tasks, queue from an ISR, mutex, task notifications.
-6. **Linux 04–06**: character driver, device tree, interrupt with `poll()` and `ioctl()`.
-7. **STM32 07, 08**: ADC with DMA and the cache, I²C. For 07's maths, read kata 10's README first.
+4. **STM32 03, 05, 07, 08**: UART receive interrupt, HardFault handler, ADC with DMA and the cache, I²C. For 03, copy your ring buffer from kata 01. For 07's maths, read kata 10's README first.
+5. **FreeRTOS 01–02**: tasks, queue from an ISR.
+6. **C kata 17**: interrupt priorities, and which interrupts may call FreeRTOS.
+7. **FreeRTOS 03–04**: mutex, task notifications.
+8. **Linux 04–06**: character driver, device tree, interrupt with `poll()` and `ioctl()`.
 
 Before each new part (STM32, FreeRTOS, Linux), build and run one model solution. Much of the kit has not run on your hardware yet (see "What was tested where"), so this tells you whether the setup works before you debug your own code.
 
@@ -50,7 +51,7 @@ About a week after you finish an exercise, do it again from the starter file wit
 
 ## Full path
 
-All 39 exercises, after the same warm-up (C kata 00). Each step builds on the ones before it. Within a part, the exercise numbers are already in a working order (04 uses 03's CRC, 07 uses 06's timers, 12 rebuilds 01's ring buffer).
+All 40 exercises, after the same warm-up (C kata 00). Each step builds on the ones before it. Within a part, the exercise numbers are already in a working order (04 uses 03's CRC, 07 uses 06's timers, 12 rebuilds 01's ring buffer).
 
 1. **C katas 01–05 and 15**: ring buffer, byte order, CRC, frame check, register fields, structs and packing. The basics everything else uses.
 2. **C kata 13**: bug hunt. It needs no other kata, and its tools (strace, gdb, valgrind, addr2line) help with every exercise after it.
@@ -60,7 +61,7 @@ All 39 exercises, after the same warm-up (C kata 00). Each step builds on the on
 6. **C katas 08–11 and 16**: firmware image check, Modbus RTU, fixed point, partial I/O, settings in flash.
 7. **C katas 12 and 14**: data shared with an interrupt; startup code, memory sections and stack painting.
 8. **STM32 04–06**: the same three ideas on the chip, right after the katas: real interrupts, real crashes, the real stack. 05 also uses kata 13's addr2line and watchpoints.
-9. **FreeRTOS 01–06**: tasks, queues, ISRs and mutexes follow directly from katas 06, 07 and 12, and kata 14's stack painting is what `uxTaskGetStackHighWaterMark` does.
+9. **FreeRTOS 01–06**: tasks, queues, ISRs and mutexes follow directly from katas 06, 07 and 12, and kata 14's stack painting is what `uxTaskGetStackHighWaterMark` does. Do **C kata 17** (interrupt priorities) after FreeRTOS 02.
 10. **Linux 04–06**: kernel modules, the device tree, then a driver with an interrupt, `poll()` and `ioctl()`. The biggest step in Linux.
 11. **STM32 07–10**: ADC with DMA and the cache, I²C, flash and the watchdog, PWM and input capture. The everyday peripherals, on the chip you already know. Any order; 09 needs kata 16.
 12. **STM32 11**: a bootloader. It closes the loop on kata 08 and uses kata 14 and project 06, so it comes last.
@@ -155,4 +156,5 @@ Go through this before you run `make diff`, and again in an interview before you
 - **Linux 06** (added 2026-12-07): starter and solution build with `W=1 -Werror` against Linux 6.8 for 32-bit ARM (`multi_v7_defconfig`) and x86 6.8/6.17 headers, and `sparse` is clean. The solution was run in QEMU (x86_64, lockdep on) with a simulated GPIO line: all 10 selftest checks pass with no lock warnings. Not run on the MicroZed or against its 6.12 kernel.
 - **Linux 04–06 on ARM** (2026-12-21): the starters and the model solutions build against Linux 6.12.70 for 32-bit ARM with Ubuntu's gcc 13.3, and the solutions behave as their READMEs say on an emulated ARM board (QEMU). Not built with Buildroot's compiler and kernel tree, and not run on the MicroZed.
 - **FreeRTOS 01–06** (2026-12-21): the starters and the model solutions build with gcc 13.3 against FreeRTOS V11.3.3 and run in the POSIX simulator on Ubuntu 24.04. The solutions print what the READMEs show, apart from a tick or two. Not tried on Linux Mint.
+- **Kata 17 and its lesson** (interrupt priorities, added 2026-12-22): gcc 13.3 on Ubuntu 24.04 with the sanitizers, no warnings: 38 checks, and 11 injected bugs were each caught. The page was checked like the other visual lessons, in Chromium only, with 150 Predict questions. `example.c` printed the same on an emulated Cortex-M4 (QEMU) with the real NVIC registers. That a wrong priority damages a queue was tried there too, with the real FreeRTOS V11.3.3: wrong numbers in 18 of 19 runs with priority 0, 1 or 4, in none of 12 with 5 or 6. That emulator keeps all 8 priority bits, so the 4 bits of an STM32 were not tried. Not run on a board.
 - **Linux 01–03**: not cross-compiled, and not run on the board. Their READMEs list what to check first.

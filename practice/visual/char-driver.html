@@ -369,7 +369,7 @@ const work = {
       line: last === undefined ? `read(fd, buf, ${s.bs})` : `read(fd, buf, ${s.bs}) = ${last}`,
       ctl: slider('bs', 1, 16) + row(btn('one', 'Next read', 'go', { off: end }), btn('rest', 'All reads', '', { off: end }), btn('again', 'Start again')),
       sliders: { bs: { value: s.bs, label: `dd asks for ${s.bs} byte${s.bs > 1 ? 's' : ''} at a time` } },
-      low: `<section><h2>What dd prints</h2>${term([`# dd if=/dev/climate bs=${s.bs}`, ...(end ? [CLIMATE.trim(), `${full}+${part} records in`, `${full}+${part} records out`] : [])], { top: true, h: 104 })}<p>${end ? `${full}+${part} means: ${full} full read${full === 1 ? '' : 's'}, and ${part} that got less.` : 'Let dd finish to see it.'} The last read, the one that returns 0, isn’t counted.</p><p>The sensor is made up, and so is its line of text. The driver and dd were run on the emulated board, with every size from 1 to 16.</p></section>
+      low: `<section><h2>What dd prints</h2>${term([`# dd if=/dev/climate bs=${s.bs}`, ...(end ? [CLIMATE.trim(), `${full}+${part} records in`, `${full}+${part} records out`] : [])], { top: true, h: 104 })}<p>${end ? `${full}+${part} means: ${full} full read${full === 1 ? '' : 's'}, and ${part} that got less.` : 'Let dd finish to see it.'} The last read, the one that returns 0, isn’t counted.</p><p>The sensor is made up, and so is its line of text.</p></section>
 <section><h2>Why the size matters</h2><p>Every call to read is a trip into the kernel and back. For a log of ${big.toLocaleString('en-US')} bytes, ${s.bs} at a time takes <b>${calls.toLocaleString('en-US')}</b> calls. With 4096 at a time, it’s 26.</p><p>The program chooses the size, not you. So a good driver gives the right bytes for <b>every</b> size: small pieces, big ones, and an end that comes in the middle of a piece.</p><p>Our example took a shortcut: it refuses a small buffer. Your driver in the exercise can’t do that.</p></section>` };
   },
   on: {
@@ -434,7 +434,7 @@ const quiz = Kit.quiz({
     if (q.kind === 4) return q.stored > q.pos ? `${q.stored} - ${q.pos} is ${q.d}. pos is before the end, so nothing odd happens.` : `${q.stored} - ${q.pos} would be -${q.d}, but size_t has no minus. It goes round to 4294967296 - ${q.d} = ${q.ans}.`;
     return WAYS[q.w].why;
   },
-  ready: '<p>Then go to “Write it”, above. Your driver needs every one of these rules.</p></section><section><h2>Six kinds of questions</h2><p>What read returns, how often it’s called, what copy_to_user tells you, what write returns, numbers below zero, and the lock.</p><p>How echo and dd behave was checked on the emulated board, with the BusyBox versions of both. BusyBox is the set of small programs your board uses.</p>'
+  ready: '<p>Then go to “Write it”, above. Your driver needs every one of these rules.</p></section><section><h2>Six kinds of questions</h2><p>What read returns, how often it’s called, what copy_to_user tells you, what write returns, numbers below zero, and the lock.</p>'
 });
 
 /* ---------- your turn: the exercise, with hints ---------- */
@@ -483,7 +483,7 @@ parts: [
   Kit.code({ lines: SRC, steps: STEPS, means, pic: codePic, big: 'Next call',
     intro: 'A complete driver: /dev/visits tells you how often it was read. Run it line by line, or tap any line to see what it means.',
     low: `<section><h2>A driver doesn’t run by itself</h2><p>There’s no main and no loop. You hand Linux a table of functions, and it calls them when a program does something with your device. In between, nothing of yours runs.</p><p>The functions run for the program that called: while visits_read runs, cat waits.</p></section>
-<section><h2>Did it really run like this?</h2><p>Yes. This module ran on an <b>emulated</b> ARM board with Linux 6.12, a debugger stopped it at every line, and the values were compared with this page. It hasn’t been run on a real MicroZed. The 65536 is what cat asked for there. Yours may ask for another number.</p></section>
+<section><h2>Why 65536?</h2><p>That’s how many bytes cat asked for here. Yours may ask for another number.</p></section>
 <section><h2>Play with it on the board</h2><p>This is <code>example/example.c</code> in <code>linux/04-misc-driver</code>. On the laptop, in that folder:</p><pre class="prog"><span>make push-example</span></pre><p>Then on the board:</p><pre class="prog"><span>insmod /root/ex04/example/example.ko</span><span>cat /dev/visits</span></pre><p>When you’re done, or before you load a new version:</p><pre class="prog"><span>rmmod example</span></pre></section>
 <section><h2>Try this</h2>
 <details><summary>cat /dev/visits /dev/visits. What does it print?</summary><p>Two lines, for example visit 3 and visit 4. cat opens the device twice, and each open file has its own position. The count is shared.</p></details>
