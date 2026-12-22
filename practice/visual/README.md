@@ -28,6 +28,15 @@ Interactive pages that show an idea before you write it. Open one in a browser, 
 | `driver-irq.html` | Linux 06 |
 | `design.html` | the design sheet: four small pictures in the shared style |
 
+## All lessons in one file
+
+`pack.js` puts the main page and all lessons into one HTML file, to download to a phone and use without internet. It needs Node and curl:
+
+```bash
+node practice/visual/pack.js embedded-lessons.html
+```
+Check it with `node practice/visual/test/pack.js embedded-lessons.html`: every view must match the page it came from. The file is a copy, so make it again after a change, and don't commit it. On an iPhone, the preview in the Files app doesn't run the lessons.
+
 ## One page per topic
 
 The page is the whole lesson. The only other thing to open is the exercise's starter file, on the laptop. Nothing has to be typed on the phone. Six parts, in this order:
