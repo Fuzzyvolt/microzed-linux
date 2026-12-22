@@ -261,6 +261,7 @@ const Kit = (() => {
     'hardfault': [0, 1, 2, 3, 4, 5].map(k => box(11, 5 + 8 * k, 34, 6, k === 4 ? 'i' : 'w')).join(''),
     'tasks': box(3, 11, 11, 14, 'i') + box(26, 11, 9, 14, 'i') + box(46, 11, 7, 14, 'i') + box(15, 31, 10, 14, 'i') + box(36, 31, 9, 14, 'i') + line('M15 18H25M36 18H45M3 38H14M26 38H35M46 38H53', 'lq'),
     'queue-from-isr': line('M3 28H8', 'lw') + line('M48 28H53', 'lr') + box(12, 19, 9, 18, 'i') + box(23.5, 19, 9, 18, 'i') + box(35, 19, 9, 18, 'q'),
+    'irq-priority': box(4, 34, 48, 12, 'r') + box(12, 21, 32, 12, 'q') + box(20, 8, 16, 12, 'w'),
     'mutex': line('M18 26V17A10 10 0 0 1 38 17V26', 'li') + box(12, 26, 32, 23, 'i'),
     'task-notify': line('M32 4L20 25H30L24 38', 'lw') + box(8, 42, 40, 9, 'r'),
     'char-driver': line('M13 6H34L43 15V50H13Z', 'li') + line('M20 25H36M20 33H36M20 41H29', 'lq'),
@@ -376,15 +377,16 @@ const Kit = (() => {
     ['isr-shared-data', 'Sharing data with an interrupt', 'C kata 12', 'Safe, even when it comes at a bad moment'],
     ['uart-rx', 'Receiving on the UART', 'STM32 03', 'Catch every byte while the main loop is busy'],
     ['hardfault', 'HardFault', 'STM32 05', 'Find the line that crashed the chip'],
+    ['adc-dma', 'ADC and DMA', 'STM32 07', 'Collect samples without using the CPU'],
+    ['i2c', 'I²C', 'STM32 08', 'Talk to other chips over two wires'],
     ['tasks', 'Tasks and priorities', 'FreeRTOS 01', 'Several loops, and who gets the CPU'],
     ['queue-from-isr', 'Queue from an interrupt', 'FreeRTOS 02', 'Hand data from an interrupt to a task'],
+    ['irq-priority', 'Interrupt priorities', 'C kata 17', 'Which interrupt may cut in, and which may call FreeRTOS'],
     ['mutex', 'Mutex', 'FreeRTOS 03', 'Two tasks share something, one at a time'],
     ['task-notify', 'Task notifications', 'FreeRTOS 04', 'Wake one task without a queue'],
     ['char-driver', 'Character driver', 'Linux 04', 'A kernel module you can read like a file'],
     ['device-tree', 'Device tree and drivers', 'Linux 05', 'How a driver finds its hardware'],
-    ['driver-irq', 'Interrupts in a driver', 'Linux 06', 'Let a program sleep until something happens'],
-    ['adc-dma', 'ADC and DMA', 'STM32 07', 'Collect samples without using the CPU'],
-    ['i2c', 'I²C', 'STM32 08', 'Talk to other chips over two wires']
+    ['driver-irq', 'Interrupts in a driver', 'Linux 06', 'Let a program sleep until something happens']
   ].map(([id, name, goes, text]) => ({ id, name, goes, text }));
 
   /* What this browser remembers: { last: {id, part}, done: {id: 1} }. It can fail (private window), and then nothing is kept. */

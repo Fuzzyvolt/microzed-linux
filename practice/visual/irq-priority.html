@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Interrupt priorities playground</title>
+<meta name="claude:search" content="An interactive lesson on interrupt priorities on a Cortex-M microcontroller such as the STM32: which interrupt cuts in on another, why a low number is more urgent, BASEPRI, the four bits in the chip, and which interrupts may call FreeRTOS (configMAX_SYSCALL_INTERRUPT_PRIORITY). You choose priorities and move interrupts in time, run a complete C program line by line, break it on purpose, tune the brake of an electric bike, answer practice questions and get hints for writing it yourself. Dark grey page with coral interrupts on a time line.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Mono:wght@500;700&family=Red+Hat+Text:wght@400;600&display=swap">
+<link rel="stylesheet" href="kit.css">
+</head>
+<body>
+<header class="in"><h1>Interrupt priorities</h1><p>Goes with C kata 17</p></header>
+<nav class="in" id="nav" aria-label="Parts of the lesson"></nav>
+<main class="in" id="main"></main>
+<script src="kit.js"></script>
+<script>
+{
+const { lanes, cells, bits, prog, vars: table, btn, row, slider, hex, rnd } = Kit;
+const LIMIT = 5, NOBODY = 16;
+const pick = (id, list, now) => row(...list.map(([v, t]) => btn(id, t, '', { v, pressed: v === now })));
+const lab = t => `<span class="lab">${t}</span>`;
+
+/* ---------- the chip's rule, one microsecond at a time ---------- */
+/* irqs: [{at, len, prio}]. busy: [from, to] when FreeRTOS holds back priorities 5 to 15.
+   Returns for each: run and wait (lists of [from, to]), and start. */
+function sim(irqs, end, busy = [0, 0]) {
+  const st = irqs.map(q => ({ ...q, left: q.len, run: [], wait: [], start: null })), stack = [];
+  const add = (list, t) => { const l = list.at(-1); if (l && l[1] === t) l[1]++; else list.push([t, t + 1]); };
+  for (let t = 0; t < end; t++) {
+    while (stack.length && !stack.at(-1).left) stack.pop();
+    const now = stack.length ? stack.at(-1).prio : NOBODY, held = t >= busy[0] && t < busy[1];
+    const next = st.filter(q => q.start === null && q.at <= t && q.prio < now && !(held && q.prio >= LIMIT)).sort((a, b) => a.prio - b.prio)[0];
+    if (next) { next.start = t; stack.push(next); }
+    const top = stack.at(-1); if (top) { top.left--; add(top.run, t); }
+    for (const q of st) if (q !== top && q.at <= t && q.left) add(q.wait, t);
+  }
+  return st;
+}
+/* What is left of [from, to] for the main program. */
+const rest = (st, end) => { const out = []; for (let t = 0; t < end; t++) if (!st.some(q => q.run.some(([a, b]) => t >= a && t < b))) { const l = out.at(-1); if (l && l[1] === t) l[1]++; else out.push([t, t + 1]); } return out; };
+const irqRow = (name, q) => ({ name, kind: 'write', run: q.run, ready: q.wait });
+
+const mark = (q, text) => q.start > q.at ? [{ row: 0, at: q.at, text: q.start - q.at > 27 ? text : '', kind: 'write' }] : [];
+
+/* ---------- see it: two interrupts ---------- */
+const two = s => sim([{ at: s.at, len: 12, prio: s.prio }, { at: 20, len: 40, prio: 6 }], 100);
+function twoSay(s) {
+  const [b] = two(s), d = b.start - s.at;
+  if (s.at + 12 <= 20 || s.at >= 60) return 'BRAKE and RADIO don’t meet, so the priorities don’t matter. Move the slider.';
+  if (s.at < 20) return s.prio < 6 ? `BRAKE is running when RADIO arrives. 6 isn’t less than ${s.prio}, so RADIO waits.` : s.prio === 6 ? 'BRAKE is running when RADIO arrives. Both have 6, so RADIO waits.' : `RADIO arrives and cuts in: 6 is less than ${s.prio}. BRAKE has to wait until RADIO is done.`;
+  if (s.prio < 6) return `${s.prio} is less than 6, so BRAKE cuts in at once. RADIO is paused, and goes on afterwards.`;
+  if (!d) return 'Both arrive at the same moment, and both have 6. Then the one with the lower interrupt number goes first: here BRAKE.';
+  return (s.prio === 6 ? 'Both have 6. The same isn’t enough to cut in' : `${s.prio} isn’t less than 6`) + `, so BRAKE waits ${d} µs, until RADIO is done.`;
+}
+
+/* ---------- at work ---------- */
+const DEADLINE = 25, KERNEL = 10, PULL = 20;
+/* The worst moment for this priority: FreeRTOS has just set its limit, or RADIO has just started. */
+function bike(s) {
+  if (s.prio === 6) { const [b, r] = sim([{ at: PULL, len: 8, prio: 6 }, { at: PULL - 1, len: s.work + 1, prio: 6 }], 130); return { b, r, busy: null }; }
+  /* A BRAKE below the limit cuts in on FreeRTOS, so the limit stays on 8 µs longer. */
+  const cuts = s.prio < LIMIT, from = cuts ? PULL - 1 : PULL, to = from + KERNEL + (cuts ? 8 : 0);
+  const [b, r] = sim([{ at: PULL, len: 8, prio: s.prio }, { at: PULL + 2, len: s.work, prio: 6 }], 130, [from, to]);
+  return { b, r, busy: cuts ? [[from, PULL], [PULL + 8, to]] : [[from, to]] };
+}
+
+/* ---------- the whole example, line by line ---------- */
+/* Exactly example.c in c-katas/17-irq-priority. Change both together. */
+const SRC = String.raw`#include <stdio.h>
+#include "example.h"
+
+#define LIMIT 5u
+
+void BRAKE_IRQHandler(void)
+{
+    printf("  brake: motor off\n");
+}
+
+void RADIO_IRQHandler(void)
+{
+    printf("radio: start\n");
+    irq_arrives(BRAKE_IRQn);
+    printf("radio: done\n");
+}
+
+int main(void)
+{
+    NVIC_SetPriority(BRAKE_IRQn, 1);
+    NVIC_SetPriority(RADIO_IRQn, 6);
+    NVIC_EnableIRQ(BRAKE_IRQn);
+    NVIC_EnableIRQ(RADIO_IRQn);
+
+    irq_arrives(RADIO_IRQn);
+
+    __set_BASEPRI(LIMIT << 4);
+    irq_arrives(RADIO_IRQn);
+    irq_arrives(BRAKE_IRQn);
+    printf("main: limit off\n");
+    __set_BASEPRI(0);
+    return 0;
+}`.split('\n');
+const at = (text, from = 0) => SRC.findIndex((l, i) => i >= from && l.includes(text));
+const MEANS = {
+  '#include <stdio.h>': 'Gives you printf, to print text.',
+  '#include "example.h"': 'The pretend chip: ARM’s names for the priorities, and irq_arrives(), which plays the hardware.',
+  '#define LIMIT 5u': 'From this number on, interrupts have to wait while the limit is set. FreeRTOS projects for the STM32 often use 5 too.',
+  'void BRAKE_IRQHandler(void)': 'The handler of BRAKE. The chip calls it when someone pulls the brake lever.',
+  'printf("  brake: motor off\\n");': 'Stands for the real work: switch the motor off. A real handler doesn’t print.',
+  'void RADIO_IRQHandler(void)': 'The handler of RADIO. The chip calls it when a message from the phone arrives.',
+  'printf("radio: start\\n");': 'Shows that the handler has begun.',
+  'irq_arrives(BRAKE_IRQn);': 'The hardware says “now!” for BRAKE. Whether its handler runs at once depends on the priorities, and on the limit.',
+  'printf("radio: done\\n");': 'The end of the handler.',
+  'int main(void)': 'The program starts here.',
+  'NVIC_SetPriority(BRAKE_IRQn, 1);': 'BRAKE gets priority 1: very urgent. The NVIC is the part of the CPU that manages the interrupts.',
+  'NVIC_SetPriority(RADIO_IRQn, 6);': 'RADIO gets priority 6: less urgent than 1. Without this line it would be 0, the most urgent of all.',
+  'NVIC_EnableIRQ(BRAKE_IRQn);': 'Switch BRAKE on in the NVIC. Set the priority first, so it never runs with the wrong one.',
+  'NVIC_EnableIRQ(RADIO_IRQn);': 'Switch RADIO on as well.',
+  'irq_arrives(RADIO_IRQn);': 'The hardware says “now!” for RADIO.',
+  '__set_BASEPRI(LIMIT << 4);': 'BASEPRI is a register of the CPU. With 5 << 4 in it, interrupts with priority 5 to 15 have to wait. 0 to 4 don’t notice.',
+  'printf("main: limit off\\n");': 'Shows where we are.',
+  '__set_BASEPRI(0);': '0 means: no limit. Whatever was waiting runs now.',
+  'return 0;': 'The end. On a microcontroller, main never returns.'
+};
+const means = i => MEANS[SRC[i].trim()] || '';
+const STEPS = (() => {
+  const out = [], chip = { brake: 0, radio: 0, basepri: 0 }, wait = new Set(); let who = 'main';
+  const rec = (ln, say, chg = []) => out.push({ ln, say, main: who === 'main', who, chg, chip: { ...chip }, wait: [...wait] });
+  const MAIN = at('int main'), RADIO = at('void RADIO'), m = t => at(t, MAIN), r = t => at(t, RADIO);
+  const brake = say => { const old = who; who = 'BRAKE'; wait.delete('BRAKE'); rec(at('  brake:'), say); who = old; };
+  const radio = say => { who = 'RADIO'; wait.delete('RADIO'); rec(r('radio: start'), say); rec(r('irq_arrives(BRAKE'), 'In the middle of RADIO, the brake lever is pulled. 1 is less than 6, so BRAKE cuts in.'); brake('RADIO is paused. BRAKE switches the motor off, without any wait.'); rec(r('radio: done'), 'BRAKE is done, and RADIO goes on where it was.'); who = 'main'; };
+  chip.brake = 1; rec(m('BRAKE_IRQn, 1'), 'BRAKE gets priority 1. Before this line it was 0, like every interrupt after a reset.', ['brake']);
+  chip.radio = 6; rec(m('RADIO_IRQn, 6'), 'RADIO gets 6. That’s a higher number, so it’s less urgent.', ['radio']);
+  rec(m('EnableIRQ(BRAKE'), 'From now on BRAKE can interrupt the program.'); rec(m('EnableIRQ(RADIO'), 'And so can RADIO.');
+  const first = m('irq_arrives(RADIO'); rec(first, 'A message arrives. Only main is running, and every interrupt is more urgent than main. RADIO runs at once.');
+  radio('RADIO starts.');
+  chip.basepri = 0x50; rec(m('LIMIT << 4'), 'Now the limit is 5. That’s what FreeRTOS does while it changes its own data.', ['basepri']);
+  wait.add('RADIO'); rec(at('irq_arrives(RADIO', first + 1), 'Another message. RADIO has 6, so it must wait. The chip remembers it.');
+  rec(m('irq_arrives(BRAKE'), 'The lever is pulled. BRAKE has 1, and the limit is only for 5 and higher. So it runs at once.');
+  brake('That’s the point of the limit: the really urgent interrupt never waits for FreeRTOS.');
+  rec(m('limit off'), 'RADIO is still waiting. It hasn’t lost its turn.');
+  chip.basepri = 0; rec(m('BASEPRI(0)'), '0 in BASEPRI means no limit. RADIO may run now.', ['basepri']);
+  radio('Here is the message from before.');
+  rec(m('return 0'), 'BRAKE ran three times, and it never had to wait.');
+  return out;
+})();
+STEPS.forEach((p, i) => p.i = i);
+const codePic = (p, start) => {
+  const seen = start ? [] : STEPS.slice(0, p.i + 1), n = STEPS.length, of = k => seen.filter(q => q.who === k).map(q => [q.i, q.i + 1]);
+  const waits = seen.filter(q => q.wait.includes('RADIO')).map(q => [q.i, q.i + 1]), c = k => !start && p.chg.includes(k);
+  const paused = seen.filter(q => q.who === 'BRAKE' && STEPS[q.i - 1].who === 'RADIO').map(q => [q.i, q.i + 1]);
+  return lanes({ to: n, h: 30, ticks: [[0, 'start'], [n, 'end']], now: start ? undefined : p.i + 1, rows: [{ name: 'BRAKE', kind: 'write', run: of('BRAKE') }, { name: 'RADIO', kind: 'write', run: of('RADIO'), ready: [...waits, ...paused] }, { name: 'main', run: of('main') }] })
+    + `<div class="split">${table('priority', [['BRAKE', start ? 0 : p.chip.brake, c('brake')], ['RADIO', start ? 0 : p.chip.radio, c('radio')]])}${table('the chip', [['BASEPRI', hex(start ? 0 : p.chip.basepri), c('basepri')], ['waiting', start ? '–' : p.wait.join() || '–']])}</div>`;
+};
+
+/* ---------- your turn ---------- */
+const NAMES = ['UART', 'ADC', 'TIMER'];
+const row16 = (from, to, p) => cells({ cells: Array.from({ length: 16 }, (_, i) => i >= from && i <= to ? '\u00a0' : ''), marks: p === undefined ? [] : [{ name: 'p', kind: 'write', at: p }], hit: p === undefined ? {} : { [p]: 'write' } });
+const TASKS = [
+  { name: 'prio_to_reg', sig: 'uint8_t prio_to_reg(\n    uint32_t prio)', what: 'Give the byte that the chip stores for this priority. A number above 15 doesn’t fit: store 15 instead.', pic: bits({ rows: [{ name: 'prio_to_reg(5)', v: 0x50 }, { name: 'prio_to_reg(15)', v: 0xF0 }], fields: [['priority', 4], ['–', 4, 1]] }),
+    nudge: 'What does 16 << 4 become in 8 bits? And how urgent is that?', steps: ['If prio is above LOWEST_PRIO, make it LOWEST_PRIO.', 'Move it 4 places up, and return it as a uint8_t.'] },
+  { name: 'may_use_rtos', sig: 'bool may_use_rtos(uint32_t prio)', what: 'May a handler with this priority call FreeRTOS? The solid priorities may.', pic: row16(5, 15),
+    nudge: 'Which side of the limit has to wait for FreeRTOS? Does the limit itself belong to it?', steps: ['Compare prio with RTOS_LIMIT. 5 itself is allowed.'] },
+  { name: 'can_run', sig: 'bool can_run(\n    uint32_t prio,\n    uint32_t running,\n    uint8_t basepri)', what: 'May this interrupt run right now? It must be more urgent than the one that runs, and BASEPRI must let it through.', pic: table('6 is running, no limit', [['1', 'true'], ['6', 'false'], ['9', 'false']]),
+    nudge: 'These are two separate questions. What does a 0 in BASEPRI mean? And in which form is it: 5 or 0x50?', steps: ['If prio isn’t less than running: false.', 'If basepri is 0, there’s no limit: true.', 'Otherwise bring prio into the same form with prio_to_reg, and compare. The limit itself has to wait too.'] },
+  { name: 'next_irq', sig: 'int next_irq(\n    const irq_t *irqs, int n,\n    uint32_t running,\n    uint8_t basepri)', what: 'Return the index of the interrupt that the chip starts now, or -1 if there’s none.', pic: table('waiting', [['0  uart', 6], ['1  adc', 6], ['2  brake', 1]]),
+    nudge: 'It’s “find the smallest in a list”, but some don’t take part. Which ones? And what if two are the same?', steps: ['Start with best = -1.', 'Go through the list. Skip what isn’t enabled, isn’t pending, or can’t run.', 'Is there no best yet, or is this priority lower than the best one’s? Then this is the new best.', 'Use <, not <=. Then the first of two equals stays.'] },
+  { name: 'find_wrong_irq', sig: 'int find_wrong_irq(\n    const irq_t *irqs, int n)', what: 'Return the index of the first interrupt that’s enabled and calls FreeRTOS, but isn’t allowed to. -1 if all is well.', pic: table('calls FreeRTOS?', [['0  brake  1', 'no'], ['1  uart   5', 'yes'], ['2  adc    0', 'yes']]),
+    nudge: 'BRAKE has 1, and that’s fine. Why?', steps: ['Go through the list.', 'Return i when all three are true: enabled, uses_rtos, and may_use_rtos says no.', 'After the loop, return -1.'] }
+];
+
+Kit.lesson({
+short: {
+  is: 'Every interrupt has a priority: a number that says how urgent it is. It decides who may cut in on whom, and who may call FreeRTOS.',
+  problem: ['A message from the phone arrives, and its handler is busy. Now someone pulls the brake. Should the brake wait?', 'You decide that with one number for each interrupt. Forget it, and the chip uses 0. With FreeRTOS that’s a bug: it can damage the kernel’s own data, only now and then.'],
+  where: ['A motor that must stop at once, whatever else is going on', 'Every STM32 project with FreeRTOS', 'A serial port that loses bytes because another handler takes too long'],
+  first: [['gpio-tick', 'what an interrupt is'], ['isr-shared-data', 'why some code must not be interrupted'], ['queue-from-isr', 'sending to a task from an interrupt']],
+  then: ['Say which of two interrupts runs, and which one waits', 'Choose a priority for each interrupt in a project', 'Find the interrupt that must not call FreeRTOS']
+},
+recap: {
+  main: 'A low number is more urgent. Whoever calls FreeRTOS needs 5 or higher.',
+  lines: [
+    ['NVIC_SetPriority(BRAKE_IRQn, 1);', 'Very urgent. It never waits for FreeRTOS, so it may not call it.'],
+    ['NVIC_SetPriority(RADIO_IRQn, 6);', 'Less urgent. It may call the FromISR functions.'],
+    ['__set_BASEPRI(LIMIT << 4);', 'Priorities 5 to 15 have to wait. FreeRTOS does this for you.']],
+  rules: ['An interrupt cuts in only if its number is <b>lower</b>. The same number waits.', 'After a reset every priority is <b>0</b>, the most urgent. So set it before you enable the interrupt.', 'FreeRTOS tasks are the other way round: there, a high number is more urgent.', 'The chip keeps the number in the top 4 bits: 5 is <code>0x50</code>. <code>NVIC_SetPriority</code> does that for you, <code>BASEPRI</code> doesn’t.', 'Keep <code>configASSERT</code> on. It finds a wrong priority at the first call.']
+},
+parts: [
+  { id: 'see-it', name: 'See it', steps: [
+    { id: 'two', name: 'Who cuts in',
+      init: () => ({ prio: 1, at: 35 }),
+      view(s) {
+        const st = two(s);
+        return { pic: lanes({ to: 100, rows: [irqRow('BRAKE', st[0]), irqRow('RADIO', st[1]), { name: 'main', run: rest(st, 100) }], marks: mark(st[0], 'pulled'), ticks: [[0, '0'], [20, '20'], [60, '60'], [100, '100 µs']] }),
+          say: twoSay(s), line: `NVIC_SetPriority(brake, ${s.prio});`,
+          ctl: lab('RADIO has 6. BRAKE has') + pick('prio', [[1, '1'], [6, '6'], [9, '9']], s.prio) + slider('at', 0, 70), sliders: { at: { value: s.at, label: `The brake is pulled at ${s.at} µs` } },
+          low: `<section><h2>A low number is more urgent</h2><p>An electric bike has two interrupts. RADIO: a message from the phone has arrived. BRAKE: someone pulls the lever, and the motor must stop.</p><p>On an STM32 a priority goes from 0, the most urgent, to 15. An interrupt cuts in on another one only if its number is <b>lower</b>. main has no number: every interrupt cuts in on it.</p><p>Solid has the CPU, dashed is waiting or paused.</p></section>
+<section><h2>Watch out: tasks are the other way round</h2><p>For FreeRTOS tasks, a high number is more urgent. And every interrupt, even one with 15, comes before every task.</p></section>` };
+      },
+      on: { prio(s, v) { s.prio = v; }, at(s, v) { s.at = v; } } },
+    { id: 'limit', name: 'The limit',
+      init: () => ({ p: 6, busy: 1 }),
+      view(s) {
+        const may = s.p >= LIMIT, runs = !(s.busy && may);
+        return { pic: row16(0, s.busy ? LIMIT - 1 : 15, s.p) + table(`priority ${s.p}`, [['runs now', runs ? 'yes' : 'no, it waits'], ['may call FreeRTOS', may ? 'yes' : 'no']]),
+          say: may ? s.busy ? `FreeRTOS is changing its own data. An interrupt with ${s.p} waits, so it can’t get in the middle. That’s why it may call FreeRTOS.` : `FreeRTOS isn’t busy, so an interrupt with ${s.p} runs at once.`
+            : s.busy ? `${s.p} is below the limit of 5, so it runs even now, in the middle of FreeRTOS’s work. So it may never call FreeRTOS.` : `It runs at once. But it could also come while FreeRTOS is busy, so it may never call FreeRTOS.`,
+          line: s.busy ? '__set_BASEPRI(5 << 4);' : '__set_BASEPRI(0);',
+          ctl: slider('p', 0, 15) + lab('FreeRTOS is') + pick('busy', [[1, 'Busy'], [0, 'Not busy']], s.busy), sliders: { p: { value: s.p, label: `An interrupt with priority ${s.p}` } },
+          low: `<section><h2>Two groups</h2><p>Solid priorities can run now. Outlined ones have to wait. Coral marks your interrupt.</p><ul><li><b>0 to 4:</b> never wait for FreeRTOS, and may not call it. For a few very urgent things.</li><li><b>5 to 15:</b> wait while FreeRTOS is busy, and may call the functions that end in <code>FromISR</code>. For everything else.</li></ul></section>
+<section><h2>Who sets the limit?</h2><p>You choose it in <code>FreeRTOSConfig.h</code>. It has a long name: <code>configMAX_SYSCALL_<wbr>INTERRUPT_PRIORITY</code>. 5 is a common choice on an STM32.</p><p>FreeRTOS writes it into <code>BASEPRI</code>, a register of the CPU, whenever nobody may disturb it. That takes a very short time. It’s the critical section from “Sharing data with an interrupt”, but not for everyone.</p></section>` };
+      },
+      on: { p(s, v) { s.p = v; }, busy(s, v) { s.busy = v; } } },
+    { id: 'bits', name: 'In the chip',
+      init: () => ({ p: 5, raw: 0 }),
+      view(s) {
+        const v = s.raw ? s.p & 0xF0 : s.p << 4;
+        return { pic: bits({ rows: [{ name: 'you write', v: s.raw ? s.p : s.p << 4 }, { name: 'the chip keeps', v }], fields: [['priority', 4], ['not there', 4, 1]] }),
+          say: s.raw ? s.p ? `The lower 4 bits don’t exist, so the chip keeps 0. In BASEPRI that means: no limit at all.` : '0 stays 0: no limit.' : `${s.p} is moved 4 places up, and becomes ${hex(s.p << 4)}. Now the chip has the number you meant.`,
+          line: s.raw ? `__set_BASEPRI(${s.p});` : `__set_BASEPRI(${s.p} << 4);`,
+          ctl: slider('p', 0, 15) + lab('You write') + pick('raw', [[0, 'The number << 4'], [1, 'Just the number']], s.raw), sliders: { p: { value: s.p, label: `Priority ${s.p}` } },
+          low: `<section><h2>Only the top 4 bits</h2><p>There’s a byte for each priority, but an STM32 has only its top 4 bits. That makes 16 priorities. Smaller chips have fewer: a Cortex-M0 has 4 priorities, and no <code>BASEPRI</code>.</p></section>
+<section><h2>Who moves it for you?</h2><ul><li><code>NVIC_SetPriority(irq, 5)</code> does. You write 5.</li><li><code>BASEPRI</code> doesn’t, and neither does <code>configMAX_SYSCALL_<wbr>INTERRUPT_PRIORITY</code>. There you need <code>5 &lt;&lt; 4</code>.</li></ul></section>` };
+      },
+      on: { p(s, v) { s.p = v; }, raw(s, v) { s.raw = v; } } }
+  ] },
+
+  Kit.code({ lines: SRC, steps: STEPS, means, pic: codePic, big: 'Back to main',
+    intro: 'Two interrupts of an electric bike, on a pretend chip. Run it line by line, or tap any line to see what it means.',
+    low: `<section><h2>It prints</h2><pre class="prog">${['radio: start', '  brake: motor off', 'radio: done', '  brake: motor off', 'main: limit off', 'radio: start', '  brake: motor off', 'radio: done'].map(l => `<span>${l}</span>`).join('')}</pre><p>It runs on the laptop: <code>irq_arrives()</code> in <code>example.h</code> plays the hardware.</p></section>
+<section><h2>Play with it on the laptop</h2><p>This is <code>example.c</code> in <code>c-katas/17-irq-priority</code>. Run it there with <code>make example</code>, then change it:</p>
+<details><summary>Give BRAKE priority 6 too. What changes?</summary><p>“radio: done” now comes before “brake: motor off”, both times. And while the limit is set, BRAKE waits as well.</p></details>
+<details><summary>Put the 1 back, and delete the line that gives RADIO its 6. What happens?</summary><p>RADIO keeps the 0 it had after the reset. Now BRAKE waits for RADIO, and the limit doesn’t hold RADIO back any more.</p></details>
+<details><summary>Put it back, and delete the last <code>__set_BASEPRI(0)</code>. What’s missing?</summary><p>The second message. RADIO waits for ever, because nobody takes the limit away.</p></details></section>` }),
+
+  { id: 'break-it', name: 'Break it', steps: [
+    { id: 'zero', name: 'Left at 0',
+      init: () => ({ prio: 0, at: 35 }),
+      view(s) {
+        const [r] = sim([{ at: s.at, len: 10, prio: s.prio }], 100, [25, 50]), hit = r.start >= 25 && r.start < 50, late = r.start - s.at;
+        const end = hit ? 60 : 50, task = rest([r], 100), busy = task.filter(([a, b]) => b > 25 && a < end).map(([a, b]) => [Math.max(a, 25), Math.min(b, end)]);
+        return { pic: lanes({ to: 100, rows: [irqRow(`RADIO ${s.prio}`, r), { name: 'a task', run: task, ready: r.run }, { name: 'FreeRTOS', kind: 'read', run: hit ? [] : busy, broken: hit ? busy : [] }], marks: mark(r, 'arrives') }),
+          say: hit ? 'FreeRTOS was halfway through changing a queue. RADIO cuts in and changes the same queue. Now it’s damaged.' : late ? `RADIO has 6, so it waits ${late} µs, until FreeRTOS is done. Nothing gets damaged.` : `FreeRTOS isn’t busy at this moment, so ${s.prio ? 'RADIO runs at once' : 'all goes well. That’s why a test doesn’t find it'}.`,
+          line: s.prio ? 'NVIC_SetPriority(radio, 6);' : '// nobody set a priority',
+          ctl: lab('The priority of RADIO') + pick('prio', [[0, 'Never set: 0'], [6, 'Set to 6']], s.prio) + slider('at', 5, 80), sliders: { at: { value: s.at, label: `The message arrives at ${s.at} µs` } },
+          low: `<section><h2>What’s in the picture?</h2><p>The task has just called <code>xQueueReceive</code>. In the bottom row you see when FreeRTOS is changing the queue.</p></section>
+<section><h2>What you’d notice</h2><p>It works for hours. Then a message is missing or comes twice, or everything stops, in code that has nothing to do with the radio.</p><p>The handler does everything right. It even uses <code>xQueueSendFromISR</code>. Only the priority is missing, and 0 is the most urgent one there is.</p></section>
+<section><h2>FreeRTOS can tell you</h2>${prog(['configASSERT(', '    ucCurrentPriority >=', '    ucMaxSysCallPriority );'])}<p>With <code>configASSERT</code> on, the kernel checks this at every <code>FromISR</code> call. A wrong priority stops the program at the first one, in <code>port.c</code>.</p></section>
+<section><h2>We tried it</h2><p>We ran the real kernel on an emulated Cortex-M4, with <code>configASSERT</code> off. With priority 0, 1 or 4, wrong numbers came out of the queue in 18 of 19 short runs. With 5 or 6, in none of 12.</p></section>` };
+      },
+      on: { prio(s, v) { s.prio = v; }, at(s, v) { s.at = v; } } },
+    { id: 'upside', name: 'Upside down',
+      init: () => ({ up: 1, at: 30 }),
+      view(s) {
+        const [bp, rp] = s.up ? [15, 1] : [1, 6], st = sim([{ at: s.at, len: 10, prio: bp }, { at: 20, len: 50, prio: rp }], 100), d = st[0].start - s.at;
+        return { pic: lanes({ to: 100, rows: [irqRow(`BRAKE ${bp}`, st[0]), irqRow(`RADIO ${rp}`, st[1]), { name: 'main', run: rest(st, 100) }], marks: mark(st[0], 'pulled'), ticks: [[0, '0'], [20, '20'], [70, '70'], [100, '100 µs']] }),
+          say: s.up ? d ? `Someone gave the brake the highest number. But 15 is the least urgent, so the bike goes on for ${d} µs until RADIO is done.` : 'RADIO isn’t running at this moment, so the brake works at once. It looks fine.' : 'BRAKE has 1 and RADIO has 6. Whenever you pull the lever, the motor stops at once.',
+          line: `NVIC_SetPriority(brake, ${bp});`,
+          ctl: lab('The most important one gets') + pick('up', [[1, 'The highest number'], [0, 'A low number']], s.up) + slider('at', 0, 75), sliders: { at: { value: s.at, label: `The brake is pulled at ${s.at} µs` } },
+          low: `<section><h2>What you’d notice</h2><p>The brake is sometimes a little late, and only when the phone is connected. It takes long until someone suspects the radio.</p></section>
+<section><h2>There’s a second bug</h2><p>RADIO got 1, and it sends its message to a FreeRTOS task. So it’s also on the wrong side of the limit.</p></section>
+<section><h2>How to avoid it</h2><p>Put all priorities next to each other in one file, with a comment: “low = urgent, 5 and higher may call FreeRTOS”. Then one look is enough.</p></section>` };
+      },
+      on: { up(s, v) { s.up = v; }, at(s, v) { s.at = v; } } }
+  ] },
+
+  { id: 'at-work', name: 'At work',
+    init: () => ({ prio: 6, tell: 1, work: 40 }),
+    view(s) {
+      const { b, r, busy } = bike(s), wait = b.start - PULL, bad = s.tell && s.prio < LIMIT, late = wait > DEADLINE;
+      const why = s.prio === 6 ? 'RADIO has just started' : 'FreeRTOS has just set its limit';
+      return { pic: lanes({ to: 130, rows: [{ ...irqRow(`BRAKE ${s.prio}`, b), ...(bad ? { run: [], broken: b.run } : {}) }, irqRow('RADIO 6', r), { name: 'a task', run: rest([b, r], 130) }, { name: 'FreeRTOS', kind: 'read', run: busy || [] }], marks: mark(b, 'pulled'), ticks: [[PULL, '0'], [PULL + DEADLINE, '25 µs'], [PULL + 80, '80']] })
+          + table('the brake', [['longest wait', wait + ' µs'], ['allowed', DEADLINE + ' µs'], ['may tell a task', s.prio >= LIMIT ? 'yes' : 'no']]),
+        say: bad ? 'It’s fast enough, but it calls FreeRTOS with priority 1. That can damage the kernel’s data.' : late ? `The worst moment: ${why}. The brake waits ${wait} µs, and that’s too long.` : wait ? `The worst moment: ${why}. The brake waits ${wait} µs, and that’s all right.` : 'Even at the worst moment, the brake doesn’t wait at all.',
+        line: `NVIC_SetPriority(brake, ${s.prio});`,
+        ctl: lab('The priority of BRAKE') + pick('prio', [[1, '1'], [5, '5'], [6, '6']], s.prio) + lab('Its handler') + pick('tell', [[0, 'Only stops the motor'], [1, 'Also tells a task']], s.tell) + slider('work', 10, 80),
+        sliders: { work: { value: s.work, label: `RADIO’s handler takes ${s.work} µs` } },
+        low: `<section><h2>Find a priority that works</h2><p>The motor must stop within 25 µs. The handler switches it off, and may also tell a task, so that the display shows it. FreeRTOS keeps its limit for at most 10 µs here. All these times are made up.</p>
+<details><summary>Check your answer</summary><p>If it tells a task: <b>5</b>. It cuts in on RADIO, may call FreeRTOS, and waits 10 µs at most. If it only stops the motor, 1 is even better: no wait at all.</p></details></section>
+<section><h2>What about 6?</h2><p>Then BRAKE waits for all of RADIO’s handler. It’s only in time while that takes 25 µs or less, and one more line in RADIO can break the brake. So keep every handler short.</p></section>` };
+    },
+    on: { prio(s, v) { s.prio = v; }, tell(s, v) { s.tell = v; }, work(s, v) { s.work = v; } } },
+
+  { id: 'your-turn', name: 'Your turn', steps: [
+    Kit.quiz({
+      ask() {
+        const kind = rnd(5), yes = [['yes', 'Yes'], ['no', 'No']], p = rnd(16);
+        if (kind === 0) { const r = 1 + rnd(14), a = Math.min(15, Math.max(0, r - 2 + rnd(5))); return { kind, r, a, ans: a < r ? 'yes' : 'no', choices: yes, text: `A handler with priority ${r} is running. An interrupt with priority ${a} arrives. Does it cut in?` }; }
+        if (kind === 1) { const a = rnd(3) ? 3 + rnd(4) : p; return { kind, a, ans: a >= LIMIT ? 'yes' : 'no', choices: yes, line: 'xQueueSendFromISR(q, &v, &w);', text: `The limit of FreeRTOS is 5. May a handler with priority ${a} do this?` }; }
+        if (kind === 2) { const l = 3 + rnd(8), a = l - 2 + rnd(5); return { kind, l, a, ans: a < l ? 'yes' : 'no', choices: yes, line: `__set_BASEPRI(${l} << 4);`, text: `main has run this line. Now an interrupt with priority ${a} arrives. Does it run at once?` }; }
+        if (kind === 3) { const list = []; while (list.length < 3) { const x = rnd(16); if (!list.includes(x)) list.push(x); } return { kind, list, ans: list.indexOf(Math.min(...list)), choices: NAMES.map((n, i) => [i, n]), text: 'All three are waiting. Nothing holds them back any more. Which one runs first?' }; }
+        const a = 1 + rnd(9), c = [a << 4, a, (15 - a) << 4].sort((x, y) => x - y); return { kind, a, ans: a << 4, choices: c.map(v => [v, hex(v)]), line: `NVIC_SetPriority(irq, ${a});`, text: 'Which byte does the chip store?' };
+      },
+      pic(q, z) {
+        if (q.kind === 0) return table('priority', [['running', q.r], ['arrives', q.a]]);
+        if (q.kind === 1) return z.done ? row16(5, 15, q.a) : row16(0, -1, q.a);
+        if (q.kind === 2) return z.done ? row16(0, q.l - 1, q.a) : row16(0, -1, q.a);
+        if (q.kind === 3) return table('waiting', NAMES.map((n, i) => [n, q.list[i]]));
+        return z.done ? bits({ rows: [{ name: 'the chip stores', v: q.ans }], fields: [['priority', 4], ['not there', 4, 1]] }) : table('priority', [['irq', q.a]]);
+      },
+      why(q) {
+        if (q.kind === 0) return q.a < q.r ? `${q.a} is lower than ${q.r}, so it’s more urgent.` : q.a === q.r ? 'the same number isn’t enough. It waits.' : `${q.a} is higher than ${q.r}, so it’s less urgent. It waits.`;
+        if (q.kind === 1) return q.a >= LIMIT ? `${q.a} is 5 or higher, so it waits while FreeRTOS is busy.` : `${q.a} is lower than 5. It could cut in while FreeRTOS is busy.`;
+        if (q.kind === 2) return q.a < q.l ? `the limit holds back ${q.l} to 15, and ${q.a} is lower.` : `the limit holds back ${q.l} to 15, and that includes ${q.a}.`;
+        if (q.kind === 3) return `${NAMES[q.ans]} has ${q.list[q.ans]}, the lowest number.`;
+        return `the number goes into the top 4 bits: ${q.a} << 4 is ${hex(q.ans)}.`;
+      },
+      ready: '<p>Then go to “Write it”, above.</p></section><section><h2>How to think about it</h2><ul><li>Lower number, more urgent. The same number waits.</li><li>The limit holds back its own number, and everything above it.</li></ul>'
+    }),
+    Kit.write({ tasks: TASKS, folder: '17-irq-priority',
+      low: `<section><h2>What’s different from the example</h2><ul><li>The example uses the chip’s rules. Now you write them, as plain C functions. They’re what <code>example.h</code> does behind the scenes, so don’t look there.</li><li>Any number of interrupts, in an array of structs.</li><li>The last function is useful in a real project: call it once at the start, and it finds a forgotten priority.</li></ul></section>
+<section><h2>New in the header</h2><ul><li><code>irq_t</code> holds the name, the priority and three yes/no answers for one interrupt.</li><li><code>NOBODY</code> is 16. That’s less urgent than every interrupt, so it stands for main or a task.</li></ul></section>` })
+  ] }
+] });
+}
+</script>
+</body>
+</html>

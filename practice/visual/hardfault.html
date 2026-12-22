@@ -416,7 +416,7 @@ const TASKS = [
     steps: ['Print the report described in hardfault.h, with uart_puts and uart_put_hex32.', 'Use build/exercise.elf in the addr2line line.'] }
 ];
 
-const WHERE = `<section><h2>Where these numbers come from</h2><p>Every value here was recorded from a real crash on an <b>emulated</b> Cortex-M7: a program on a PC (QEMU) that behaves like the CPU. Nothing on this page has run on your board yet.</p><p>What will differ on the board:</p><ul><li><b>Code addresses.</b> Flash starts at 0x08000000 there, so a pc looks like 0x080002CC. In the emulator it starts at 0.</li><li><b>Late bus errors.</b> On the real chip a failed write is often noticed a few instructions later, so the pc is too far. The emulator always gives the exact one.</li></ul></section>`;
+const WHERE = `<section><h2>On your board</h2><p>All crashes on this page were recorded on an <b>emulated</b> Cortex-M7, not on a real board. Two things will differ there:</p><ul><li><b>Code addresses.</b> Flash starts at 0x08000000, so a pc looks like 0x080002CC. In the emulator it starts at 0.</li><li><b>Late bus errors.</b> A failed write is often noticed a few instructions later, so the pc is too far. The emulator always gives the exact one.</li></ul></section>`;
 
 Kit.lesson({
 short: {
@@ -451,7 +451,7 @@ parts: [
           ctl: pick('w', WHY.map(x => x.name), s.w),
           low: `<section><h2>The registers that say why</h2><p>pc says <b>where</b>. These say <b>why</b>. They belong to the CPU, and C reads them like variables.</p><ul><li><b>SCB-&gt;CFSR</b>: one bit per cause. You see 8 of its 32 bits. The others were 0.</li><li><b>SCB-&gt;HFSR</b>: was 0x40000000 all five times. That’s FORCED: these faults have handlers of their own, but those are off, so it became a HardFault.</li><li><b>SCB-&gt;BFAR</b>: the bad address of a bus error, if bit 15 of CFSR is 1.</li><li><b>SCB-&gt;MMFAR</b>: the same for the memory rules (the MPU), if bit 7 is 1.</li></ul></section>
 <section><h2>Three groups</h2><ul><li><b>UsageFault</b>, bits 31 to 16: the CPU can’t do this instruction.</li><li><b>BusFault</b>, bits 15 to 8: there was no answer from that address.</li><li><b>MemManage</b>, bits 7 to 0: the memory rules you set up forbid it.</li></ul></section>
-<section><h2>Two switches</h2><p>Divide by zero and odd addresses only fail if you ask for it, with two bits in <code>SCB-&gt;CCR</code>. Without them, 90 / 0 gave 0, and the odd read gave the right 4 bytes.</p><p>Some reads always need a proper address, whatever the switch says. A float is one: see “At work”.</p></section>${WHERE}` };
+<section><h2>Two switches</h2><p>Divide by zero and odd addresses only fail if you ask for it, with two bits in <code>SCB-&gt;CCR</code>. Without them, 90 / 0 gave 0, and the odd read gave the right 4 bytes.</p><p>Some reads always need a proper address, whatever the switch says. A float is one: see “At work”.</p></section>` };
       },
       on: { w(s, i) { s.w = i; } } }
   ] },
@@ -491,7 +491,7 @@ parts: [
           line: s.look ? '"tst lr, #4 \\n"' : '__get_MSP()',
           ctl: '<span class="lab">What crashed?</span>' + pick('task', ['main', 'A task'], s.task) + '<span class="lab">The handler reads</span>' + pick('look', ['Always the main stack', 'What bit 2 says'], s.look),
           low: `<section><h2>Two stacks</h2><p>With an operating system such as FreeRTOS, every task has a stack of its own. So the CPU has two stack pointers:</p><ul><li><b>MSP</b>, the main stack pointer: for main and for all interrupts.</li><li><b>PSP</b>, the process stack pointer: for the task that is running.</li></ul><p>The CPU pushes the 8 words on the stack that was in use.</p></section>
-<section><h2>How the handler can know</h2><p>When a handler starts, lr isn’t an address. It’s a code called EXC_RETURN, and its bit 2 says which stack was used: 0 is MSP, 1 is PSP.</p><p>The handler in <code>faults.c</code> tests that bit with <code>tst lr, #4</code>. The exercises here only use the main stack, but the handler is ready for tasks.</p><p>Recorded on the emulated CPU, with one task that crashed in the same function.</p></section>` };
+<section><h2>How the handler can know</h2><p>When a handler starts, lr isn’t an address. It’s a code called EXC_RETURN, and its bit 2 says which stack was used: 0 is MSP, 1 is PSP.</p><p>The handler in <code>faults.c</code> tests that bit with <code>tst lr, #4</code>. The exercises here only use the main stack, but the handler is ready for tasks.</p></section>` };
       },
       on: { task(s, v) { s.task = v; }, look(s, v) { s.look = v; } } },
 
@@ -507,7 +507,7 @@ parts: [
           line: p.line, ctl: pick('p', PLAIN.map(x => x.name), s.p),
           low: `<section><h2>The bug</h2>${prog(['void HardFault_Handler(void)', '{', '    uint32_t *frame =', '        (uint32_t *)__get_MSP();', '    led_red();', '    show(frame);', '}'])}<p>It looks fine. But the compiler puts code in front of your first line, to save the registers the function will use. By the time <code>__get_MSP()</code> runs, sp has moved.</p></section>
 <section><h2>What you’d notice</h2><p>Reports with a pc of 0, or of some small number. And the pc changes when you change the compiler’s options: <code>-O1</code> and <code>-O0</code> are two of them.</p><p>The giveaway is 0xFFFFFFF9 inside the 8 words. That’s the handler’s own lr, and it doesn’t belong there.</p></section>
-<section><h2>How it’s done right</h2><p>The word <b>naked</b> in <code>faults.c</code> tells the compiler to add nothing. The handler is then 5 instructions of assembly: find the right stack, put its address in r0, and go to a C function. r0 is the first argument, so that function gets the frame.</p><p>With -O0 the crash itself also has another address, because the whole program was compiled differently. The value in word 1 there is a leftover. All numbers were recorded on the emulated CPU.</p></section>` };
+<section><h2>How it’s done right</h2><p>The word <b>naked</b> in <code>faults.c</code> tells the compiler to add nothing. The handler is then 5 instructions of assembly: find the right stack, put its address in r0, and go to a C function. r0 is the first argument, so that function gets the frame.</p><p>With -O0 the crash itself also has another address, because the whole program was compiled differently. The value in word 1 there is a leftover.</p></section>` };
       },
       on: { p(s, v) { s.p = v; } } },
 
@@ -517,7 +517,7 @@ parts: [
         ctl: row(btn('ask', 'bt', 'go', { v: 'bt' }), btn('ask', 'print g_unhandled_vector', '', { v: 'num' }), btn('ask', 'x/8wx $sp', '', { v: 'mem' }), btn('reset', 'Start again')),
         low: `<section><h2>What’s this loop?</h2><p>Every fault and interrupt without a handler ends up in <code>Default_Handler</code>, in <code>common/startup.c</code>. It does nothing, for ever.</p><p>An endless loop is still useful: nothing changes any more, so the 8 words stay where they are until you come with a debugger.</p></section>
 <section><h2>In a product</h2><p>Nobody has gdb connected to a pump. There a device that just stops is the worst outcome. If it has a watchdog, a timer that resets the chip when the program hangs, it restarts, and nobody knows why.</p><p>So a product saves a short report first, and then resets on purpose. That’s the report you’re going to write.</p></section>
-<section><h2>Is this the real gdb?</h2><p>Yes, recorded with the emulated CPU, the same <code>startup.c</code> and the program from “See it”. … marks what was left out, <code>@entry</code> was removed from the arguments, and long lines were cut in two. On the board you get there with <code>make openocd</code> and <code>make gdb</code>: the README has the steps.</p></section>` }),
+<section><h2>On the board</h2><p>… marks what was left out, and long lines were cut in two. On the board you get there with <code>make openocd</code> and <code>make gdb</code>: the README has the steps.</p></section>` }),
       on: { ask(s, v) { const g = GDB[v]; s.log.push('(gdb) ' + g.cmd, ...g.out.map(l => l.replace(/^\$\d+/, '$' + (s.n = v === 'num' ? (s.n || 0) + 1 : s.n || 0)))); s.say = g.say; } } }
   ] },
 
@@ -532,7 +532,7 @@ parts: [
         low: `<section><h2>Four pumps, four reports</h2><p>Four pumps stopped for a moment, somewhere far away, and sent this after they restarted. It’s all you have. Pick a pump, look at the bits, then run addr2line.</p><p>Solid is 1, outlined is 0, and the number is the place of the bit. <b>Tap any bit</b> to change it and see what it would mean. A dash is a bit that the CPU doesn’t use.</p></section>
 <section><h2>In which order to read</h2><ol><li><b>cfsr</b>: what kind of crash was it?</li><li><b>pc</b>: which line? If pc is 0 or nonsense, take lr.</li><li><b>bfar</b>, if it’s valid: does the address look like something? Text, a small number, or almost a real address?</li><li><b>hfsr</b>: usually 0x40000000, and then the reason is in cfsr.</li></ol></section>
 <section><h2>Keep the .elf file</h2><p>addr2line needs the .elf file of exactly the version that crashed. One changed line moves all addresses. So save the .elf of every release you send out, and print the version in the report.</p></section>
-<section><h2>What’s real here?</h2><p>The pumps are invented. The four crashes are real: they were made with a small program on the emulated Cortex-M7, and addr2line gave these answers.</p></section>` };
+` };
     },
     tap(s, b) { s.v = (s.v ^ (1 << b)) >>> 0; s.last = b; s.found = false; },
     on: {

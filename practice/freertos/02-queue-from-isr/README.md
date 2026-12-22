@@ -123,7 +123,7 @@ Patterns to look for:
 - **Not initialising `higher_priority_task_woken` to `pdFALSE`.** The FromISR functions only ever set it to `pdTRUE`. They never clear it.
 - **Ignoring the return value of `xQueueSendFromISR()`.** You then lose data without knowing it. Always count `errQUEUE_FULL`.
 - **Blocking in the ISR** (waiting for room, waiting on a mutex, a busy loop). An ISR must finish in microseconds.
-- **ISR priority on a Cortex-M.** An ISR that calls FromISR functions must have an NVIC priority numerically **greater than or equal to** `configMAX_SYSCALL_INTERRUPT_PRIORITY`, which means lower urgency. The default priority 0 is the most urgent, so it is **wrong** for such an ISR. This mistake is very common.
+- **ISR priority on a Cortex-M.** An ISR that calls FromISR functions must have an NVIC priority numerically **greater than or equal to** `configMAX_SYSCALL_INTERRUPT_PRIORITY`, which means lower urgency. The default priority 0 is the most urgent, so it is **wrong** for such an ISR. This mistake is very common. Lesson and exercise: [`c-katas/17-irq-priority`](../../c-katas/17-irq-priority/README.md).
 - **Processing task priority too low.** If it sits below a busy task, the queue fills even without a slow job.
 
 ## Read more

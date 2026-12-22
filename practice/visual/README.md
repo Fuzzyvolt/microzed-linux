@@ -2,7 +2,7 @@
 
 Interactive pages that show an idea before you write it. Open one in a browser, on the laptop or the phone. They need no server.
 
-**Start with `index.html`**, the main page. It lists a warm-up and the 18 lessons in the order of the short path, opens the one where you stopped, and lets you mark an exercise as done. The marks are kept in that browser only.
+**Start with `index.html`**, the main page. It lists a warm-up and the 19 lessons in the order of the short path, opens the one where you stopped, and lets you mark an exercise as done. The marks are kept in that browser only.
 
 | Page | Goes with |
 |---|---|
@@ -14,6 +14,7 @@ Interactive pages that show an idea before you write it. Open one in a browser, 
 | `state-machine.html` | C kata 07 |
 | `isr-shared-data.html` | C kata 12 |
 | `bug-hunt.html` | C kata 13 |
+| `irq-priority.html` | C kata 17 |
 | `gpio-tick.html` | STM32 01 |
 | `uart-rx.html` | STM32 03 |
 | `hardfault.html` | STM32 05 |
@@ -56,6 +57,7 @@ A part can have two or more steps, shown as tabs (`steps`).
 - Assume only the C of the warm-up (`c-warm-up.html`): pointers, structs, arrays, `volatile`. Explain any other word the first time it's used.
 - The example is the kata's `example.c`, a *different* problem from the kata. The page shows the file exactly, so keep its lines to 36 characters and change both together.
 - Don't show the kata's answer. Read its `exercise.c`, header and README first, and never copy from `solution.c`. A question that points at the next step is fine.
+- Say things once. One line per page on what was emulated or pretended. The words running, ready and blocked are explained in `tasks.html`: link there.
 - The sentence says what changed and why, with the actual numbers.
 - The lines of the recap come from `example.c`, never from the kata's answer. Its rules are things the page has already shown.
 - Every "Break it" shows a bug that really happens in firmware, and what you'd notice.
