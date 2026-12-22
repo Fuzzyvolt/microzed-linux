@@ -299,7 +299,7 @@ short: {
   is: 'When the board boots, init runs the scripts in /etc/init.d, sorted by name. Put yours there, and your program starts by itself.',
   problem: ['Your program works when you type its name. But a product has no keyboard. It gets power, and it must run.', 'And later somebody must be able to stop it, or start it again after a crash. A small script does that. It’s written in shell, the language that you type at the prompt.'],
   where: ['S30myled, S40pl, S90httpd and S95adcserve on your MicroZed', 'Routers, cameras and other small Linux devices', 'Big systems use systemd instead. The questions are the same: when, in which order, and what after a crash?'],
-  first: [['c-warm-up', 'what a function and a return value are'], ['sysfs', 'the program that you’ll start'], 'No shell needed. Tap any line in “Code” to see what it means.'],
+  first: [['c-warm-up', 'what a function and a return value are'], ['sysfs', 'the program that you’ll start'], ['boot-chain', 'who starts init'], 'No shell needed. Tap any line in “Code” to see what it means.'],
   then: ['Read and write a small start script', 'Choose between a script and respawn', 'Stop the right program, and stop it cleanly']
 },
 recap: {

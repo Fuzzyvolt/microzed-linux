@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How Linux boots playground</title>
+<meta name="claude:search" content="An interactive lesson on how an embedded Linux board boots, from power-on to the login prompt, on a Zynq MicroZed: the chip's ROM, U-Boot SPL, U-Boot, extlinux.conf, uImage and device tree, the kernel command line, the root file system, and init as process 1. You step through a tiny init program in C, find the broken link from the last line on the serial port, update a device in the field, answer practice questions and get hints for writing a boot file checker. Dark grey page with a chain of blocks.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Mono:wght@500;700&family=Red+Hat+Text:wght@400;600&display=swap">
+<link rel="stylesheet" href="kit.css">
+<style>.say{min-height:5.6em}</style>
+</head>
+<body>
+<header class="in"><h1>How Linux boots</h1><p>Goes with Linux exercise 08</p></header>
+<nav class="in" id="nav" aria-label="Parts of the lesson"></nav>
+<main class="in" id="main"></main>
+<script src="kit.js"></script>
+<script>
+{
+const { lanes, term, prog, vars: table, btn, row, slider, rnd } = Kit;
+const pick = (id, list, now) => row(...list.map(([v, t]) => btn(id, t, '', { v, pressed: v === now })));
+const wide = (...h) => `<div style="width:100%;align-self:start;display:grid;gap:10px">${h.join('')}</div>`;
+
+/* ---------- see it: the chain ---------- */
+const CHAIN = [['ROM', 'in the chip'], ['SPL', 'boot.bin'], ['U-Boot', 'u-boot.img'], ['kernel', 'uImage'], ['init', '/sbin/init']];
+const STAGE = [
+  ['The power comes on. The CPU runs a small program that’s built into the chip: the ROM. It reads the jumpers, finds the SD card, and copies boot.bin from it.', '(nothing yet)', '192 KB in the chip'],
+  ['boot.bin is a small loader, the SPL. It has one big job: switch on the 1 GB of memory. Then it loads the real U-Boot.', 'U-Boot SPL 2025.01', '192 KB in the chip'],
+  ['U-Boot is the boot program for people. It has a prompt, commands and drivers. It reads extlinux.conf, and loads the kernel and the device tree.', 'U-Boot 2025.01', '1 GB'],
+  ['The kernel reads the device tree, starts the drivers, and mounts the second partition of the card. That’s where all programs are.', 'Booting Linux on physical CPU', '1 GB'],
+  ['The kernel starts one program: init. It gets number 1, and it starts everything else. At the end you see the login.', 'Run /sbin/init as init process', '1 GB']
+];
+const seeChain = {
+  id: 'chain', name: 'The chain',
+  init: () => ({ at: 0 }),
+  view(s) {
+    const [say, out, mem] = STAGE[s.at];
+    return { pic: wide(table('each one starts the next', CHAIN.map(([a, b], i) => [a, b, i === s.at])), table('memory', [['it can use', mem]]), term([out], { top: true, h: 40 })),
+      say, line: ['/* power on */', 'boot.bin', 'extlinux.conf', 'root=/dev/mmcblk0p2', '/etc/inittab'][s.at],
+      ctl: row(btn('next', s.at === 4 ? 'Start over' : 'Next one', 'go'), btn('back', 'Back', '', { off: !s.at })),
+      low: `<section><h2>Why so many steps?</h2><p>At the start, the big memory doesn’t work. It needs settings that depend on the board. Only 192 KB inside the chip can be used, and U-Boot has 1300 KB. So a small loader must come first. The SPL has about 126 KB.</p></section>
+<section><h2>Your STM32 does it in one step</h2><p>There, the program is already in flash, at an address where the CPU can run it. Linux is too big for that, and it wants its memory, its drivers and its files first.</p></section>` };
+  },
+  on: { next(s) { s.at = (s.at + 1) % 5; }, back(s) { s.at--; } }
+};
+
+/* ---------- see it: the card ---------- */
+const FILES = {
+  boot: ['boot.bin', 1, 'the ROM', 'The ROM looks for exactly this name, on the first partition. That partition must be FAT, because the ROM can’t read anything else.'],
+  uboot: ['u-boot.img', 1, 'the SPL', 'The SPL only knows how to load this one file, and to start it.'],
+  conf: ['extlinux.conf', 1, 'U-Boot', 'A text file in the folder extlinux. It says which kernel and which device tree to load, and what to tell the kernel.'],
+  uimage: ['uImage', 1, 'U-Boot', 'The kernel, with 64 bytes in front. They say where it goes in memory, and hold two checksums. U-Boot checks them.'],
+  dtb: ['system.dtb', 1, 'U-Boot, for Linux', 'The device tree: which hardware is on this board. U-Boot loads it, and gives its address to the kernel.'],
+  root: ['all other files', 2, 'the kernel', 'The root file system. Your programs, /etc/inittab and the start scripts are here. It’s ext4, which can store who may do what.']
+};
+const seeCard = {
+  id: 'card', name: 'The card',
+  init: () => ({ f: 'boot' }),
+  view(s) {
+    const f = FILES[s.f], list = p => Object.entries(FILES).filter(([, x]) => x[1] === p).map(([k, x]) => [x[0], x[2], k === s.f]);
+    return { pic: wide(table('partition 1: FAT, 32 MB', list(1)), table('partition 2: ext4, 60 MB', list(2))), say: f[3], line: f[1] === 1 ? 'load mmc 0:1 …' : 'root=/dev/mmcblk0p2',
+      ctl: pick('f', Object.entries(FILES).map(([k, x]) => [k, x[0]]), s.f),
+      low: `<section><h2>Look at it</h2><p>Put the card into the laptop, and open the first partition. Your files are all there. The names on the right say who reads them.</p></section>` };
+  },
+  on: { f(s, v) { s.f = v; } }
+};
+
+/* ---------- see it: the kernel's line ---------- */
+const WORDS = {
+  console: ['console=ttyPS0,115200', 'Where the kernel prints: the serial port of the chip, with 115200 bits per second. That’s what you see in picocom.'],
+  root: ['root=/dev/mmcblk0p2', 'Where the files are: SD card 0, partition 2. Without this, the kernel starts, and then gives up.'],
+  rw: ['rw', 'Files can be changed. With ro they could only be read, and pulling the plug couldn’t hurt them.'],
+  wait: ['rootwait', 'Wait until the card is there. Finding it takes a moment, and the kernel is faster than that.'],
+  init: ['init=…', 'Not in your line. It names the first program. Without it, the kernel tries /sbin/init, then a few others.']
+};
+const seeLine = {
+  id: 'line', name: 'The kernel’s line',
+  init: () => ({ w: 'console' }),
+  view: s => ({ pic: wide(table('append in extlinux.conf', Object.entries(WORDS).map(([k, x]) => [x[0], k === 'init' ? '(not there)' : '', k === s.w]))), say: WORDS[s.w][1], line: 'cat /proc/cmdline',
+    ctl: pick('w', [['console', 'console'], ['root', 'root'], ['rw', 'rw'], ['wait', 'rootwait'], ['init', 'init']], s.w),
+    low: `<section><h2>Words for the kernel</h2><p>It’s like the arguments of main. U-Boot hands this line to the kernel, and each word switches something. On the running board, <code>cat /proc/cmdline</code> shows it.</p></section>` }),
+  on: { w(s, v) { s.w = v; } }
+};
+
+/* ---------- the whole example, line by line ---------- */
+/* Exactly example.c in linux/08-boot-check. Change both together. */
+const SRC = String.raw`#include <stdio.h>
+#include <sys/mount.h>
+#include <sys/reboot.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+int main(void)
+{
+    char line[256];
+    FILE *f;
+    pid_t shell;
+
+    if (getpid() != 1) {
+        puts("I must be process 1");
+        return 1;
+    }
+    puts("Hello from process 1");
+
+    mount("proc", "/proc", "proc",
+          0, NULL);
+    f = fopen("/proc/cmdline", "r");
+    if (f != NULL) {
+        if (fgets(line, 256, f))
+            printf("Got: %s", line);
+        fclose(f);
+    }
+
+    shell = fork();
+    if (shell == 0) {
+        execl("/bin/sh", "sh",
+              NULL);
+        return 1;
+    }
+    while (wait(NULL) != shell) {
+    }
+
+    puts("Shell ended. Restart!");
+    sync();
+    reboot(RB_AUTOBOOT);
+    return 1;
+}`.split('\n');
+const at = t => SRC.findIndex(l => l.includes(t));
+const MEANS = {
+  '#include <stdio.h>': 'puts, printf, fopen.', '#include <sys/mount.h>': 'mount.', '#include <sys/reboot.h>': 'reboot.', '#include <sys/wait.h>': 'wait.', '#include <unistd.h>': 'getpid, fork, execl, sync.',
+  'int main(void)': 'A normal program. What makes it init is only that the kernel starts it first.', 'char line[256];': 'Room for the kernel’s line.', 'FILE *f;': 'An open file.', 'pid_t shell;': 'A process number.',
+  'if (getpid() != 1) {': 'Which number do I have? The first process gets 1.', 'puts("I must be process 1");': 'Started by hand. Don’t go on, because the end of this program restarts the computer.', 'puts("Hello from process 1");': 'puts prints a line. The kernel has opened the console for us.',
+  'mount("proc", "/proc", "proc",': 'Show the kernel’s information as files in the folder /proc. No disk needed: these files are made up when you read them.', '0, NULL);': 'No special wishes.',
+  'f = fopen("/proc/cmdline", "r");': 'The kernel’s line, as a file.', 'if (f != NULL) {': 'Did it open?', 'if (fgets(line, 256, f))': 'Read one line.', 'printf("Got: %s", line);': 'And show it.', 'fclose(f);': 'Close the file.',
+  'shell = fork();': 'Make a copy of this process. Both go on from here. The copy gets 0, and the original gets the number of the copy.', 'if (shell == 0) {': 'Am I the copy?', 'execl("/bin/sh", "sh",': 'Throw this program away, and become /bin/sh. The number stays the same.', 'NULL);': 'The end of the list of arguments.',
+  'while (wait(NULL) != shell) {': 'Sleep until a child process ends. init also gets the children of others who have died, so check which one it was.',
+  'puts("Shell ended. Restart!");': 'You typed exit.', 'sync();': 'Write everything to the card that’s still in memory.', 'reboot(RB_AUTOBOOT);': 'Restart the computer. init must never simply end.'
+};
+const means = i => SRC[i].trim() === 'return 1;' ? (SRC[i].startsWith('        ') ? (i > at('execl') ? 'Only reached if there’s no /bin/sh.' : 'Give up, and nothing bad happens.') : 'Only reached if the restart didn’t work.') : MEANS[SRC[i].trim()] || '';
+const STEPS = (() => {
+  const out = [], v = { p1: 'example', p2: '–', shell: '–' }, log = ['Run …/example as init process'];
+  const rec = (t, say, chg = [], big = false) => out.push({ ln: at(t), say, main: big, chg, v: { ...v }, log: [...log] });
+  rec('if (getpid', 'The kernel has finished its own start, and runs this program instead of /sbin/init. It’s number 1.', ['p1'], true);
+  log.push('Hello from process 1'); rec('puts("Hello', 'So this is the first program that runs on the board.');
+  rec('mount("proc"', 'Not even /proc is there yet. Making it is one of the jobs of init.', [], true);
+  rec('f = fopen', 'Now the kernel’s information is there as files.'); rec('if (f != NULL)', 'It opened.'); rec('if (fgets', 'Read the line that U-Boot gave to the kernel.');
+  log.push('Got: console=ttyPS0,115200 …'); rec('printf("Got', 'You can see it here.'); rec('fclose', 'Tidy up.');
+  v.p2 = 'example'; v.shell = 61; rec('shell = fork', 'Now there are two of us. The new one is process 61.', ['p2', 'shell'], true);
+  rec('if (shell == 0)', 'The copy got 0, so it goes in here.');
+  v.p2 = 'sh'; log.push('# '); rec('execl(', 'The copy becomes a shell. You have a prompt, without a login and without a password.', ['p2']);
+  rec('while (wait', 'Process 1 got 61, so it skips the if, and sleeps here. You can work as long as you want.');
+  v.p2 = '–'; log[log.length - 1] = '# exit'; rec('puts("Shell ended', 'You typed exit. wait returns 61, and that’s our shell.', ['p2'], true); log.push('Shell ended. Restart!'); out.at(-1).log.push('Shell ended. Restart!');
+  rec('sync();', 'First save everything.'); v.p1 = '–'; log.push('reboot: Restarting system'); rec('reboot(RB', 'And the chain starts again, at the ROM.', ['p1']);
+  return out;
+})();
+const codePic = (p, start) => {
+  const v = start ? { p1: '–', p2: '–', shell: '–' } : p.v, c = start ? [] : p.chg;
+  return wide(table('processes', [['1', v.p1, c.includes('p1')], ['61', v.p2, c.includes('p2')]]), table('in process 1', [['shell', v.shell, c.includes('shell')]]), term(start ? ['Starting kernel ...'] : p.log.slice(-5), { h: 124 }));
+};
+
+/* ---------- break it: a bad file ---------- */
+const BAD = {
+  boot: ['boot.bin', ['', ''], 'Not a single letter. The ROM finds nothing to start, and it can’t tell you. Check the jumpers and boot.bin.', 'ROM'],
+  uboot: ['u-boot.img', ['U-Boot SPL 2025.01', 'SPL: failed to boot from all', 'boot devices'], 'The SPL is alive, so boot.bin is fine. It couldn’t load the next one: u-boot.img.', 'SPL'],
+  uimage: ['uImage', ['U-Boot 2025.01', 'Retrieving file: /uImage', 'Verifying Checksum ...', 'Bad Data CRC'], 'U-Boot read the kernel, and the checksum is wrong. The file is damaged. Copy it again.', 'U-Boot'],
+  dtb: ['system.dtb', ['Retrieving file: /system.dtb', 'Verifying Checksum ... OK', 'Could not find a valid device', 'tree'], 'The kernel is good, but the device tree isn’t. Without it, Linux wouldn’t know the hardware. So U-Boot stops.', 'U-Boot'],
+  root: ['partition 2', ['Booting Linux on physical CPU', '…', 'VFS: Unable to mount root fs on', 'unknown-block(179,2)'], 'The kernel runs, but it can’t read the files. 179 is the SD card, and 2 is the partition.', 'kernel']
+};
+const badFile = {
+  id: 'bad', name: 'Bad file',
+  init: () => ({ f: 'uimage' }),
+  view(s) {
+    const [name, out, say, who] = BAD[s.f], i = CHAIN.findIndex(c => c[0] === who);
+    return { pic: wide(term(out, { top: true, h: 108 }), table('the chain', CHAIN.map(([a], k) => [a, k < i ? 'fine' : k === i ? 'stops here' : '–', k === i]))), say, line: name + ' is bad',
+      ctl: '<span class="lab">What’s broken?</span>' + pick('f', Object.entries(BAD).map(([k, x]) => [k, x[0]]), s.f),
+      low: `<section><h2>Read the last line</h2><p>Each link of the chain prints something when it starts. So the <b>last</b> one that you see is alive, and it couldn’t start the next one. Everything before it is fine. Don’t touch that.</p></section>
+<section><h2>You’ve seen the last one</h2><p>In your notes: unknown-block(179,2), after the power was cut while the board was writing. Use <code>poweroff</code> before you pull the plug.</p></section>
+<section><h2>Don’t worry about these</h2><p>“error reading image uImage” comes from the SPL on each boot of your board. It tries a shortcut first, straight to the kernel. That doesn’t work, so it takes the normal way.</p></section>` };
+  },
+  on: { f(s, v) { s.f = v; } }
+};
+
+/* ---------- break it: wrong root ---------- */
+const rootOf = (r, w) => r === 'none' ? '0,0' : !w ? '0,0' : r === 'p2' ? '' : '179,3';
+const badRoot = {
+  id: 'root', name: 'Wrong root',
+  init: () => ({ r: 'p3', w: 1 }),
+  view(s) {
+    const e = rootOf(s.r, s.w);
+    return { pic: wide(term(e ? ['Kernel panic - not syncing:', 'VFS: Unable to mount root fs on', `unknown-block(${e})`] : ['VFS: Mounted root (ext4', 'filesystem) on device 179:2.', 'Run /sbin/init as init process'], { top: true, h: 84 }), table('the kernel', [['looks for', s.r === 'none' ? 'nothing' : 'partition ' + s.r[1]], ['finds', !e ? 'the files' : e === '0,0' ? 'no disk at all' : 'only the card', !!e]])),
+      say: !e ? 'It waits until the card is there, finds partition 2, and starts init.' : s.r === 'none' ? 'Nobody said where the files are. 0,0 means: no disk at all.' : !s.w ? 'The kernel doesn’t wait. At this moment, it hasn’t found the card yet. So there’s no disk at all: 0,0.' : 'The card is there, that’s the 179. But it has no partition 3.',
+      line: [s.r === 'none' ? '' : `root=/dev/mmcblk0${s.r}`, s.w ? 'rootwait' : ''].filter(Boolean).join(' ') || 'console=ttyPS0,115200',
+      ctl: pick('r', [['p2', 'p2'], ['p3', 'p3'], ['none', 'no root=']], s.r) + pick('w', [[1, 'rootwait'], [0, 'without']], s.w),
+      low: `<section><h2>The two numbers help</h2><ul><li><b>0,0</b>: no disk. Is root= there? Is rootwait there? Is the driver in the kernel?</li><li><b>179,x</b>: the SD card is there. The partition is wrong, or its files are damaged.</li></ul></section>
+<section><h2>Repair it without the laptop</h2><p>Press a key when U-Boot counts down. At the prompt <code>Zynq&gt;</code> you can load the files yourself and give the kernel another line, just for this one time. The README of the exercise has the five commands.</p></section>` };
+  },
+  on: { r(s, v) { s.r = v; }, w(s, v) { s.w = v; } }
+};
+
+/* ---------- break it: init ends ---------- */
+const ENDS = {
+  init: ['return 0;', ['Kernel panic - not syncing:', 'Attempted to kill init!', 'exitcode=0x00000000'], 'init ends, and it even says that everything is fine. The kernel gives up anyway. Without process 1, nobody is in charge.', 'the board stops'],
+  child: ['exit', ['Shell ended. Restart!'], 'A child of init ends. init gets a message from wait, and decides what to do. Here, it restarts the board. BusyBox init would start a new login.', 'init decides'],
+  none: ['init=/no/such/file', ['Requested init /no/such/file', 'failed (error -2).'], 'The program doesn’t exist, and the kernel stops with a panic. If you don’t name a program at all, it tries four usual ones.', 'the board stops']
+};
+const initEnds = {
+  id: 'ends', name: 'init ends',
+  init: () => ({ e: 'init' }),
+  view: s => ({ pic: wide(term(ENDS[s.e][1], { top: true, h: 84 }), table('what happens', [[{ init: 'process 1 ends', child: 'process 61 ends', none: 'no process 1' }[s.e], ENDS[s.e][3], s.e !== 'child']])), say: ENDS[s.e][2], line: ENDS[s.e][0],
+    ctl: '<span class="lab">What ends?</span>' + pick('e', [['init', 'init'], ['child', 'The shell'], ['none', 'There’s no init']], s.e),
+    low: `<section><h2>Panic</h2><p>It’s the HardFault of Linux. The kernel can’t go on, prints why, and stops. With <code>panic=10</code> in its line, it restarts after 10 seconds. That’s useful for a device that stands far away.</p></section>` }),
+  on: { e(s, v) { s.e = v; } }
+};
+
+/* ---------- at work: an update in the field ---------- */
+const work = {
+  id: 'at-work', name: 'At work',
+  init: () => ({ way: 'over', what: 'power', t: 6 }),
+  view(s) {
+    const { way: w, what, t } = s, T = 10, cut = what === 'power' && t < T, dead = w === 'over' ? cut || what === 'bug' : w === 'ren' ? what === 'bug' : false;
+    const after = dead ? 'nothing' : what === 'bug' || cut ? 'the old system' : 'the new system';
+    return { pic: lanes({ to: 20, h: 40, rows: [{ name: 'copy', kind: 'write', run: [[0, cut ? t : T, cut && t < 7 ? '' : 'new kernel']] }, { name: 'device', kind: 'read', run: dead ? [] : [[w === 'two' && what === 'bug' ? 17 : 13, 20, 'runs']], blocked: w === 'two' && what === 'bug' ? [[13, 17, '']] : [], broken: dead ? [[13, 20, 'dead']] : [] }], ticks: [[0, '0'], [10, '10 s'], [20, 'restart']] })
+        + table('after the restart', [['starts', after, dead]]),
+      say: w === 'over' && cut ? `The power went at ${t} s. The old kernel is gone, and the new one isn’t complete. U-Boot says Bad Data CRC, and that’s it.`
+        : w === 'ren' && cut ? 'Only the copy is broken. uImage is still the old one, so the device starts as before.'
+        : w === 'two' && cut ? 'The new system isn’t complete, so it was never switched on. The old one starts.'
+        : what === 'bug' && w !== 'two' ? 'The copy is perfect. But this kernel crashes on this device, again and again, and the old one is gone.'
+        : what === 'bug' ? 'The new system crashes three times. U-Boot counts the tries, and then goes back to the old one.' : 'All 10 seconds were quiet, so the copy is complete. That works with every method.',
+      line: { over: 'cp new /boot/uImage', ren: 'mv uImage.new uImage', two: 'root=…p2  or  root=…p3' }[w],
+      ctl: '<span class="lab">How to update</span>' + pick('way', [['over', 'Overwrite'], ['ren', 'Copy, then rename'], ['two', 'Two systems']], w) + '<span class="lab">What goes wrong?</span>' + pick('what', [['power', 'The power'], ['bug', 'The new kernel']], what) + slider('t', 1, 10), sliders: { t: { value: t, label: what === 'bug' ? 'The power stays on' : t < 10 ? `The power goes after ${t} s` : 'The power stays on' } },
+      low: `<section><h2>Find the right way</h2><p>A device stands on a roof, 300 km away. It gets a new kernel over the network. The copy takes 10 seconds. Which way survives both problems?</p><details><summary>Check your answer</summary><p><b>Two systems.</b> Write the new one next to the old one, check it, and then switch. If it doesn’t come up after a few tries, U-Boot goes back. Phones and routers do it like this.</p></details></section>
+<section><h2>Who counts the tries?</h2><p>U-Boot has a counter for this, <code>bootcount</code>. It adds 1 on each start, and Linux sets it back to 0 when everything runs. Your board doesn’t have it switched on. And a watchdog must restart a kernel that hangs.</p></section>` };
+  },
+  on: { way(s, v) { s.way = v; }, what(s, v) { s.what = v; }, t(s, v) { s.t = v; } }
+};
+
+/* ---------- your turn ---------- */
+const mix = list => { const a = [...list]; for (let i = a.length - 1; i > 0; i--) { const j = rnd(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const ORDER = ['the ROM', 'the SPL', 'U-Boot', 'the kernel', 'init', 'S90httpd'];
+const LAST = [['', 'boot.bin', 'the ROM can’t print. If there’s nothing at all, boot.bin didn’t start.'], ['SPL: failed to boot from all boot devices', 'u-boot.img', 'the SPL is alive, and the next one is U-Boot.'], ['Verifying Checksum ... Bad Data CRC', 'uImage', 'U-Boot checks the kernel with this checksum.'], ['Could not find a valid device tree', 'system.dtb', 'U-Boot says it itself.'], ['VFS: Unable to mount root fs on unknown-block(179,3)', 'root=', 'the card is there, but partition 3 isn’t the right one.']];
+const quiz = Kit.quiz({
+  ask() {
+    const kind = rnd(6);
+    if (kind === 0) { const i = rnd(5); return { kind, i, ans: LAST[i][1], choices: mix([LAST[i], ...mix(LAST.filter((_, k) => k !== i)).slice(0, 2)]).map(l => [l[1], l[1]]), text: 'This is the last line on the serial port. What do you check?' }; }
+    if (kind === 1) { const list = mix(ORDER).slice(0, 3), last = rnd(2), so = [...list].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b)); return { kind, list, last, ans: so[last ? 2 : 0], choices: list.map(v => [v, v]), text: `Which of these runs ${last ? 'last' : 'first'}?` }; }
+    if (kind === 2) { const a = 2 + rnd(3), b = a + 1 + rnd(2), t = rnd(3), words = t === 0 ? ['console=ttyPS0,115200', `root=/dev/mmcblk0p${a}`, 'rootwait'] : t === 1 ? [`root=/dev/mmcblk0p${b}`, 'rootwait', `root=/dev/mmcblk0p${a}`] : ['console=ttyPS0,115200', 'rootwait', 'rw'], ans = t === 2 ? 'none' : 'p' + a; return { kind, t, words, a, ans, choices: [['p' + a, 'Partition ' + a], ['p' + b, 'Partition ' + b], ['none', 'Nowhere']], text: 'Where does the kernel look for its files?' }; }
+    if (kind === 3) { const [f, p] = [['uImage', 1], ['/etc/inittab', 2], ['u-boot.img', 1], ['/usr/bin/templogd', 2], ['extlinux.conf', 1], ['/root/hello.ko', 2], ['system.dtb', 1], ['/etc/init.d/S90httpd', 2]][rnd(8)]; return { kind, f, p, ans: p, choices: [[1, 'Partition 1'], [2, 'Partition 2']], text: 'You changed this file. On which partition of the card is it?' }; }
+    if (kind === 4) { const kb = [60, 126, 180, 192, 200, 300, 1300][rnd(7)], spl = rnd(2); return { kind, kb, spl, ans: spl || kb <= 192 ? 'yes' : 'no', choices: [['yes', 'Yes'], ['no', 'No']], text: spl ? `The next program has ${kb} KB. Can the SPL load it?` : `boot.bin has ${kb} KB. Can the ROM load it?` }; }
+    const t = rnd(4), ans = ['panic', 'back', 'none', 'panic'][t]; return { kind, t, ans, choices: [['panic', 'Kernel panic'], ['back', 'It’s started again'], ['none', 'Nothing']], text: ['You type exit in this shell. What happens?', 'This program ends. What happens?', 'rcS has started this program, and now it ends. What happens?', 'The kernel has started this program. What happens at the end?'][t] };
+  },
+  pic(q, z) {
+    if (q.kind === 0) return term(LAST[q.i][0] ? LAST[q.i][0].match(/.{1,32}(?: |$)/g).map(t => t.trim()) : ['', '(nothing at all)'], { top: true, h: 84 });
+    if (q.kind === 1) return table('the chain', (z.done ? [...q.list].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b)) : q.list).map((n, i) => [n, z.done ? i + 1 + '.' : '']));
+    if (q.kind === 2) return prog(q.words);
+    if (q.kind === 3) return table('the file', [[q.f, '']]);
+    if (q.kind === 4) return table('memory that works', q.spl ? [['in the chip', '192 KB'], ['next to it', '1 GB']] : [['in the chip', '192 KB'], ['next to it', 'not yet']]);
+    return prog([['init=/bin/sh'], ['::respawn:/usr/bin/station'], ['/etc/init.d/S92station start'], ['int main(void)', '{', '    puts("Hello");', '    return 0;', '}']][q.t]);
+  },
+  why(q) {
+    if (q.kind === 0) return LAST[q.i][2];
+    if (q.kind === 1) return 'the ROM, the SPL, U-Boot, the kernel, init, and then the start scripts.';
+    if (q.kind === 2) return q.t === 0 ? 'root= says it. rootwait is another word.' : q.t === 1 ? 'root= is there twice, and the last one wins.' : 'there’s no root=. rootwait only means: wait.';
+    if (q.kind === 3) return q.p === 1 ? 'something reads it before Linux runs, and that’s the first partition.' : 'it’s a file of the running system, and that’s the second partition.';
+    if (q.kind === 4) return q.spl ? 'the SPL has switched on the big memory.' : q.ans === 'yes' ? 'it fits into the 192 KB in the chip.' : 'only 192 KB work at this moment.';
+    return ['this shell is process 1, and process 1 must never end.', 'init sees that it ended, and starts it again.', 'nobody looks after it. init is still there, so the board goes on.', 'it was init, and it has returned from main.'][q.t];
+  },
+  ready: '<p>Then go to “Write it”, above.</p>'
+});
+const TASKS = [
+  { name: 'uimage_check', sig: 'enum uimage_result\nuimage_check(…)', what: 'Is this a good kernel file? Check the 64 bytes in front and the data. Say what’s wrong with it.', pic: table('uImage', [['0', 'magic number'], ['4', 'CRC of the header'], ['12', 'size of the data'], ['24', 'CRC of the data'], ['64', 'the data']]),
+    nudge: 'Four bytes make a number, high byte first. And which numbers can you believe, before you’ve checked the CRC of the header?', steps: ['Write a small function that makes a uint32_t of 4 bytes: (uint32_t)p[0] << 24, and so on, joined with |.', 'Less than 64 bytes: UIMAGE_SHORT. Then compare the magic number.', 'Copy the 64 bytes into a local array, set bytes 4 to 7 to 0, and calculate the CRC of the copy. Compare it with the number in img + 4.', 'Then the size: is it more than len - 64? UIMAGE_SHORT. Don’t calculate size + 64, because that can wrap around to a small number.', 'Then the CRC of the data. At last, fill *out. The name needs a \\0 after its 32 bytes.'] },
+  { name: 'conf_get', sig: 'bool conf_get(…)', what: 'Find the line that starts with this word, and copy the rest of the line.', pic: prog(['label linux', '  kernel /uImage', '  devicetree /system.dtb'], 1),
+    nudge: 'Go line by line. strspn and strcspn are made for this. What must come right after the key, so that “kernels” doesn’t fit?', steps: ['strspn(p, " \\t") tells how many spaces and tabs are at the start. strcspn(p, "\\n") tells how long the line is.', 'Loop until *p is \\0: skip the spaces, measure the line, compare the start with strncmp.', 'It fits only if the key is the whole line, or if a space or tab comes after it.', 'Then skip the spaces after the key, and copy up to the end of the line. Copy at most size - 1 characters, then \\0.', 'No match: go to the end of the line, and over the \\n if there is one.'] },
+  { name: 'cmdline_get', sig: 'bool cmdline_get(…)', what: 'Find a word in the kernel’s line, and copy what’s behind the =. If it’s there twice, the last one counts.', pic: table('… rootwait root=/dev/mmcblk0p2', [['root', '/dev/mmcblk0p2'], ['rootwait', '(empty)'], ['init', 'false']]),
+    nudge: 'It’s nearly conf_get, with words instead of lines. But don’t stop at the first match.', steps: ['Loop: skip the spaces, then measure the word with strcspn(p, " \\n").', 'Compare the start of the word with the name. Then there are two good cases: the word ends there, or an = comes next.', 'The word ends there: the value is empty. With an =: copy the rest of the word.', 'Remember that you found it, and go on. The next match overwrites the value.', 'Set value to "" at the very beginning.'] },
+  { name: 'boot_check', sig: 'enum boot_result boot_check(…)', what: 'Put it together: at which link does the chain break first?', pic: table('in this order', [['1', 'the kernel line'], ['2', 'the kernel file'], ['3', 'the device tree'], ['4', 'root= in append']]),
+    nudge: 'It’s the same order as on the serial port. What does U-Boot need first?', steps: ['conf_get with "kernel". false: BOOT_NO_KERNEL_LINE.', 'uimage_check. Not UIMAGE_OK: BOOT_BAD_KERNEL.', 'The device tree: at least 8 bytes, the magic number in the first 4, and the size in the next 4 isn’t more than dtb_len.', 'conf_get with "append", then cmdline_get with "root" in that line. It also counts as missing if the value is empty.'] }
+];
+const write = Kit.write({
+  tasks: TASKS,
+  run: [['On the laptop', ['cd ~/microzed-linux/practice/linux', 'cd 08-boot-check', 'make']], ['Then check your own build', ['make run']]],
+  intro: 'A program that looks at the boot files, and says where the boot would stop. Write your code in <code>exercise.c</code>. The board isn’t needed.',
+  after: '<code>make run</code> reads the files in ~/br-microzed/images, and changes nothing. When all checks pass, <code>make diff</code> compares your code with the model solution. Then boot the board by hand, with the commands in the README.',
+  low: '<section><h2>What’s different from the example</h2><ul><li>The example is the <b>end</b> of the chain. Here, you check what comes <b>before</b> Linux.</li><li>The files come from outside. Don’t believe any number in them before you’ve checked it.</li></ul></section>'
+});
+
+Kit.lesson({
+short: {
+  is: 'Booting is a chain. A tiny program in the chip starts a small loader, that starts U-Boot, that starts the kernel, and the kernel starts init.',
+  problem: ['When the power comes on, the big memory doesn’t work, nothing knows the SD card, and there are no files. How do you get from there to a login?', 'And if the board stays silent, or stops in the middle: where do you look? The last line on the serial port tells you, if you know the chain.'],
+  where: ['Your MicroZed, on each start', 'Routers, cameras, cars, the Raspberry Pi', 'A PC does the same, with UEFI in place of the SPL and U-Boot'],
+  first: [['c-warm-up', 'pointers and arrays'], ['register-field', 'shifting bits'], ['sysfs', 'the kernel shows itself as files']],
+  then: ['Name each step from power-on to the login', 'Find the broken link from the last line that you see', 'Know what the first program has to do']
+},
+recap: {
+  main: 'ROM, SPL, U-Boot, kernel, init. The last one that prints is alive, and it couldn’t start the next.',
+  lines: [['if (getpid() != 1) {', 'The first program has number 1.'], ['mount("proc", "/proc", "proc",\n      0, NULL);', 'Even /proc is only there because init made it.'], ['shell = fork();', 'Make a second process. It gets 0, and we get its number.'], ['while (wait(NULL) != shell) {', 'init waits, and never ends.']],
+  rules: ['No letter at all: jumpers or <b>boot.bin</b>.', 'Files for the boot are on partition 1. Everything else is on partition 2.', '<b>root=</b> says where the files are. rootwait waits for the card.', 'If process 1 ends, the kernel panics.', 'Never overwrite the only good copy.']
+},
+parts: [
+  { id: 'see-it', name: 'See it', steps: [seeChain, seeCard, seeLine] },
+  Kit.code({ lines: SRC, steps: STEPS, means, pic: codePic, big: 'Next part',
+    intro: 'A tiny init, the first program that the kernel starts. It gives you a shell, and restarts the board at the end. Go line by line, or tap any line.',
+    low: `<section><h2>Play with it</h2><p>This is <code>example.c</code> in <code>linux/08-boot-check</code>. On the laptop:</p><pre class="prog"><span>make example</span></pre><p>It asks for your password, and runs the program in a small world of its own, where it’s number 1. Type <code>ps ax</code>: there’s hardly anything. <code>exit</code> ends only this small world, not your laptop.</p><p>On the board it can be the real init, for one boot. The README shows how.</p></section>
+<section><h2>Try this</h2>
+<details><summary>Start it on the laptop without the small world: ./example_native. What does it say?</summary><p>“I must be process 1”. The number 1 is taken by the laptop’s own init, since it was switched on.</p></details>
+<details><summary>Take out reboot, and use it as init on the board. What happens after exit?</summary><p>main returns, so process 1 ends: “Kernel panic - not syncing: Attempted to kill init!”. Switch the board off and on.</p></details>
+<details><summary>You forgot the password of the board. Does this help?</summary><p>Yes. With init=/bin/sh, the kernel starts a shell and never asks for a login. So whoever has the serial port has the board.</p></details></section>
+<section><h2>Tested on</h2><p>An emulated Zynq board, from the SPL to the login, with U-Boot 2025.01 built for the MicroZed, and Linux 6.8. Not a real MicroZed: its ROM isn’t emulated. The device on the roof is made up.</p></section>` }),
+  { id: 'break-it', name: 'Break it', steps: [badFile, badRoot, initEnds] },
+  work,
+  { id: 'your-turn', name: 'Your turn', steps: [quiz, write] }
+] });
+}
+</script>
+</body>
+</html>

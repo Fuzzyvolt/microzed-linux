@@ -17,6 +17,11 @@
 07-tcp-server/server_solution
 07-tcp-server/example
 07-tcp-server/*_native
+08-boot-check/test_exercise
+08-boot-check/test_solution
+08-boot-check/bootcheck
+08-boot-check/example
+08-boot-check/*_native
 *.o
 *.ko
 *.mod
