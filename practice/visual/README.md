@@ -4,6 +4,8 @@ Interactive pages that show an idea before you write it. Open one in a browser, 
 
 **Start with `index.html`**, the main page. It lists a warm-up and the 24 lessons in the order of the short path, opens the one where you stopped, and lets you mark an exercise as done. The marks are kept in that browser only.
 
+**One file for the phone, without internet:** `node offline.js` packs the main page, all lessons and the fonts into `practice/embedded-lessons.html`. Make it again after a change.
+
 | Page | Goes with |
 |---|---|
 | `index.html` | the main page: all lessons in order |
