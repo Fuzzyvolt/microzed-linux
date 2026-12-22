@@ -300,10 +300,48 @@ const Kit = (() => {
     const h = location.hash.slice(1); S.part = L.parts.some(p => p.id === h) ? h : L.parts[0].id;
     document.querySelectorAll('nav a').forEach(a => a.hash === '#' + S.part ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
     clearTimeout(timer); draw();
+    const i = here(); if (i >= 0) save({ ...load(), last: { id: lessons[i].id, part: S.part } });
+  }
+
+  /* All lessons, in the order of the short path in practice/README.md. The main page and the links between lessons use this list.
+     id: the file name without .html. name: the page's own title. */
+  const lessons = [
+    ['ring-buffer', 'Ring buffer', 'C kata 01', 'A few slots of memory, used again and again'],
+    ['register-field', 'Register bits', 'C kata 05', 'Change some bits and leave the others alone'],
+    ['bug-hunt', 'Bug hunt', 'C kata 13', 'Let gdb and other tools show you the bug'],
+    ['tick-timers', 'Tick timers', 'C kata 06', 'Do several things, each at its own pace'],
+    ['state-machine', 'State machine', 'C kata 07', 'Remember where you are, and never wait'],
+    ['gpio-tick', 'Pins and the tick', 'STM32 01', 'Switch a pin, and count milliseconds'],
+    ['isr-shared-data', 'Sharing data with an interrupt', 'C kata 12', 'Safe, even when it comes at a bad moment'],
+    ['uart-rx', 'Receiving on the UART', 'STM32 03', 'Catch every byte while the main loop is busy'],
+    ['hardfault', 'HardFault', 'STM32 05', 'Find the line that crashed the chip'],
+    ['tasks', 'Tasks and priorities', 'FreeRTOS 01', 'Several loops, and who gets the CPU'],
+    ['queue-from-isr', 'Queue from an interrupt', 'FreeRTOS 02', 'Hand data from an interrupt to a task'],
+    ['mutex', 'Mutex', 'FreeRTOS 03', 'Two tasks share something, one at a time'],
+    ['task-notify', 'Task notifications', 'FreeRTOS 04', 'Wake one task without a queue'],
+    ['char-driver', 'Character driver', 'Linux 04', 'A kernel module you can read like a file'],
+    ['device-tree', 'Device tree and drivers', 'Linux 05', 'How a driver finds its hardware'],
+    ['driver-irq', 'Interrupts in a driver', 'Linux 06', 'Let a program sleep until something happens'],
+    ['adc-dma', 'ADC and DMA', 'STM32 07', 'Collect samples without using the CPU'],
+    ['i2c', 'I²C', 'STM32 08', 'Talk to other chips over two wires']
+  ].map(([id, name, goes, text]) => ({ id, name, goes, text }));
+
+  /* What this browser remembers: { last: {id, part}, done: {id: 1} }. It can fail (private window), and then nothing is kept. */
+  const KEY = 'microzed-lessons';
+  const load = () => { try { const d = JSON.parse(localStorage.getItem(KEY)); return { last: d?.last, done: d?.done || {} }; } catch { return { done: {} }; } };
+  const save = d => { try { localStorage.setItem(KEY, JSON.stringify(d)); return true; } catch { return false; } };
+
+  /* "All lessons" above the title, and the next lesson at the end. */
+  const here = () => lessons.findIndex(l => l.name === document.querySelector('header h1')?.textContent);
+  function links() {
+    const i = here(), next = lessons[i + 1]; if (i < 0) return;
+    document.querySelector('header').insertAdjacentHTML('beforebegin', `<div class="in home"><a href="index.html">All lessons</a><span>${i + 1} of ${lessons.length}</span></div>`);
+    $('main').insertAdjacentHTML('afterend', `<footer class="in"><a href="${next ? next.id : 'index'}.html"><span>${next ? 'Next lesson' : 'This was the last one'}</span><b>${esc(next ? next.name : 'All lessons')}</b></a></footer>`);
   }
 
   function lesson(def) {
     L = def;
+    links();
     $('nav').innerHTML = L.parts.map(p => `<a href="#${p.id}">${esc(p.name)}</a>`).join('');
     $('main').innerHTML = '<div class="stage"><div class="steps" id="steps"></div><div class="pic" id="pic"></div><div class="side"><p class="say" id="say" aria-live="polite"></p><pre class="line" id="line"></pre><pre class="code" id="listing" hidden aria-label="The program. Tap a line to see what it means."></pre><div id="ctl"></div></div></div><div class="low" id="low"></div>';
     const act = t => {
@@ -325,5 +363,5 @@ const Kit = (() => {
     if (hot?.ready) hot.ready(start); else start(hot?.data);
   }
 
-  return { lesson, quiz, code, write, ring, cells, bits, time, chart, term, lanes, wave, prog, vars, btn, row, nums, slider, esc, colour, hex, bin, rnd };
+  return { lesson, lessons, load, save, quiz, code, write, ring, cells, bits, time, chart, term, lanes, wave, prog, vars, btn, row, nums, slider, esc, colour, hex, bin, rnd };
 })();
