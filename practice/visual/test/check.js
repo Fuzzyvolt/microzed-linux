@@ -9,6 +9,7 @@
    - every line of code that isn't just a brace can be tapped and has an explanation
    - Next line, Whole call and Back work to the end and back; the buttons don't jump by more than 4 px
    - every hint opens
+   - In short links only to earlier lessons, and every line of the Recap is in example.c (a command: elsewhere on the page)
    - screenshots of every part and step at 390 and 760 px
 
    It can't know whether the lesson is right: compute the results a second time in a test of your own. */
@@ -38,7 +39,7 @@ const fail = (...a) => { failures++; console.log('FAIL', ...a); };
   const top = p => p.$eval('#ctl', e => Math.round(e.getBoundingClientRect().top + scrollY));
 
   const parts = await (async () => { const p = await open(390), r = await p.$$eval('nav a', a => a.map(e => e.getAttribute('href'))); await p.close(); return r; })();
-  if (parts.join() !== '#see-it,#code,#break-it,#at-work,#your-turn') fail('parts', parts.join());
+  if (parts.join() !== '#in-short,#see-it,#code,#break-it,#at-work,#your-turn') fail('parts', parts.join());
 
   const look = async w => {
     for (const h of parts) {
@@ -88,7 +89,25 @@ const fail = (...a) => { failures++; console.log('FAIL', ...a); };
     console.log(`write it: ${n} tasks`); await p.close();
   };
 
-  await Promise.all([look(360), look(390), look(760), code(), hints()]);
+  const ends = async () => {
+    const p = await open(390), flat = t => t.replace(/\s+/g, ' ').trim(), html = fs.readFileSync(path.resolve(__dirname, '..', page), 'utf8');
+    const s = await p.evaluate(() => ({ n: document.querySelectorAll('.low section').length, say: document.querySelector('#say').textContent, links: [...document.querySelectorAll('.low a')].map(a => a.getAttribute('href')), order: Kit.lessons.map(l => l.id + '.html') }));
+    if (s.n !== 4) fail('In short has', s.n, 'sections'); if (s.say.length > 190) fail('In short is long:', s.say.length);
+    for (const l of s.links) if (!(s.order.indexOf(l) >= 0 && s.order.indexOf(l) < s.order.indexOf(page))) fail('not an earlier lesson:', l);
+    await p.click('a.next'); if (!(await p.waitForSelector('nav a[href="#see-it"][aria-current]').catch(() => null))) fail('the button of In short');
+    await p.click('nav a >> nth=5'); await p.click('[data-step=recap]');
+    const lines = await p.$$eval('.recap pre', e => e.map(x => x.textContent)), code = flat(fs.readFileSync(example, 'utf8')), rules = await p.$$eval('.low section:first-child li', e => e.length);
+    if (lines.length < 3 || lines.length > 4) fail('Recap has', lines.length, 'lines'); if (rules < 3 || rules > 5) fail('Recap has', rules, 'rules');
+    for (const l of lines) {
+      const cmd = l.match(/^(?:\$|\(gdb\)) (\w+)/);
+      if (cmd ? html.split(cmd[1]).length < 3 : !code.includes(flat(l))) fail('Recap: not in the example:', l);
+      for (const x of l.split('\n')) if (x.length > 34) fail('Recap: longer than 34 characters:', x);
+    }
+    const y = await top(p); await p.click('[data-do=hide]'); if (await p.isVisible('.recap p')) fail('Recap: the meanings stay'); if (await top(p) !== y) fail('Recap: the button jumps');
+    await p.close();
+  };
+
+  await Promise.all([ends(), look(360), look(390), look(760), code(), hints()]);
   console.log(failures ? `${failures} failures` : 'all general checks passed');
   await browser.close(); process.exit(failures ? 1 : 0);
 })().catch(e => { console.error('STOPPED', e.message); process.exit(2); });

@@ -234,12 +234,71 @@ const Kit = (() => {
           ctl: `<span class="lab">${esc(label)}</span>` + row(...tasks.map((x, i) => btn('f', x.name, '', { v: i, pressed: i === s.f })))
             + (n > 0 ? `<div class="hint">${esc(t.nudge)}</div>` : '') + (n > 1 ? `<div class="hint"><ol>${t.steps.map(x => `<li>${esc(x)}</li>`).join('')}</ol></div>` : '')
             + (n < 2 ? row(btn('hint', n ? 'Still stuck: show the steps' : 'Give me a hint')) : ''),
-          low: `<section>${run.map(([where, lines], i) => `<h2>${esc(where)}</h2>${i ? '' : `<p>${intro}</p>`}${sh(lines)}`).join('')}<p>${first}</p><p>${after}</p></section>${low}`
+          low: `<section>${run.map(([where, lines], i) => `<h2>${esc(where)}</h2>${i ? '' : `<p>${intro}</p>`}${sh(lines)}`).join('')}<p>${first}</p><p>${after}</p><p>Then read “Recap”, above.</p></section>${low}`
         };
       },
       on: { f(s, i) { s.f = i; }, hint(s) { s.open[s.f]++; } }
     };
   }
+
+  /* ---------- the drawing of each lesson, on the main page and under "In short" ---------- */
+
+  /* 56 by 56. Coral, blue, solid and outline mean the same as in the lessons. */
+  const box = (x, y, w, h, c) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" class="${c}"/>`;
+  const dot = (x, y, r, c) => `<circle cx="${x}" cy="${y}" r="${r}" class="${c}"/>`;
+  const line = (d, c) => `<path d="${d}" class="${c}"/>`;
+  const slot = k => { const p = (r, a) => `${(28 + r * Math.sin(a * Math.PI / 180)).toFixed(1)} ${(28 - r * Math.cos(a * Math.PI / 180)).toFixed(1)}`, a = k * 45 + 3, b = a + 39; return `M${p(24, a)}A24 24 0 0 1 ${p(24, b)}L${p(12, b)}A12 12 0 0 0 ${p(12, a)}Z`; };
+  const ART = {
+    'ring-buffer': [0, 1, 2, 3, 4, 5, 6, 7].map(k => line(slot(k), k === 5 ? 'w' : k === 1 ? 'r' : k > 1 && k < 5 ? 'i' : 'q')).join(''),
+    'register-field': [0, 1, 2, 3].map(k => box(5 + 12 * k, 12, 9, 13, [1, 0, 1, 1][k] ? 'i' : 'q') + box(5 + 12 * k, 31, 9, 13, [1, 1, 0, 1][k] ? 'i' : 'q')).join('') + line('M17 50H38', 'lw'),
+    'bug-hunt': line('M5 12H30M5 22H18M5 32H15M5 42H20', 'lq') + dot(34, 29, 13, 'li') + line('M43.5 39L52 48', 'li') + dot(34, 29, 5, 'w'),
+    'tick-timers': [4, 14, 24, 34, 44].map(x => box(x, 7, 6, 11, 'i')).join('') + [4, 24, 44].map(x => box(x, 23, 6, 11, 'i')).join('') + [4, 34].map(x => box(x, 39, 6, 11, 'i')).join(''),
+    'state-machine': dot(28, 12, 8, 'i') + dot(12, 42, 8, 'lq') + dot(44, 42, 8, 'lq') + line('M37 19L42 28M23 42H33M15 28L19 21', 'li'),
+    'gpio-tick': box(14, 12, 28, 32, 'q') + [16, 25, 34].map(y => box(5, y, 7, 5, 'q')).join('') + [16, 34].map(y => box(44, y, 7, 5, 'q')).join('') + box(44, 25, 7, 5, 'w') + dot(22, 20, 3, 'i'),
+    'isr-shared-data': box(3, 31, 17, 14, 'r') + box(36, 31, 17, 14, 'r') + box(22, 11, 12, 34, 'w'),
+    'uart-rx': line('M3 16H11V40H19V16H27V40H40V16H53', 'lw'),
+    'hardfault': [0, 1, 2, 3, 4, 5].map(k => box(11, 5 + 8 * k, 34, 6, k === 4 ? 'i' : 'w')).join(''),
+    'tasks': box(3, 11, 11, 14, 'i') + box(26, 11, 9, 14, 'i') + box(46, 11, 7, 14, 'i') + box(15, 31, 10, 14, 'i') + box(36, 31, 9, 14, 'i') + line('M15 18H25M36 18H45M3 38H14M26 38H35M46 38H53', 'lq'),
+    'queue-from-isr': line('M3 28H8', 'lw') + line('M48 28H53', 'lr') + box(12, 19, 9, 18, 'i') + box(23.5, 19, 9, 18, 'i') + box(35, 19, 9, 18, 'q'),
+    'mutex': line('M18 26V17A10 10 0 0 1 38 17V26', 'li') + box(12, 26, 32, 23, 'i'),
+    'task-notify': line('M32 4L20 25H30L24 38', 'lw') + box(8, 42, 40, 9, 'r'),
+    'char-driver': line('M13 6H34L43 15V50H13Z', 'li') + line('M20 25H36M20 33H36M20 41H29', 'lq'),
+    'device-tree': line('M13 12V44H26M13 28H26', 'lq') + box(6, 5, 15, 11, 'i') + box(28, 22, 21, 11, 'q') + box(28, 39, 21, 11, 'i'),
+    'driver-irq': line('M4 40H28', 'lq') + line('M30 8V48', 'lw') + box(34, 32, 19, 15, 'r'),
+    'adc-dma': line('M4 30C10 8 18 8 25 28S42 50 52 24', 'lq') + [[7, 21], [15, 13], [23, 22.5], [31, 38], [40, 42], [49, 30]].map(([x, y]) => dot(x, y, 3.6, 'w')).join(''),
+    'i2c': line('M4 34H52M4 43H52', 'li') + box(6, 10, 15, 14, 'i') + box(34, 10, 15, 14, 'q') + line('M11 24V34M16 24V43M39 24V34M44 24V43', 'li')
+  };
+  const art = id => `<svg class="art" viewBox="0 0 56 56" aria-hidden="true">${ART[id]}</svg>`;
+
+  /* ---------- the first tab and the last step: every lesson has both ---------- */
+
+  const list = l => `<ul>${l.map(t => `<li>${t}</li>`).join('')}</ul>`;
+
+  /* "In short". is: what it is, one or two sentences (plain text). The rest is HTML: problem: [paragraph], where: [a real device],
+     first: [[id of an earlier lesson, what you need from it] or just a text], then: [what you can do afterwards]. */
+  function overview({ is, problem, where, first, then }) {
+    const know = first.map(f => typeof f === 'string' ? f : `<a href="${f[0]}.html">${esc(lessons.find(l => l.id === f[0]).name)}</a>: ${f[1]}`);
+    return {
+      id: 'in-short', name: 'In short', init: () => ({}), on: {},
+      view: () => ({
+        pic: art(lessons[here()].id), say: is, ctl: '<a class="next" href="#see-it">See how it works</a>',
+        low: `<section><h2>The problem</h2>${problem.map(t => `<p>${t}</p>`).join('')}</section><section><h2>Where you meet it</h2>${list(where)}</section>`
+          + `<section><h2>Good to know first</h2>${list(know)}</section><section><h2>What you can do afterwards</h2>${list(then)}</section>`
+      })
+    };
+  }
+
+  /* "Recap". main: the one sentence to remember. lines: [[C from example.c, or a command after $ or (gdb), what it does]].
+     rules: [HTML], three to five. file: the starter file. Lines are 34 characters at most. */
+  const recap = ({ main, lines, rules, file = 'exercise.c' }) => ({
+    id: 'recap', name: 'Recap', init: () => ({ hide: false }),
+    view: s => ({
+      pic: `<div class="recap ${s.hide ? 'hide' : ''}">${lines.map(([c, t]) => `<div><pre>${/^[$(]/.test(c) ? esc(c) : colour(c)}</pre><p>${esc(t)}</p></div>`).join('')}</div>`,
+      say: main, ctl: row(btn('hide', s.hide ? 'Show the meanings' : 'Hide the meanings')),
+      low: `<section><h2>The rules</h2>${list(rules)}</section><section><h2>In a week</h2><p>Come back here first. Hide the meanings, and say what each line does. Then write the exercise again, without looking at your old answer.</p><p>Commit your old answer on <code>my-answers</code>. Then this puts the empty starter back:</p><pre class="prog"><span>git restore --source=main \\</span><span>    ${file}</span></pre></section>`
+    }),
+    on: { hide(s) { s.hide = !s.hide; } }
+  });
 
   /* ---------- the page ---------- */
 
@@ -341,6 +400,8 @@ const Kit = (() => {
 
   function lesson(def) {
     L = def;
+    if (def.short) L.parts.unshift(overview(def.short));
+    if (def.recap) L.parts.at(-1).steps.push(recap(def.recap));
     links();
     $('nav').innerHTML = L.parts.map(p => `<a href="#${p.id}">${esc(p.name)}</a>`).join('');
     $('main').innerHTML = '<div class="stage"><div class="steps" id="steps"></div><div class="pic" id="pic"></div><div class="side"><p class="say" id="say" aria-live="polite"></p><pre class="line" id="line"></pre><pre class="code" id="listing" hidden aria-label="The program. Tap a line to see what it means."></pre><div id="ctl"></div></div></div><div class="low" id="low"></div>';
@@ -363,5 +424,5 @@ const Kit = (() => {
     if (hot?.ready) hot.ready(start); else start(hot?.data);
   }
 
-  return { lesson, lessons, load, save, quiz, code, write, ring, cells, bits, time, chart, term, lanes, wave, prog, vars, btn, row, nums, slider, esc, colour, hex, bin, rnd };
+  return { lesson, lessons, load, save, art, quiz, code, write, ring, cells, bits, time, chart, term, lanes, wave, prog, vars, btn, row, nums, slider, esc, colour, hex, bin, rnd };
 })();

@@ -130,3 +130,15 @@ g[data-tap]{cursor:pointer}g[data-tap]:focus{outline:none}g[data-tap]:focus-visi
 .lane-row em.k-write{background:none;color:var(--write);border-color:var(--write)}.lane-row em.k-read{background:none;color:var(--read);border-color:var(--read)}
 .lane-row u{width:2px;margin-left:-1px;background:var(--ink);box-shadow:0 0 0 2px var(--stage);top:-4px;bottom:-4px}
 .lane-ticks{position:relative;height:18px}.lane-ticks span.end{transform:translateX(-100%)}.lane-ticks span.start{transform:none}.lane-ticks span{position:absolute;white-space:nowrap;transform:translateX(-50%);font:500 12px/1.4 "Red Hat Mono",monospace;color:var(--mute)}
+/* the small drawing of a lesson: the main page and In short */
+.art .i{fill:var(--ink)}.art .w{fill:var(--write)}.art .r{fill:var(--read)}.art .q{fill:var(--rule)}
+.art .li,.art .lw,.art .lr,.art .lq{fill:none;stroke-width:3;stroke-linecap:round;stroke-linejoin:round;stroke:var(--ink)}
+.art .lw{stroke:var(--write)}.art .lr{stroke:var(--read)}.art .lq{stroke:var(--rule)}
+.pic .art{height:190px}
+@media(max-width:679px){.pic:has(.art){min-height:200px}}
+a.next{display:grid;place-items:center;min-height:48px;margin-bottom:10px;border-radius:8px;background:var(--ink);color:var(--bg);font-weight:600;text-decoration:none}
+.low a{color:var(--ink);font-weight:600;text-underline-offset:4px}
+/* the lines to remember, each with its meaning */
+.recap{width:100%;max-width:460px;display:grid;gap:12px}
+.recap pre{margin:0;background:var(--cell);border-radius:8px;padding:9px 8px;font-size:13px;line-height:1.5;overflow-x:auto}
+.recap p{margin:5px 0 0;padding:0 8px;font-size:15.5px;line-height:1.35}.recap.hide p{visibility:hidden}

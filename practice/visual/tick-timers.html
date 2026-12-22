@@ -265,7 +265,23 @@ const mix = (ans, others) => [...new Set([ans, ...others.filter(v => v >= 0)])].
 const yes = [[1, 'True'], [0, 'False']];
 const FACTS = (rows, title = 'what happened') => `<div style="width:100%;max-width:340px">${table(title, rows)}</div>`;
 
-Kit.lesson({ parts: [
+Kit.lesson({
+short: {
+  is: 'The tick is a counter that goes up by 1 every millisecond. With it, a program can do several things at their own pace, and never has to stand still and wait.',
+  problem: ['<code>HAL_Delay(500)</code> is the simple way to wait on an STM32, and it stops everything for half a second. A button that someone presses in that time goes unnoticed.', 'So you write down when something started. Then you ask now and then how long ago that is, and do other work in between.'],
+  where: ['A light that blinks while the device does something else', 'A screen that goes dark after 10 seconds', 'A button: one press must count once, although its contacts bounce', 'Giving up when an answer doesn’t come'],
+  first: ['Basic C, with structs.'],
+  then: ['Do something every 500 ms, without waiting', 'Debounce a button', 'Explain why your code still works when the counter goes back to 0, after 49.7 days']
+},
+recap: {
+  main: 'Remember when it started, subtract, and compare how long it has been.',
+  lines: [
+    ['s->last_key_ms = HAL_GetTick();', 'Something starts: write down the tick.'],
+    ['elapsed = now - s->last_key_ms;', 'How long ago was that? Subtract.'],
+    ['return elapsed < SCREEN_OFF_MS;', 'Compare the time that passed, never two moments.']],
+  rules: ['Never compute an end time. <code>start + time</code> can go past the largest number, and then it’s suddenly small.', 'Use <code>&gt;=</code>, never <code>==</code>. The program may look a little too late.', 'Use a <code>uint32_t</code>. Then the subtraction is right even when the counter has gone back to 0, for anything shorter than one lap.', 'When the thing you’re timing changes, the time starts again.']
+},
+parts: [
   { id: 'see-it', name: 'See it', steps: [
     { id: 'ask', name: 'Ask, don’t wait',
       init: beep0,

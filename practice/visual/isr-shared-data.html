@@ -275,7 +275,24 @@ const TASKS = [
     steps: ['Load tail, your own index: relaxed.', 'Load head, the other index, with acquire: then the data is visible too.', 'If they’re equal, it’s empty: return false.', 'Copy the value at tail to *out.', 'Then store (tail + 1) & (SPSC_SIZE - 1) in tail, with release.'] }
 ];
 
-Kit.lesson({ parts: [
+Kit.lesson({
+short: {
+  is: 'An interrupt can stop your main loop between any two instructions. You learn to share data with it, so that you never get half of the old and half of the new.',
+  problem: ['The clock says 07:59. The main loop reads the 7. Then the interrupt moves the clock on to 08:00, and the main loop reads 00.', 'Now the display shows 07:00. It happens so rarely that you hardly ever see it in a test.'],
+  where: ['A clock, or a counter with several parts, that an interrupt keeps up to date', 'A measurement that an interrupt hands over with the message “this is new”', 'Any register that both an interrupt and the main loop change'],
+  first: [['gpio-tick', 'what an interrupt is, and what <code>volatile</code> does'], ['ring-buffer', 'the third part of the exercise uses it again']],
+  then: ['Find the moment where an interrupt does harm', 'Read values that belong together, safely', 'Hand something over with a flag, in the right order']
+},
+recap: {
+  main: 'What belongs together must be read together, with no interrupt in between.',
+  lines: [
+    ['bool was_on = irq_save();', 'Interrupts off, and remember how it was.'],
+    ['irq_restore(was_on);', 'Back to how it was. That’s not always “on”.'],
+    ['letter = min;\natomic_store_explicit(\n    &up, true,\n    memory_order_release);', 'The writer: first the data, then the flag.'],
+    ['if (atomic_load_explicit(&up,\n        memory_order_acquire)) {', 'The reader: first the flag, then the data.']],
+  rules: ['Copy inside, work outside. Keep interrupts off for a few instructions, not for a slow display.', 'Even <code>x = x + 1</code> is three steps: load, add, store.', 'The chip remembers one waiting interrupt of each kind. A second one leaves no trace.', '<code>volatile</code> keeps every read in the code. It doesn’t turn two reads into one.']
+},
+parts: [
   { id: 'see-it', name: 'See it', steps: [
     { id: 'torn', name: 'Two reads',
       init: () => ({ at: 1, t: T0 }),

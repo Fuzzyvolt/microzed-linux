@@ -29,17 +29,18 @@ Interactive pages that show an idea before you write it. Open one in a browser, 
 
 ## One page per topic
 
-The page is the whole lesson. The only other thing to open is the exercise's starter file, on the laptop. Nothing has to be typed on the phone. Five parts, in this order:
+The page is the whole lesson. The only other thing to open is the exercise's starter file, on the laptop. Nothing has to be typed on the phone. Six parts, in this order:
 
-1. **See it:** the smallest version of the idea, one line of C at a time.
-2. **Code:** the complete `example.c` beside its picture. "Next line" runs it, and tapping a line explains what it means.
-3. **Break it:** remove the important line, and watch what goes wrong.
-4. **At work:** the same idea in a real device, with something to adjust.
-5. **Your turn:** *Predict* (quick questions, five in a row), then *Write it* (what each function must do, a hint, then the steps). Kata 13 has bugs to find instead of functions to write, so there the second step is called *Find them*.
+1. **In short:** what it is in one or two sentences, the problem it solves, where you meet it, what to know first, and what you can do afterwards.
+2. **See it:** the smallest version of the idea, one line of C at a time.
+3. **Code:** the complete `example.c` beside its picture. "Next line" runs it, and tapping a line explains what it means.
+4. **Break it:** remove the important line, and watch what goes wrong.
+5. **At work:** the same idea in a real device, with something to adjust.
+6. **Your turn:** *Predict* (quick questions, five in a row), *Write it* (what each function must do, a hint, then the steps), and *Recap* (the key lines of C with their meaning, and the rules to remember). The recap is also the place to start when you do the exercise again a week later: hide the meanings and say them yourself. Kata 13 has bugs to find instead of functions to write, so there the second step is called *Find them*.
 
 `ring-buffer.html` and `register-field.html` are the models for a C kata, `tasks.html` for FreeRTOS, `gpio-tick.html` for STM32 and `char-driver.html` for Linux. The hints live only on the page: there's no separate hints file.
 
-A part can have two steps, shown as tabs (`steps`).
+A part can have two or more steps, shown as tabs (`steps`).
 
 ## Rules for a new lesson
 
@@ -55,10 +56,11 @@ A part can have two steps, shown as tabs (`steps`).
 - The example is the kata's `example.c`, a *different* problem from the kata. The page shows the file exactly, so keep its lines to 36 characters and change both together.
 - Don't show the kata's answer. Read its `exercise.c`, header and README first, and never copy from `solution.c`. A question that points at the next step is fine.
 - The sentence says what changed and why, with the actual numbers.
+- The lines of the recap come from `example.c`, never from the kata's answer. Its rules are things the page has already shown.
 - Every "Break it" shows a bug that really happens in firmware, and what you'd notice.
 
 **Check before you commit**
-- Run the general checks (script errors, width, code the same as `example.c`, every line explained, buttons that jump). They need Node and Playwright:
+- Run the general checks (script errors, width, code the same as `example.c`, every line explained, buttons that jump, the links of “In short” and the lines of the recap). They need Node and Playwright:
 
   ```bash
   node practice/visual/test/check.js ring-buffer.html 01-ring-buffer /tmp/shots
@@ -71,7 +73,7 @@ A part can have two steps, shown as tabs (`steps`).
 
 ## Pages for the other parts
 
-The page has the same five parts. What differs is how `example.c` runs:
+The page has the same six parts. What differs is how `example.c` runs:
 
 | Part | `example.c` | Run it | Checked with |
 |---|---|---|---|
@@ -86,10 +88,24 @@ The page has the same five parts. What differs is how `example.c` runs:
 
 ## How a page is built
 
-Copy the head and body of `ring-buffer.html`, then describe the parts:
+Copy the head and body of `ring-buffer.html`, then describe the parts. The kit makes “In short” from `short` and “Recap” from `recap`, so don't add those two yourself:
 
 ```js
-Kit.lesson({ parts: [
+Kit.lesson({
+short: {
+  is: 'A register is one number that controls a part of the hardware.',   // plain text, under 190 characters
+  problem: ['A paragraph.', 'Another one.'],     // HTML from here on
+  where: ['A real device'],
+  first: ['Basic C.', ['ring-buffer', 'what you need from it']],            // a text, or an earlier lesson
+  then: ['Switch one bit on or off']
+},
+recap: {
+  main: 'The one sentence to remember.',         // plain text
+  lines: [['motor = motor | ON;', 'Set a bit.']],                          // 3 or 4, each at most 34 characters wide
+  rules: ['Three to five rules (HTML).'],
+  file: 'exercise.c'                             // the starter file, only needed if it has another name
+},
+parts: [
   { id: 'see-it', name: 'See it',
     init: () => ({ on: 0 }),                       // the state: plain data only
     view: s => ({                                  // draw it, never change s here
@@ -106,7 +122,7 @@ Kit.lesson({ parts: [
 ] });
 ```
 
-A new lesson also goes in the list `lessons` in `kit.js`, in the order of the short path, and gets a small drawing in `index.html` (`ART`) and a place in its `GROUPS`. The name must be the page's own `<h1>`: that's how the kit finds the lesson for “All lessons”, “Next lesson” and the last page you had open.
+A new lesson also goes in the list `lessons` in `kit.js`, in the order of the short path, and gets a small drawing in `kit.js` (`ART`, also shown under “In short”) and a place in `GROUPS` in `index.html`. The name must be the page's own `<h1>`: that's how the kit finds the lesson for “All lessons”, “Next lesson” and the last page you had open.
 
 - `reset` works without a function: it calls `init` again.
 - `tap(s, n)` is called when someone taps a slot or a bit in the picture.

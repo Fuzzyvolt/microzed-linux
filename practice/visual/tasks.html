@@ -320,7 +320,24 @@ const POOL = ['motor', 'audio', 'radio', 'screen', 'sensor', 'logger'];
 const three = () => { const p = [...POOL], out = []; while (out.length < 3) out.push(p.splice(rnd(p.length), 1)[0]); return out; };
 const some = list => [...new Set(list)].sort((a, b) => a - b).map(v => [v, 'Tick ' + v]);
 
-Kit.lesson({ parts: [
+Kit.lesson({
+short: {
+  is: 'A task is a C function with its own endless loop. FreeRTOS switches between several of them, so one chip seems to do many things at the same time.',
+  problem: ['A single main loop does everything in turn. If it draws a picture for 50 ms, the sound has to wait, and you hear a gap.', 'With tasks, the urgent one cuts in. You say how urgent each one is with a number, its priority.'],
+  where: ['A music player: sound first, picture second', 'An electric scooter: the motor every 10 ms, the display when there’s time', 'Any device that must do something urgent and something slow'],
+  first: [['tick-timers', 'several things in one loop, and what waiting costs'], ['gpio-tick', 'the tick: FreeRTOS counts time with it']],
+  then: ['Create tasks and start FreeRTOS', 'Say at any moment which task has the CPU, and why', 'Choose priorities that work']
+},
+recap: {
+  main: 'Of all tasks that are ready, the one with the highest priority runs.',
+  lines: [
+    ['for (;;) {', 'A task never ends.'],
+    ['vTaskDelay(PAUSE);', 'Sleep, so that others can run.'],
+    ['xTaskCreate(\n    audio, "audio", STACK,\n    NULL, HIGH, NULL);', 'The function, its name, its memory, and its priority.'],
+    ['vTaskStartScheduler();', 'From here on, FreeRTOS decides who runs.']],
+  rules: ['Every task must sleep or wait somewhere. If it doesn’t, no task with a lower priority ever runs.', 'High priority is for work that can’t wait, and that work must be short.', 'Add up each task’s share of the time. Above 100%, no priority helps.', 'A task that returns stops the whole program.']
+},
+parts: [
   { id: 'see-it', name: 'See it', steps: [
     { id: 'who', name: 'Who runs?',
       init: () => ({ a: 0, s: 0, hist: [[0, 0]], say: 'A music player. Two tasks share one CPU: audio and screen. Both sleep now, so the kernel runs a task of its own: idle.', line: '' }),

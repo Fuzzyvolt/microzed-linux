@@ -293,7 +293,23 @@ const TASKS = [
     nudge: 'Turn the table into code one row at a time. In MEASURE, three conditions can be true at once: the order of your ifs is the priority. And the outputs: before or after the change of state?', steps: ['Write one small function per state: step_idle, step_purge, step_measure, step_fault. Each looks at the inputs and the time, and calls enter_state if an arrow is due.', 'In sm_step, a switch on the state calls the right one. That gives at most one change per step.', 'Then set pump, valve and fault_led, all three, from the state you ended up in.'] }
 ];
 
-Kit.lesson({ parts: [
+Kit.lesson({
+short: {
+  is: 'A state machine is a way to write a program that does things in order. It’s always in one situation, its state, and it knows what can happen next.',
+  problem: ['At a crossing, the cars stop, then people walk, then the cars go again. Written with delays, the program notices nothing while it waits.', 'With one variable for the state, the program looks once, does what fits, and returns at once.'],
+  where: ['A lift door, a washing machine, a traffic light', 'A device that warms up, measures and cleans itself, in that order', 'Reading a message one byte at a time'],
+  first: [['tick-timers', 'how to know that a time is over, without waiting for it']],
+  then: ['Draw a machine as boxes and arrows', 'Turn the drawing into a <code>switch</code> in C', 'React at once, whatever the machine is doing']
+},
+recap: {
+  main: 'Look, act, return. The state remembers where you are, so a step never has to wait.',
+  lines: [
+    ['switch (c->state) {', 'Only the current state’s code runs.'],
+    ['if (time >= STOP_MS) {\n    c->state = WALK;\n    c->since = now;\n}', 'An arrow: change the state, and start its time again.'],
+    ['c->sign = (c->state == WALK);', 'The outputs follow from the state alone.']],
+  rules: ['The state and the time it began belong together. Never change one without the other.', 'Every <code>case</code> ends with <code>break</code>. Without it, the next one runs too.', 'Two arrows out of one state? The more important one goes first.', '<code>default</code> goes to a safe state.']
+},
+parts: [
   { id: 'see-it', name: 'See it', steps: [
     { id: 'machine', name: 'The machine',
       init: () => machine(0, 'A pedestrian crossing. The solid box is the state it’s in now. Press the button, then run a step.'),

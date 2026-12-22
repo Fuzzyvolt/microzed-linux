@@ -423,7 +423,25 @@ const TASKS = [
     nudge: 'What must happen when the node says 1000? And which placeholder lines in probe() can go when you’re done?', steps: ['Log the greeting min(repeat, MAX_REPEAT) times with dev_info().'] }
 ];
 
-Kit.lesson({ parts: [
+Kit.lesson({
+short: {
+  is: 'The device tree is a text file that tells Linux what is on the board. A driver says which hardware it’s for, and the kernel brings the two together.',
+  problem: ['A USB stick tells the computer what it is. A fan on two pins can’t.', 'If the driver knew the pins and numbers by heart, every board would need a driver of its own. So they’re written in the device tree, and the driver asks for them.'],
+  where: ['Boards with an ARM chip that run Linux, such as your MicroZed', 'When you connect a new sensor or LED: it needs a node', 'When a driver does nothing, and there’s no error'],
+  first: [['char-driver', 'what a kernel module looks like, and what the kernel is']],
+  then: ['Write a driver that starts when its device is there', 'Read numbers and text from a node', 'Find out why a driver doesn’t start']
+},
+recap: {
+  main: 'The same text on both sides: then the kernel calls probe.',
+  file: 'dtpractice.c',
+  lines: [
+    ['{ .compatible = "kit,fan" },\n{ }', 'The hardware this driver is for. The empty entry ends the list.'],
+    ['ret = device_property_read_u32(\n    dev, "max-rpm",\n    &fan->max_rpm);', 'Ask the node for a number.'],
+    ['return dev_err_probe(dev,\n    ret, "no max-rpm\\n");', 'It’s missing: say so, and refuse the device.'],
+    ['module_platform_driver(drv);', 'Tell the kernel about the driver when the module is loaded.']],
+  rules: ['One wrong letter in <code>compatible</code> gives no error at all. The driver just never starts.', 'No driver? Ask in this order: is the node in the tree, is it switched on, are the two texts the same, did probe return an error?', '<code>insmod</code> reports success even when probe failed. Look in <code>dmesg</code>.', 'Check the numbers from the tree. Nobody else did.']
+},
+parts: [
   { id: 'see-it', name: 'See it', steps: [{ id: 'halves', name: 'Two halves', ...halves }, { id: 'numbers', name: 'Numbers from the node', ...numbers }] },
 
   Kit.code({ lines: SRC, steps: STEPS, means, pic: codePic, big: 'Next part',

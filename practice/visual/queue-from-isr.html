@@ -339,7 +339,7 @@ const quizPic = (q, z) => {
   }
   if (q.kind === 'woken') return fit(table('when the interrupt hits', q.asleep ? [['result task', 'blocked, waiting for data'], ['its priority', q.w], ['another task', 'running'], ['its priority', q.r]] : [['result task', 'running, busy'], ['its priority', q.w], ['idle task', 'ready'], ['its priority', 0]]));
   if (q.kind === 'next') return fit(table('when the interrupt hits', [[q.names[0], 'blocked, waiting for data'], ['its priority', q.w], [q.names[1], 'running'], ['its priority', q.r]]), lab(q.y ? 'The interrupt ends with the line below.' : 'The interrupt forgets the switch.'));
-  if (q.kind === 'call') return fit(lanes({ to: 100, rows: [{ name: 'interrupt', kind: 'write', run: [[40, 60, 'this line']] }, { name: 'a task', run: [[0, 40], [60, 100]] }] }));
+  if (q.kind === 'call') return fit(lanes({ to: 100, rows: [{ name: 'interrupt', kind: 'write', run: [[32, 68, 'this line']] }, { name: 'a task', run: [[0, 32], [68, 100]] }] }));
   return fit(table('bib', [['when it was sent', q.a], ['a moment later', q.b]]), lab(q.ptr ? 'In the queue: the address of bib' : 'In the queue'), cells({ cells: [z.done ? q.ptr ? '→ bib' : q.a : '?', ''] }));
 };
 const quizWhy = q => ({
@@ -382,7 +382,24 @@ const TASKS = [
     steps: ['Count samples_processed.', 'Every SLOW_JOB_EVERY_N_SAMPLES samples, log “slow job” and call busy_wait_ticks() for SLOW_JOB_MS.'] }
 ];
 
-Kit.lesson({ parts: [
+Kit.lesson({
+short: {
+  is: 'A queue is a waiting line for data. An interrupt puts something in at one end, and a task sleeps until there’s something to take out at the other end.',
+  problem: ['An interrupt must be over in microseconds, but the work it brings often takes much longer. Printing one result, for example.', 'With a queue, the interrupt only hands the data over. A task does the slow work, in the right order.'],
+  where: ['Messages from the engine computer to the dashboard of a car', 'Bytes from a serial port', 'Measurements on their way to a display'],
+  first: [['tasks', 'running, ready, blocked, and priorities'], ['ring-buffer', 'a queue works like one'], ['isr-shared-data', 'why sharing data with an interrupt needs care']],
+  then: ['Send from an interrupt, and wait for data in a task', 'Choose how long the queue must be', 'Notice when something got lost']
+},
+recap: {
+  main: 'The interrupt hands the data over and leaves. The task does the work.',
+  lines: [
+    ['finish = xQueueCreate(\n    2, sizeof(int));', 'Two slots, each as big as an int.'],
+    ['ok = xQueueSendFromISR(\n    finish, &bib, &woken);', 'Put a copy in. ok says if it fit, and woken if a more urgent task woke up.'],
+    ['simulated_yield_from_isr(woken);', 'If so, switch to that task right away.'],
+    ['xQueueReceive(\n    finish, &bib,\n    portMAX_DELAY);', 'In the task: sleep until something comes.']],
+  rules: ['First in, first out.', 'The queue holds a <b>copy</b> of what you send.', 'A full queue refuses the new item, and the return value says so. Count what you lose.', '<b>woken</b> becomes 1 only if a task was waiting <b>and</b> its priority is higher than that of the interrupted task.', 'In an interrupt, call only FreeRTOS functions that end in FromISR.']
+},
+parts: [
   { id: 'see-it', name: 'See it', steps: [
     { id: 'one', name: 'One runner',
       init: () => ({ at: 0 }),
@@ -483,7 +500,7 @@ Kit.lesson({ parts: [
 
   { id: 'your-turn', name: 'Your turn', steps: [
     Kit.quiz({ ask: () => KINDS[rnd(KINDS.length)](), pic: quizPic, why: quizWhy,
-      ready: '<p>Then go to “Write it”, above. You already know every rule it needs.</p></section><section><h2>The rules in short</h2><ul><li>First in, first out.</li><li>The queue holds a <b>copy</b> of what you send.</li><li>A full queue refuses the new item, and the return value says so.</li><li><b>woken</b> becomes 1 only if a task was waiting <b>and</b> its priority is higher than that of the interrupted task.</li><li>In an interrupt, only FreeRTOS functions that end in FromISR.</li></ul>' }),
+      ready: '<p>Then go to “Write it”, above. You already know every rule it needs.</p>' }),
     Kit.write({ tasks: TASKS, run: [['On the laptop', ['cd ~/microzed-linux/practice/freertos', 'make EX=02-queue-from-isr run']]],
       intro: 'Write your code in <code>02-queue-from-isr/exercise.c</code>, then build and run it like this. Stop it with Ctrl-C. Nothing checks your work here, so compare it with “Expected output” in the exercise’s README. After TODO 7, every sample should have waited about 0 ms. After TODO 8, look for five samples at once with long waiting times, and then a GAP line. In the first GAP line, both numbers must be the same.',
       first: 'Try each part on your own first, for 15 to 20 minutes. The steps are nearly the answer.',

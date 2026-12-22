@@ -249,7 +249,23 @@ const TASKS = [
 
 const memory = '<h2>In memory it’s a straight row</h2>';
 
-Kit.lesson({ parts: [
+Kit.lesson({
+short: {
+  is: 'A ring buffer is a fixed row of memory slots that you use again and again. After the last slot comes the first one.',
+  problem: ['Bytes arrive on a serial port whenever they want, and your main loop is sometimes busy. Without a place to keep them, a new byte overwrites the one before it.', 'A ring buffer keeps them in order until the main loop has time.'],
+  where: ['A serial port: an interrupt puts bytes in, the main loop takes them out', 'Sound: samples that wait for the speaker', 'A log that keeps only the newest measurements'],
+  first: ['Basic C: functions, arrays and structs. This is the first lesson, so there’s nothing else.'],
+  then: ['Write a ring buffer in C', 'Tell full from empty by looking at two numbers', 'Say how big a buffer must be, so that nothing gets lost']
+},
+recap: {
+  main: 'Store first, then go one slot further. After the last slot, go back to slot 0.',
+  lines: [
+    ['log->temps[log->next] = temp;', 'Put the new value in the next slot.'],
+    ['log->next = log->next + 1u;', 'Then go one slot further.'],
+    ['if (log->next == SIZE) {\n    log->next = 0;\n}', 'After the last slot comes slot 0.']],
+  rules: ['The writer moves only <b>head</b>, the reader moves only <b>tail</b>. That’s why an interrupt and the main loop can share the ring.', '<b>Empty:</b> head and tail are at the same slot.', '<b>Full:</b> the slot after head is tail. One slot always stays unused, so 8 slots hold 7 bytes.', 'A ring buys time. It doesn’t make a slow main loop faster.']
+},
+parts: [
   { id: 'see-it', name: 'See it', steps: [
     { id: 'one', name: 'One position',
       init: () => adder('Four slots, and temperatures that never stop coming. Tap “Add a reading” five times and watch the fifth one.'),

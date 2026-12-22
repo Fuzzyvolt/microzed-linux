@@ -397,7 +397,7 @@ const QUIZ = {
     if (q.kind === 5) return has(q.exc, 2) ? 'bit 2 is 1, so it’s the task’s stack, PSP.' : 'bit 2 is 0, so it’s the main stack, MSP.';
     return ['the pc is the instruction that crashed.', 'pc is 0, the place it jumped to, and there’s no code there. lr is the way back, so it points right behind the call.', 'bit 10, IMPRECISERR: the error was noticed late, so the CPU was already a bit further.'][q.k];
   },
-  ready: '<p>Then go to “Write it”, above. You already know what every field of the report means.</p></section><section><h2>Three numbers to remember</h2><ul><li>The CPU pushes <b>8 words</b>, so 32 bytes.</li><li>Word <b>5</b> is lr, the caller. Word <b>6</b> is pc, the crash. You start counting at 0.</li><li>An address in BFAR counts only if bit <b>15</b> of CFSR is 1.</li></ul>'
+  ready: '<p>Then go to “Write it”, above. You already know what every field of the report means.</p>'
 };
 
 /* ---------- your turn: write it ---------- */
@@ -418,7 +418,23 @@ const TASKS = [
 
 const WHERE = `<section><h2>Where these numbers come from</h2><p>Every value here was recorded from a real crash on an <b>emulated</b> Cortex-M7: a program on a PC (QEMU) that behaves like the CPU. Nothing on this page has run on your board yet.</p><p>What will differ on the board:</p><ul><li><b>Code addresses.</b> Flash starts at 0x08000000 there, so a pc looks like 0x080002CC. In the emulator it starts at 0.</li><li><b>Late bus errors.</b> On the real chip a failed write is often noticed a few instructions later, so the pc is too far. The emulator always gives the exact one.</li></ul></section>`;
 
-Kit.lesson({ parts: [
+Kit.lesson({
+short: {
+  is: 'A HardFault is how the chip says: I can’t do this instruction. The CPU saves where it was, and with that you can find the line of code that crashed.',
+  problem: ['A program on a chip doesn’t print “Segmentation fault”. The board just stands still, and the serial port is silent.', 'So you write a small handler. It turns the numbers that the CPU saved into a report you can read.'],
+  where: ['On your desk, when the board suddenly hangs', 'In a product: it saves a report, restarts, and tells you later', 'In a profiler: the same saved numbers say where the program spends its time'],
+  first: [['bug-hunt', 'addr2line turns an address into a line of code'], ['gpio-tick', 'registers, and what an interrupt does']],
+  then: ['Read a crash report: what kind of crash, and in which line', 'Explain what the CPU puts on the stack', 'Write the part that makes the report']
+},
+recap: {
+  main: 'CFSR says what kind of crash it was. The saved pc says where.',
+  lines: [
+    ['const uint32_t *frame', 'A pointer to the 8 words that the CPU saved.'],
+    ['uint32_t pc = frame[6];', 'Word 6: the instruction that was about to run.'],
+    ['$ addr2line -fe crash.elf 0x2CC', 'From the address to the function and the line. On the board the name starts with arm-none-eabi-.']],
+  rules: ['The CPU pushes <b>8 words</b>, so 32 bytes.', 'Count from 0: word <b>5</b> is lr, the caller. Word <b>6</b> is pc, the crash.', 'An address in BFAR counts only if bit <b>15</b> of CFSR is 1.', 'If pc is 0 or nonsense, look at lr.', 'Save the .elf file of every version you send out. addr2line needs exactly that one.']
+},
+parts: [
   { id: 'see-it', name: 'See it', steps: [
     { id: 'call', name: 'A call', ...walk(CALL, callPic, `<section><h2>Four words you need</h2><ul><li>A <b>register</b> is a small box inside the CPU that holds one 32-bit number. There are 16 for general use, r0 to r15.</li><li><b>pc</b>, the program counter (r15): the address of the instruction that runs next.</li><li><b>lr</b>, the link register (r14): the way back from a function.</li><li><b>sp</b>, the stack pointer (r13): the address of the newest word on the stack.</li></ul></section>
 <section><h2>The stack</h2><p>It’s a piece of RAM, used like a pile of notes. A function puts notes on it, and takes them off before it returns. That’s why functions can call functions.</p><p>It grows towards <b>lower</b> addresses. In the picture the lowest address is on top, so the pile grows upwards. Each row is one <b>word</b>: 4 bytes.</p></section>

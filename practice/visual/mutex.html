@@ -327,7 +327,23 @@ const TASKS = [
     nudge: 'A task can ask for its own priority: look for uxTaskPriorityGet and what NULL means as its argument. What would you compare it with?', steps: ['Call uxTaskPriorityGet with NULL, while you still hold the lock.', 'If it isn’t STATUS_TASK_PRIORITY, send a note such as "  ^ sent at priority 3 (inherited)\\n" with uart_send_string.'] }
 ];
 
-Kit.lesson({ parts: [
+Kit.lesson({
+short: {
+  is: 'A mutex is a key for something that several tasks use. There’s only one. Whoever has it may go ahead, and everyone else waits until it’s back.',
+  problem: ['Two chips hang on the same wires. One task is sending to the first chip when a more urgent task cuts in and talks to the second.', 'Afterwards the first task goes on, but nobody listens any more. The rest of its data is lost.'],
+  where: ['A bus with several chips on it', 'A serial port that several tasks print to', 'Settings that one task changes while another reads them'],
+  first: [['tasks', 'how one task can cut in on another']],
+  then: ['Protect a bus or a variable with a mutex', 'Explain why a more urgent task can still wait too long, and what FreeRTOS does about it', 'Avoid two tasks that wait for each other forever']
+},
+recap: {
+  main: 'Take it, do your work quickly, and give it back.',
+  lines: [
+    ['bus = xSemaphoreCreateMutex();', 'Make the key. At first, nobody has it.'],
+    ['xSemaphoreTake(bus,\n    portMAX_DELAY);', 'Take the key, or sleep until it’s free.'],
+    ['xSemaphoreGive(bus);', 'Give it back, on every way out.']],
+  rules: ['Every task that uses the thing must take the mutex first. Nothing in the chip checks that.', 'While a more urgent task waits, the kernel lends its priority to the one that has the mutex.', 'Two mutexes? Always take them in the same order, or better, never hold two at once.', 'An interrupt can’t use a mutex, because it can’t wait.', 'To protect something: a mutex. To say that something happened: a semaphore or a notification.']
+},
+parts: [
   { id: 'see-it', name: 'See it', steps: [
     { id: 'none', name: 'No lock',
       init: () => ({ at: WAKE.indexOf(11) }),

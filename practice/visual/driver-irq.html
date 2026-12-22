@@ -566,7 +566,24 @@ const TASKS = [
 const whole = x => x.replaceAll('->', '-\u2060>').replaceAll('-E', '-\u2060E').replaceAll('(&', '(\u200b&');
 for (const k of TASKS) { k.nudge = whole(k.nudge); k.steps = k.steps.map(whole); }
 
-Kit.lesson({ parts: [
+Kit.lesson({
+short: {
+  is: 'A driver can let a program sleep until something happens. The hardware raises an interrupt, the driver writes down what happened, and wakes the program.',
+  problem: ['A program could ask “anything yet?” all the time. That keeps a processor core busy for nothing.', 'The interrupt has a limit of its own: it must never wait. So slow work, such as waiting until a button stops bouncing, needs another place.'],
+  where: ['Buttons and touch screens', 'A sensor that says “new value ready”', 'A serial port: <code>read()</code> sleeps until bytes arrive'],
+  first: [['char-driver', 'read(), and copying to a program'], ['device-tree', 'how the driver finds its button'], ['isr-shared-data', 'why an interrupt and other code need a lock'], ['tick-timers', 'what debouncing is']],
+  then: ['Let <code>read()</code> sleep, and wake it from an interrupt', 'Split the work: a short handler, and a thread that may sleep', 'Choose the right lock']
+},
+recap: {
+  main: 'First make the condition true, then wake. The sleeper always checks the condition itself.',
+  file: 'pbutton.c',
+  lines: [
+    ['wake_up_interruptible(&wq);', 'In the handler: wake whoever waits.'],
+    ['if (wait_event_interruptible(wq,\n        READ_ONCE(drops) > 0))\n    return -ERESTARTSYS;', 'In read(): sleep until there’s something. Stop if a signal comes, such as Ctrl-C.'],
+    ['spin_lock_irq(&lock);\nn = drops;\ndrops = 0;\nspin_unlock_irq(&lock);', 'Take the data while the interrupt can’t cut in.']],
+  rules: ['A hard handler never sleeps: no <code>msleep</code>, no mutex. The thread may.', 'In the hard handler: <code>spin_lock</code>. In read(), ioctl() or a thread that shares its lock: <code>spin_lock_irq</code>.', 'When the queue is full, drop something and count it. The handler can’t wait for a slow program.', 'poll() only says that something is ready. read() takes it.']
+},
+parts: [
   { id: 'see-it', name: 'See it', steps: [
     { id: 'one', name: 'Event', ...one }, { id: 'halves', name: 'Halves', ...halves }, { id: 'queue', name: 'Queue', ...queue }, { id: 'poll', name: 'poll', ...poll }, { id: 'ioctl', name: 'ioctl', ...ioctl }
   ] },

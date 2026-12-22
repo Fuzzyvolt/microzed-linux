@@ -364,7 +364,24 @@ const TASKS = [
 const RUN = [['On the laptop, terminal 1', ['picocom -b 115200 /dev/ttyACM0']], ['Terminal 2', ['cd ~/microzed-linux/practice/stm32', 'cd 08-i2c', 'make flash']]];
 const COLOURS = '<h2>The colours</h2><p><b>Blue</b> is what the STM32 does to SDA. <b>Coral</b> is what the device does. A low line means “pulls low”, a high line means “lets go”. The white SDA line is the result on the wire.</p>';
 
-Kit.lesson({ parts: [
+Kit.lesson({
+short: {
+  is: 'I²C joins a microcontroller to other chips with only two wires. Every chip has an address, and answers when it’s called.',
+  problem: ['Sensors, memories and small displays are separate chips. If each one had its own wires, the pins would soon run out.', 'On I²C they all share two. In return, only one can talk at a time, and your code must cope with a chip that doesn’t answer.'],
+  where: ['Sensors, for example for temperature', 'Small displays and memory chips', 'The sound chip on your STM32 board: the exercise talks to it'],
+  first: [['register-field', 'putting numbers into the fields of a register'], ['tick-timers', 'waiting with a time limit'], ['gpio-tick', 'pins, and the clock that each part needs']],
+  then: ['Read a message on the two wires, bit by bit', 'Write to the registers of another chip, and read them', 'Tell “nobody is there” from “a wire is stuck”']
+},
+recap: {
+  main: 'Pulling low is 0, letting go is 1. That’s how all chips can share one wire.',
+  lines: [
+    ['uint32_t cr2 = address << 1;', 'The 7-bit address goes in bits 7 to 1.'],
+    ['cr2 |= I2C_CR2_AUTOEND;\ncr2 |= I2C_CR2_START;', 'Begin the message, and stop by itself at the end.'],
+    ['if (!wait_for(I2C_ISR_TXIS)) {\n    return false;\n}', 'Wait until the chip wants the byte, but not forever.'],
+    ['I2C4->TXDR = lamps_on;', 'Send it.']],
+  rules: ['A byte is 8 bits, highest first, and then the answer: 9 clocks.', 'The one who received the byte answers.', 'Every wait needs a limit. Some failures set a flag, and a stuck wire sets none.', 'An address in a datasheet can have 7 or 8 bits. 0x26 becomes 0x4C on the wire for writing, and 0x4D for reading.']
+},
+parts: [
   { id: 'see-it', name: 'See it', steps: [
     { id: 'wires', name: 'Two wires',
       init: () => ({ stm: false, dev: false, first: true }),
@@ -504,7 +521,7 @@ Kit.lesson({ parts: [
         if (q.kind === 4) return NINTH[q.k][2];
         return `the address and ${q.n} data byte${q.n > 1 ? 's' : ''} make ${q.n + 1} bytes on the wire, with 9 clocks each: ${q.ans}.`;
       },
-      ready: '<p>Then go to “Write it”, above.</p></section><section><h2>Three things to keep in mind</h2><ul><li>Pull low is 0, let go is 1.</li><li>A byte is 8 bits, highest first, and then the answer.</li><li>The one who received the byte answers.</li></ul>'
+      ready: '<p>Then go to “Write it”, above.</p>'
     }),
     Kit.write({ tasks: TASKS, run: RUN,
       intro: 'The first line opens the serial terminal. The others build your <code>exercise.c</code> and write it to the board. The board then checks your code by itself: look for PASS and FAIL in terminal 1. More checks pass with each function.',
