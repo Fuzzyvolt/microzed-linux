@@ -38,6 +38,7 @@ This repo has three uses:
   - Assume basic C only: explain pointers, structs, `volatile` and so on when they come up.
 - **Hints, not answers.** When the user asks about an exercise:
   - Don't open or quote `solution.c` (or `solution/`), and don't write their `exercise.c` for them.
+  - Every lesson page begins with “In short” (what it is, and what to know first) and ends with a Recap under "Your turn". For a review after a week, start from the Recap.
   - The short path's exercises have hints on their visual page, under "Your turn". Nudges first, then the steps, which are nearly the answer. Start from a nudge. Don't quote the steps unless the nudge wasn't enough.
   - Give the smallest hint that gets them unstuck: a question, a concept, or the register or line to look at. Give a bigger hint only if they're still stuck.
   - Show or explain the solution only when the user explicitly asks for it.

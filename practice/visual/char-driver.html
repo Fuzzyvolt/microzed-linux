@@ -460,7 +460,25 @@ const write = Kit.write({
 <section><h2>If it goes wrong</h2><ul><li><b>cat never stops, or it hangs:</b> press Ctrl-C, and think of “Break it”.</li><li><b>“Segmentation fault” from echo or cat:</b> your driver crashed. Look at <code>dmesg</code>, then restart the board with <code>reboot</code>.</li><li><b>Your own messages:</b> <code>pr_info("n is %zu\\n", n);</code> writes to dmesg. <code>%zu</code> is for size_t.</li></ul><p>Several ways out, but only one place to unlock? Kernel code often uses <code>goto</code> for that: every error jumps to one label at the end, and there it unlocks and returns.</p></section>`
 });
 
-Kit.lesson({ parts: [
+Kit.lesson({
+short: {
+  is: 'A character driver is C code inside Linux that makes a device look like a file. A program opens it and reads, and your function gives the answer.',
+  problem: ['A program can’t touch the hardware or the kernel’s memory. It has to ask Linux, and Linux passes the question on to a driver.', 'Your code then runs in the kernel, where a mistake can take the whole board down. So there are a few strict rules.'],
+  where: ['Everything in <code>/dev</code> that you read as a row of bytes, such as a serial port', 'Your own <code>/dev/mybutton</code> on the MicroZed', 'Sensors that have no driver yet'],
+  first: ['C with pointers and structs, and how to load a module with insmod.', ['mutex', 'a lock: the kernel has its own kind, and it works the same way']],
+  then: ['Write a module that programs can read from and write to', 'Return the right number of bytes, whatever size is asked for', 'Copy safely between the kernel and a program'],
+},
+recap: {
+  main: 'read() answers with a number: how many bytes, 0 for the end, or an error below 0.',
+  file: 'practice.c',
+  lines: [
+    ['if (*ppos > 0)\n    return 0;', 'Everything was read already. 0 means: this is the end.'],
+    ['if (copy_to_user(ubuf,\n        text, len))\n    return -EFAULT;', 'Copy to the program, and check that it worked.'],
+    ['*ppos = len;\nreturn len;', 'Move the position, and say how many bytes went over.'],
+    ['mutex_unlock(&visits_lock);', 'Unlock on every way out, also after an error.']],
+  rules: ['Never use a program’s pointer directly. It can be wrong, by mistake or on purpose.', 'You move the position yourself. Without that, <code>cat</code> never stops.', '<code>size_t</code> has no minus sign. One below 0 is the highest number, so check before you subtract.', 'The program chooses the size, and your driver must be right for every one.']
+},
+parts: [
   { id: 'see-it', name: 'See it', steps: [seeRead, seeWrite] },
   Kit.code({ lines: SRC, steps: STEPS, means, pic: codePic, big: 'Next call',
     intro: 'A complete driver: /dev/visits tells you how often it was read. Run it line by line, or tap any line to see what it means.',

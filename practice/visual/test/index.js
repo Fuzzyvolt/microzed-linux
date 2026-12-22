@@ -37,8 +37,8 @@ let failures = 0; const is = (what, got, want) => { if (JSON.stringify(got) !== 
   };
   const memory = async () => {
     const p = await open('index.html'); is('first visit', await head(p), ['Start here', 'Ring buffer', 'C kata 01', 'Start']);
-    await p.click('#go-on a'); is('start opens', file(p), 'ring-buffer.html#see-it');
-    await p.click('nav a >> nth=2'); await p.click('.home a');
+    await p.click('#go-on a'); is('start opens', file(p), 'ring-buffer.html#in-short');
+    await p.click('nav a >> nth=3'); await p.click('.home a');
     is('after a visit', await head(p), ['You stopped at', 'Ring buffer', 'Break it, C kata 01', 'Continue']);
     await p.click('#go-on a'); is('continue opens', file(p), 'ring-buffer.html#break-it'); is('and shows', await p.$eval('nav a[aria-current]', e => e.textContent), 'Break it');
     await p.goBack(); await p.click('.path button >> nth=0'); is('done, so next', await head(p), ['Up next', 'Register bits', 'C kata 05', 'Open']);
@@ -50,7 +50,7 @@ let failures = 0; const is = (what, got, want) => { if (JSON.stringify(got) !== 
   const noSave = async () => {
     const p = await open('index.html', 390, () => Object.defineProperty(window, 'localStorage', { get() { throw new Error('blocked'); } }));
     await p.click('.path button >> nth=3'); await p.click('.path button >> nth=4'); is('marks without saving', await p.$$eval('.path button[aria-pressed=true]', e => e.length), 2);
-    is('says so', /doesn’t save/.test(await p.$eval('#note', e => e.textContent)), true); await p.click('.path a >> nth=5'); is('a lesson still works', await p.$eval('nav a[aria-current]', e => e.textContent), 'See it');
+    is('says so', /doesn’t save/.test(await p.$eval('#note', e => e.textContent)), true); await p.click('.path a >> nth=5'); is('a lesson still works', await p.$eval('nav a[aria-current]', e => e.textContent), 'In short');
   };
   const walk = async () => {
     const p = await open(list[0].id + '.html');

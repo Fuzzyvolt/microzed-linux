@@ -24,9 +24,6 @@
 .path b{display:block;font-size:17px;line-height:1.25}.path span{display:block;font-size:15px;line-height:1.35;color:var(--mute)}
 .path i{font:500 13px/1.5 "Red Hat Mono",monospace;color:var(--mute)}
 .note{color:var(--mute);padding-bottom:40px}
-svg .i{fill:var(--ink)}svg .w{fill:var(--write)}svg .r{fill:var(--read)}svg .q{fill:var(--rule)}
-svg .li,svg .lw,svg .lr,svg .lq{fill:none;stroke-width:3;stroke-linecap:round;stroke-linejoin:round;stroke:var(--ink)}
-svg .lw{stroke:var(--write)}svg .lr{stroke:var(--read)}svg .lq{stroke:var(--rule)}
 @media(min-width:760px){
 .go-on{grid-template-columns:auto minmax(0,1fr) auto;padding:18px 24px}.go-on svg{order:-1}.go-on a{grid-column:auto;padding-inline:34px}
 .all{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 48px}
@@ -44,35 +41,9 @@ svg .lw{stroke:var(--write)}svg .lr{stroke:var(--read)}svg .lq{stroke:var(--rule
 <script src="kit.js"></script>
 <script>
 {
-const $ = id => document.getElementById(id), { lessons, load, save, esc } = Kit;
+const $ = id => document.getElementById(id), { lessons, load, save, esc } = Kit, art = l => Kit.art(l.id);
 
-/* A small drawing for each lesson, 56 by 56. Coral, blue, solid and outline mean the same as in the lessons. */
-const box = (x, y, w, h, c) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" class="${c}"/>`;
-const dot = (x, y, r, c) => `<circle cx="${x}" cy="${y}" r="${r}" class="${c}"/>`;
-const line = (d, c) => `<path d="${d}" class="${c}"/>`;
-const slot = k => { const p = (r, a) => `${(28 + r * Math.sin(a * Math.PI / 180)).toFixed(1)} ${(28 - r * Math.cos(a * Math.PI / 180)).toFixed(1)}`, a = k * 45 + 3, b = a + 39; return `M${p(24, a)}A24 24 0 0 1 ${p(24, b)}L${p(12, b)}A12 12 0 0 0 ${p(12, a)}Z`; };
-const ART = {
-  'ring-buffer': [0, 1, 2, 3, 4, 5, 6, 7].map(k => line(slot(k), k === 5 ? 'w' : k === 1 ? 'r' : k > 1 && k < 5 ? 'i' : 'q')).join(''),
-  'register-field': [0, 1, 2, 3].map(k => box(5 + 12 * k, 12, 9, 13, [1, 0, 1, 1][k] ? 'i' : 'q') + box(5 + 12 * k, 31, 9, 13, [1, 1, 0, 1][k] ? 'i' : 'q')).join('') + line('M17 50H38', 'lw'),
-  'bug-hunt': line('M5 12H30M5 22H18M5 32H15M5 42H20', 'lq') + dot(34, 29, 13, 'li') + line('M43.5 39L52 48', 'li') + dot(34, 29, 5, 'w'),
-  'tick-timers': [4, 14, 24, 34, 44].map(x => box(x, 7, 6, 11, 'i')).join('') + [4, 24, 44].map(x => box(x, 23, 6, 11, 'i')).join('') + [4, 34].map(x => box(x, 39, 6, 11, 'i')).join(''),
-  'state-machine': dot(28, 12, 8, 'i') + dot(12, 42, 8, 'lq') + dot(44, 42, 8, 'lq') + line('M37 19L42 28M23 42H33M15 28L19 21', 'li'),
-  'gpio-tick': box(14, 12, 28, 32, 'q') + [16, 25, 34].map(y => box(5, y, 7, 5, 'q')).join('') + [16, 34].map(y => box(44, y, 7, 5, 'q')).join('') + box(44, 25, 7, 5, 'w') + dot(22, 20, 3, 'i'),
-  'isr-shared-data': box(3, 31, 17, 14, 'r') + box(36, 31, 17, 14, 'r') + box(22, 11, 12, 34, 'w'),
-  'uart-rx': line('M3 16H11V40H19V16H27V40H40V16H53', 'lw'),
-  'hardfault': [0, 1, 2, 3, 4, 5].map(k => box(11, 5 + 8 * k, 34, 6, k === 4 ? 'i' : 'w')).join(''),
-  'tasks': box(3, 11, 11, 14, 'i') + box(26, 11, 9, 14, 'i') + box(46, 11, 7, 14, 'i') + box(15, 31, 10, 14, 'i') + box(36, 31, 9, 14, 'i') + line('M15 18H25M36 18H45M3 38H14M26 38H35M46 38H53', 'lq'),
-  'queue-from-isr': line('M3 28H8', 'lw') + line('M48 28H53', 'lr') + box(12, 19, 9, 18, 'i') + box(23.5, 19, 9, 18, 'i') + box(35, 19, 9, 18, 'q'),
-  'mutex': line('M18 26V17A10 10 0 0 1 38 17V26', 'li') + box(12, 26, 32, 23, 'i'),
-  'task-notify': line('M32 4L20 25H30L24 38', 'lw') + box(8, 42, 40, 9, 'r'),
-  'char-driver': line('M13 6H34L43 15V50H13Z', 'li') + line('M20 25H36M20 33H36M20 41H29', 'lq'),
-  'device-tree': line('M13 12V44H26M13 28H26', 'lq') + box(6, 5, 15, 11, 'i') + box(28, 22, 21, 11, 'q') + box(28, 39, 21, 11, 'i'),
-  'driver-irq': line('M4 40H28', 'lq') + line('M30 8V48', 'lw') + box(34, 32, 19, 15, 'r'),
-  'adc-dma': line('M4 30C10 8 18 8 25 28S42 50 52 24', 'lq') + [[7, 21], [15, 13], [23, 22.5], [31, 38], [40, 42], [49, 30]].map(([x, y]) => dot(x, y, 3.6, 'w')).join(''),
-  'i2c': line('M4 34H52M4 43H52', 'li') + box(6, 10, 15, 14, 'i') + box(34, 10, 15, 14, 'q') + line('M11 24V34M16 24V43M39 24V34M44 24V43', 'li')
-};
-const art = l => `<svg viewBox="0 0 56 56" aria-hidden="true">${ART[l.id]}</svg>`;
-const PARTS = { 'see-it': 'See it', code: 'Code', 'break-it': 'Break it', 'at-work': 'At work', 'your-turn': 'Your turn' };
+const PARTS = { 'in-short': 'In short', 'see-it': 'See it', code: 'Code', 'break-it': 'Break it', 'at-work': 'At work', 'your-turn': 'Your turn' };
 /* Heading, and how many lessons of the list are under it. The second half stands beside the first on a wide screen. */
 const GROUPS = [[['C on the laptop', 5], ['First steps on the STM32', 4]], [['FreeRTOS on the laptop', 4], ['Drivers on the MicroZed', 3], ['Back to the STM32', 2]]];
 
@@ -80,9 +51,9 @@ let data = load(), kept = true;
 /* Which lesson the big button opens: the last one you had open, or the next one that isn't done. */
 const target = () => {
   const i = lessons.findIndex(l => l.id === data.last?.id), open = l => !data.done[l.id];
-  if (i >= 0 && open(lessons[i])) return { l: lessons[i], part: PARTS[data.last.part] ? data.last.part : 'see-it', say: 'You stopped at', go: 'Continue' };
+  if (i >= 0 && open(lessons[i])) return { l: lessons[i], part: PARTS[data.last.part] ? data.last.part : 'in-short', say: 'You stopped at', go: 'Continue' };
   const l = lessons.slice(i + 1).find(open) || lessons.find(open), fresh = i < 0 && !Object.keys(data.done).length;
-  return l ? { l, part: 'see-it', say: fresh ? 'Start here' : 'Up next', go: fresh ? 'Start' : 'Open' } : null;
+  return l ? { l, part: 'in-short', say: fresh ? 'Start here' : 'Up next', go: fresh ? 'Start' : 'Open' } : null;
 };
 function draw() {
   const t = target();

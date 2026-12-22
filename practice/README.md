@@ -26,7 +26,7 @@ You can't write code for something you've never seen. Go up these steps, one top
 3. **Change it.** Do the lesson's small edits. Break it on purpose.
 4. **Write it.** Close the example and do the exercise. Stuck? Take one hint at a time, from the page.
 5. **Still stuck?** Read `solution.c`, understand every line, close it, and write your own version from an empty starter. That's learning too, as long as you don't copy.
-6. **Again after a week**, from the starter, without looking.
+6. **Again after a week**, from the starter, without looking. Begin with the page's Recap (under “Your turn”): the key lines, whose meanings you can hide, and the rules.
 
 Every exercise of the short path has a lesson. Open [`visual/index.html`](visual/index.html) in a browser: it lists them in order and remembers where you stopped. For any other exercise, ask Claude: "Teach me STM32 02 first, I've never seen this." You get the same thing in chat: the idea, a different example to read and change, and then the exercise.
 

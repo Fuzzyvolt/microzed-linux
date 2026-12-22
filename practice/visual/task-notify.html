@@ -413,7 +413,23 @@ const TASKS = [
     nudge: 'Delete the create call and its assert.', steps: ['Delete the line with xSemaphoreCreateBinary() and the configASSERT below it.', 'You can delete the #include of semphr.h as well.'] }
 ];
 
-Kit.lesson({ parts: [
+Kit.lesson({
+short: {
+  is: 'Every FreeRTOS task has a number of its own that an interrupt can change. It wakes the task, and it can say what happened, or how often.',
+  problem: ['Often there’s no data to hand over, only the news that something happened. A queue is more than you need for that.', 'A binary semaphore is a flag: 0 or 1. If three events come while the task is busy, it sees only one of them.'],
+  where: ['A vending machine that counts the pulses of a coin', 'An alarm with several sensors, and one bit for each', 'A finished transfer: “your data is there”'],
+  first: [['tasks', 'blocked, running, and priorities'], ['queue-from-isr', 'waking a task from an interrupt'], ['register-field', 'one bit for each event']],
+  then: ['Wake a task without a queue or a semaphore', 'Count events, so that none gets lost', 'Choose between a flag, a count and bits']
+},
+recap: {
+  main: 'Bits say what happened, and a count says how often. A flag only says that something happened.',
+  lines: [
+    ['xTaskNotifyFromISR(\n    alarm_task, hit,\n    eSetBits, &woken);', 'Add these bits to the task’s number, and wake it.'],
+    ['xTaskNotifyWait(\n    0, ALL, &got,\n    portMAX_DELAY);', 'Sleep until news comes. Then read all bits and clear them.'],
+    ['if (got & DOOR) {', 'Look at every bit: several can be 1.']],
+  rules: ['<b>eSetBits</b> adds to the number. <b>eSetValueWithOverwrite</b> replaces it, and what was waiting is gone.', 'Clear the bits when you read them. Otherwise old events come back.', 'The interrupt must know the task. So create the task and store its handle before you switch the interrupt on.', 'A notification goes to one task. If several tasks take from the same counter, use a counting semaphore.']
+},
+parts: [
   { id: 'see-it', name: 'See it', steps: [
     see('sem', 'Semaphore', 'sem', 'An interrupt must tell a task that something happened. A binary semaphore is a flag for that: 0 or 1. Tap “Event” three times.', 'sem =\n  xSemaphoreCreateBinary();',
       `<section><h2>Two words</h2><ul><li><b>Blocked:</b> the task waits for something and uses no CPU time. Drawn as a thin line.</li><li><b>Running:</b> the task has the CPU. Drawn solid, in blue, because it gets events from an interrupt.</li></ul></section><section><h2>What’s wrong with a flag?</h2><p>Nothing, as long as the task is quick. But when a second and a third event come in while the task is busy, a flag can’t hold more than one of them. The call does tell you: <code>xSemaphoreGiveFromISR</code> then returns <code>errQUEUE_FULL</code>. But few programs look at it.</p><p>Often that’s fine: “there’s new data” is still true if you say it once. When you need to know <b>how many</b>, it isn’t.</p></section>`),

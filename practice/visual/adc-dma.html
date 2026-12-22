@@ -471,7 +471,23 @@ const TASKS = [
     nudge: 'One call before the average. Check the unit of its size: samples or bytes?', steps: ['half = &g_adc_buf[index * HALF_LEN]', 'SCB_InvalidateDCache_by_Addr(half, (int32_t)HALF_BYTES). In bytes, not samples!', 'half_average(half, out)'] }
 ];
 
-Kit.lesson({ parts: [
+Kit.lesson({
+short: {
+  is: 'An ADC turns a voltage into a number. The DMA is a small copying machine in the chip: it stores those numbers in memory, and the CPU doesn’t have to do anything.',
+  problem: ['Sound needs thousands of measurements a second, at a steady pace. If your code had to fetch each one, a short delay would already lose some.', 'So a timer starts the ADC, the DMA stores the numbers, and the CPU hears about it only when half of the buffer is full.'],
+  where: ['A microphone, or a noise meter in a workshop', 'Current and voltage in a motor or a charger', 'Temperature, as in the exercise'],
+  first: [['ring-buffer', 'the DMA goes round and round in one'], ['isr-shared-data', 'an interrupt that says “this is ready”'], ['gpio-tick', 'registers, clocks and a timer']],
+  then: ['Let a timer, the ADC and the DMA work together', 'Read only the half that’s finished', 'Explain why the CPU can see old numbers, and prevent it']
+},
+recap: {
+  main: 'Read the half that the DMA has just left, and be done before it comes back.',
+  lines: [
+    ['DMA_BUFFER uint32_t mic[2 * HALF];', 'Two halves, in memory the DMA can reach, at the start of a cache line.'],
+    ['uint32_t *s = &mic[h * HALF];', 'The half that’s full.'],
+    ['SCB_InvalidateDCache_by_Addr(\n    s, HALF * sizeof(uint32_t));', 'Throw the cache’s old copy away. Then read.']],
+  rules: ['The time you have for one half: its samples, divided by the samples per second.', 'The DMA never waits for you. A half you didn’t read is overwritten.', 'The buffer has its cache lines to itself. Otherwise you throw away changes to a variable next to it.', 'With whole numbers, multiply first and divide last.']
+},
+parts: [
   { id: 'see-it', name: 'See it', steps: [one, two, cache] },
   Kit.code({ lines: SRC, steps: STEPS, means, pic: codePic,
     intro: 'A sound level meter: the DMA stores microphone samples, and the main loop finds the loudest one of each half. It runs on the laptop, with a pretend chip.',

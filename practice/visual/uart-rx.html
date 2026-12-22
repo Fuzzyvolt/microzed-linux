@@ -373,7 +373,24 @@ const TASKS = [
     steps: ['Copy last_was_cr to a variable, was_cr. Then set last_was_cr: is c a \\r?', '\\n right after \\r: IGNORED, it’s the same Enter.', '\\r or \\n: end the text with \'\\0\', DONE.', '0x08 or 0x7F: remove the last character, ERASED. On an empty line: IGNORED.', 'Not between 0x20 and 0x7E: IGNORED.', 'Line full (len is LINE_MAX): set overflow, IGNORED.', 'Otherwise store it at len, add 1 to len, put \'\\0\' behind it, ADDED.'] }
 ];
 
-Kit.lesson({ parts: [
+Kit.lesson({
+short: {
+  is: 'A UART is a serial port: it sends the bits of a byte one after the other over one wire. You learn to catch every byte, even while the main loop is busy.',
+  problem: ['The hardware has room for one byte, and at 115200 baud the next one can come 87 µs later. If the main loop is busy for longer, bytes are lost.', 'So an interrupt takes each byte out at once and puts it in a ring buffer. The main loop reads it when it has time.'],
+  where: ['A console: you type a command, and the board answers', 'A GPS receiver that sends its position', 'Two boards that talk to each other'],
+  first: [['ring-buffer', 'the bytes wait in one'], ['gpio-tick', 'registers, and a first interrupt'], ['isr-shared-data', 'how an interrupt and the main loop share data']],
+  then: ['Set up a serial port with an interrupt', 'Build a line from single keys, with Backspace and Enter', 'Work out how big the ring must be']
+},
+recap: {
+  main: 'In the handler: take the byte, store it, leave. The main loop does everything that takes time.',
+  lines: [
+    ['USART2->BRR = 64000000 / 115200;', 'The speed: the clock divided by the baud rate.'],
+    ['USART2->CR1 = USART_CR1_UE\n    | USART_CR1_RE\n    | USART_CR1_RXNEIE_RXFNEIE;', 'Switch on, receive, and ask for an interrupt for each byte.'],
+    ['NVIC_EnableIRQ(USART2_IRQn);', 'Let that interrupt through to the CPU.'],
+    ['byte = (uint8_t)USART2->RDR;', 'Take the byte. That also sets the flag back to 0.']],
+  rules: ['A handler must clear what called it. Otherwise it runs again and again, and the main loop never gets a turn.', 'The handler’s name must be exactly right. A typo gives no warning.', 'The ring must hold what arrives during the longest time in which the main loop doesn’t look.', 'Enter and Backspace are bytes like all others, and terminals differ in which ones they send.']
+},
+parts: [
   { id: 'see-it', name: 'See it', steps: [
     { id: 'byte', name: 'One byte',
       init: () => newByte(0),

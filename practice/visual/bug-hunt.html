@@ -365,7 +365,7 @@ const quiz = {
     if (q.kind === 3) { const f = frames(TRACES[q.t]); return q.what === 0 ? `#0 is where the program is now: ${f[0].fn}, line ${f[0].ln}.` : `#${q.k + 1} called #${q.k}. That’s ${f[q.k + 1].fn}, on line ${f[q.k + 1].ln}.`; }
     return CALLWHY[q.k];
   },
-  ready: '<p>Then go to “Find them”, above, and use the tools on real bugs.</p></section><section><h2>Three things to remember</h2><ul><li>The line gdb shows hasn’t run yet.</li><li>A watchpoint stops only when the value really changes, whoever writes it.</li><li>In a backtrace, #0 is where you are, and each next number called the one above it.</li></ul>'
+  ready: '<p>Then go to “Find them”, above, and use the tools on real bugs.</p>'
 };
 
 /* ---------- your turn: the kata ---------- */
@@ -385,7 +385,24 @@ const TASKS = [
     steps: ['Run make, and copy the whole addr2line command from the FAULT lines.', 'The first line of the answer is the function, the second is the file and the line number.', 'Look at that line. Which pointer can be NULL there, and when?', 'gdb finds the same line: run, and after the crash bt.', 'After your fix, look at the check for open files too.'] }
 ];
 
-Kit.lesson({ parts: [
+Kit.lesson({
+short: {
+  is: 'A debugger such as gdb stops your program where you want, and shows what’s in memory. With it, and three other tools, you can look at a bug and don’t have to guess.',
+  problem: ['The place where a bug shows up is often far from the line that caused it. Here an alarm goes off, and the code of the alarm is fine.', 'You can add <code>printf</code> and try again for hours. The right tool answers the question directly: who changed this variable?'],
+  where: ['On the laptop: gdb, strace, valgrind and addr2line', 'On the STM32: gdb works there too, through the ST-LINK', 'After a crash far away: one address in a log is enough to find the line'],
+  first: [['ring-buffer', 'what happens when you write past the end of an array']],
+  then: ['Stop a program at any line and look at its variables', 'Let gdb find the line that changes a variable', 'Choose the right tool for a hang, a leak or a crash']
+},
+recap: {
+  main: 'Don’t stop when the symptom is gone. Stop when you know which line did it.',
+  lines: [
+    ['(gdb) watch -l sensor.limit', 'Stop when this variable changes, whoever changes it.'],
+    ['$ strace ./logger', 'What did the program ask Linux, and what was the answer?'],
+    ['$ valgrind ./gateway', 'Is memory used wrongly, or never given back?'],
+    ['$ addr2line -e ./display 0x401286', 'Which line of code is at this address?']],
+  rules: ['The line gdb shows hasn’t run yet.', 'In a backtrace (<code>bt</code>), #0 is where you are, and each next number called the one above it.', 'A missing printf doesn’t prove that the line didn’t run. Its text may still have been waiting when the program crashed.', 'Keep the ELF file of every version you ship. Without it, an address means nothing.']
+},
+parts: [
   { id: 'see-it', name: 'See it', steps: [{ id: 'step', name: 'Line by line', ...step }, { id: 'watch', name: 'Stop on a change', ...watch }] },
 
   Kit.code({ lines: SRC, steps: STEPS, means, pic: codePic,

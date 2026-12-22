@@ -283,7 +283,24 @@ const TASKS = [
     nudge: 'Copy your kata 06 code. What replaces EVERY_PERIOD_MS?', steps: ['If tick_ms() minus start_ms, as a uint32_t, is at least period_ms: add period_ms to start_ms, store it, and return true.', 'Otherwise return false.'] }
 ];
 
-Kit.lesson({ parts: [
+Kit.lesson({
+short: {
+  is: 'A pin is a contact of the chip that your program can switch between 0 V and 3.3 V. The tick is an interrupt at a steady pace, so that the program can tell time.',
+  problem: ['On a bare chip there’s no Linux, and nothing is set up for you. A program that wants to switch on an LED has to write numbers to special addresses: the registers.', 'Libraries hide that. Here you do it yourself once, so that later you can find out why a pin does nothing.'],
+  where: ['LEDs, buzzers and displays', 'The first program on every new board: a blinking LED', 'Everything that needs the time, FreeRTOS included, builds on a tick like this one'],
+  first: [['register-field', 'change some bits of a register and leave the others alone'], ['tick-timers', 'what you can do with a counter of milliseconds']],
+  then: ['Make a pin an output, and set it HIGH or LOW', 'Start the SysTick timer, and count milliseconds', 'Find the reason when a part of the chip seems dead']
+},
+recap: {
+  main: 'First the clock, then the mode, then the level.',
+  lines: [
+    ['RCC->AHB4ENR |=\n    RCC_AHB4ENR_GPIOEEN;', 'Give the port its clock. Without it, the port ignores you.'],
+    ['m &= ~(3u << (PIN * 2u));\nm |= 1u << (PIN * 2u);', 'Two bits per pin: 01 makes it an output.'],
+    ['GPIOE->BSRR = 1u << PIN;', 'Set the pin HIGH. The bit 16 places higher makes it LOW.'],
+    ['SysTick->LOAD = 640000u - 1u;', 'The clocks in one tick, minus 1.']],
+  rules: ['A part of the chip seems dead? Read a register back. If it doesn’t hold what you wrote, think of its clock.', 'Your board’s LEDs are active low: LOW means on.', 'A variable that an interrupt changes gets <code>volatile</code>.', 'SysTick counts clocks of the CPU, not milliseconds. Another CPU clock needs another LOAD.']
+},
+parts: [
   { id: 'see-it', name: 'See it', steps: [
     { id: 'address', name: 'Address',
       init: () => ({ v: 0, x: 0, where: 'reg', how: 'name', hit: false }),
