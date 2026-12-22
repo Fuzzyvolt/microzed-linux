@@ -184,7 +184,7 @@ short: {
   is: 'A register is one number that controls a part of the hardware. Each bit, or small group of bits, is a setting. You learn to change one and leave the others alone.',
   problem: ['You can’t write one bit by itself. You always write the whole number, with every setting in it. A careless write also changes settings you never meant to touch.', 'A mask solves that: a number that says which bits are yours.'],
   where: ['Every pin, timer and serial port of a microcontroller is set up this way', 'The settings inside a sensor or a motor chip', 'Several yes/no answers packed into one number'],
-  first: ['Basic C, and an idea of binary numbers: 5 is 101.'],
+  first: ['An idea of binary numbers: 5 is 101.', ['c-warm-up', 'a function that changes its caller’s variable']],
   then: ['Switch one bit on or off', 'Put a number into a group of bits, and read it back', 'Read a line like <code>v &amp; ~(7u &lt;&lt; 4)</code> and know what it does']
 },
 recap: {

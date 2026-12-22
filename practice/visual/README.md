@@ -2,11 +2,12 @@
 
 Interactive pages that show an idea before you write it. Open one in a browser, on the laptop or the phone. They need no server.
 
-**Start with `index.html`**, the main page. It lists the 18 lessons in the order of the short path, opens the one where you stopped, and lets you mark an exercise as done. The marks are kept in that browser only.
+**Start with `index.html`**, the main page. It lists a warm-up and the 18 lessons in the order of the short path, opens the one where you stopped, and lets you mark an exercise as done. The marks are kept in that browser only.
 
 | Page | Goes with |
 |---|---|
 | `index.html` | the main page: all lessons in order |
+| `c-warm-up.html` | C kata 00, before lesson 1 |
 | `ring-buffer.html` | C kata 01 |
 | `register-field.html` | C kata 05 |
 | `tick-timers.html` | C kata 06 |
@@ -52,7 +53,7 @@ A part can have two or more steps, shown as tabs (`steps`).
 - It must work at 360 px wide, with no sideways scrolling. The buttons must not jump when the picture changes.
 
 **Content**
-- Assume basic C only. Explain a word the first time it's used.
+- Assume only the C of the warm-up (`c-warm-up.html`): pointers, structs, arrays, `volatile`. Explain any other word the first time it's used.
 - The example is the kata's `example.c`, a *different* problem from the kata. The page shows the file exactly, so keep its lines to 36 characters and change both together.
 - Don't show the kata's answer. Read its `exercise.c`, header and README first, and never copy from `solution.c`. A question that points at the next step is fine.
 - The sentence says what changed and why, with the actual numbers.

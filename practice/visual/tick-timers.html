@@ -270,7 +270,7 @@ short: {
   is: 'The tick is a counter that goes up by 1 every millisecond. With it, a program can do several things at their own pace, and never has to stand still and wait.',
   problem: ['<code>HAL_Delay(500)</code> is the simple way to wait on an STM32, and it stops everything for half a second. A button that someone presses in that time goes unnoticed.', 'So you write down when something started. Then you ask now and then how long ago that is, and do other work in between.'],
   where: ['A light that blinks while the device does something else', 'A screen that goes dark after 10 seconds', 'A button: one press must count once, although its contacts bounce', 'Giving up when an answer doesn’t come'],
-  first: ['Basic C, with structs.'],
+  first: [['c-warm-up', 'structs, and pointers to them']],
   then: ['Do something every 500 ms, without waiting', 'Debounce a button', 'Explain why your code still works when the counter goes back to 0, after 49.7 days']
 },
 recap: {

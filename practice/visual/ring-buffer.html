@@ -254,7 +254,7 @@ short: {
   is: 'A ring buffer is a fixed row of memory slots that you use again and again. After the last slot comes the first one.',
   problem: ['Bytes arrive on a serial port whenever they want, and your main loop is sometimes busy. Without a place to keep them, a new byte overwrites the one before it.', 'A ring buffer keeps them in order until the main loop has time.'],
   where: ['A serial port: an interrupt puts bytes in, the main loop takes them out', 'Sound: samples that wait for the speaker', 'A log that keeps only the newest measurements'],
-  first: ['Basic C: functions, arrays and structs. This is the first lesson, so there’s nothing else.'],
+  first: [['c-warm-up', 'pointers, arrays and structs']],
   then: ['Write a ring buffer in C', 'Tell full from empty by looking at two numbers', 'Say how big a buffer must be, so that nothing gets lost']
 },
 recap: {
