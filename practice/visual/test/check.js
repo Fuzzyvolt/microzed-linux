@@ -5,7 +5,7 @@
      node check.js tasks.html freertos/01-tasks /tmp/shots      (an exercise outside c-katas)
 
    - no JavaScript errors, no sideways scrolling and no cut-off text at 360, 390 and 760 px
-   - the page shows exactly example.c (everything after its first comment), 36 characters a line at most
+   - the page shows exactly example.c or example.sh (everything after its first comment), 36 characters a line at most
    - every line of code that isn't just a brace can be tapped and has an explanation
    - Next line, Whole call and Back work to the end and back; the buttons don't jump by more than 4 px
    - every hint opens
@@ -18,7 +18,7 @@ const fs = require('fs'), path = require('path');
 const [page, kata, shots] = process.argv.slice(2);
 const url = 'file://' + path.resolve(__dirname, '..', page);
 const folder = path.resolve(__dirname, '../..', kata.includes('/') ? kata : 'c-katas/' + kata);
-const example = [path.join(folder, 'example.c'), path.join(folder, 'example/example.c')].find(f => fs.existsSync(f));
+const example = [path.join(folder, 'example.c'), path.join(folder, 'example/example.c'), path.join(folder, 'example.sh')].find(f => fs.existsSync(f));
 if (!example) { console.log('no example.c in', folder); process.exit(2); }
 fs.mkdirSync(shots, { recursive: true });
 let failures = 0;
@@ -58,7 +58,7 @@ const fail = (...a) => { failures++; console.log('FAIL', ...a); };
   const code = async () => {
     const p = await open(390, '#code');
     const shown = (await p.$$eval('#listing > span', e => e.map(x => x.textContent === ' ' ? '' : x.textContent))).join('\n');
-    const file = fs.readFileSync(example, 'utf8'), real = file.slice(file.indexOf('*/\n') + 3).trimEnd();
+    const file = fs.readFileSync(example, 'utf8'), real = file.slice(example.endsWith('.sh') ? file.indexOf('\n\n') + 2 : file.indexOf('*/\n') + 3).trimEnd();
     if (shown !== real) fail('the page and example.c differ');
     for (const l of real.split('\n')) if (l.length > 36) fail('longer than 36 characters:', l);
     for (const l of await p.$$eval('#listing > span:not([data-ln])', e => e.map(x => x.textContent.trim()))) if (/\w/.test(l)) fail('no explanation for:', l);

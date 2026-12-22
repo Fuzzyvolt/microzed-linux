@@ -1,12 +1,14 @@
 # 03: Init script and respawn
 
+**Start here:** [`visual/boot.html`](../../visual/boot.html). One page with the picture, an example script explained line by line, practice questions, and hints for writing it yourself. You need no shell knowledge. Open it in a browser, on the laptop or the phone.
+
 Run a small daemon two ways and see the difference:
 1. An init script `/etc/init.d/S92practice` (start, stop, restart, status, pid file).
 2. An `/etc/inittab` `respawn` line, where init itself restarts the daemon when it dies.
 
 The daemon is `templogd`, a shell script that runs exercise 01's `xadc_read` every 10 s and logs the result with `logger`.
 
-Not run on the board. Checked in a BusyBox 1.30 shell on the laptop (WSL): all four scripts pass `sh -n`; the solution's start, start again ("already running"), status, restart, stop, stop again, and a stale pid file all behaved as described below. `templogd` stopped within a few ms of SIGTERM. Respawn by init and logging through syslogd were not tested (they need the board's PID 1 and syslogd).
+What was tested: the solution and the example ran on an emulated Zynq board (QEMU, Linux 6.8) with BusyBox 1.37.0 as the first process, built with the settings and patches of Buildroot 2026.02.x and its own `inittab`, `rcS`, `rcK`, `S01syslogd` and `S02klogd`. Start at boot, status, restart, stop, a crash, a stale pid file, respawn, removing the respawn line, and the log all behaved as described below. **Not tested:** the real board, with its own list of scripts.
 
 ## Concept
 
@@ -260,10 +262,12 @@ OK
 
 ## Common mistakes
 
-- **`start-stop-daemon -x` with a script.** `-x` compares the program with `/proc/<pid>/exe`. For a shell script that is the shell (`/bin/busybox`), never `/usr/bin/templogd`, so a stop with `-x` finds nothing and a start with `-x` does not see the running copy. This is the same family of problem as the stale pid file you met with adcserve. Match by pid file and check `/proc/<pid>/cmdline` yourself.
+- **`start-stop-daemon -x` with a script.** `-x` compares the program with `/proc/<pid>/exe` and with the first word of `/proc/<pid>/cmdline`. For a shell script these are `/bin/busybox` and `/bin/sh`, never `/usr/bin/templogd`, so a stop with `-x` finds nothing and a start with `-x` does not see the running copy. This is the same family of problem as the stale pid file you met with adcserve. Match by pid file and check `/proc/<pid>/cmdline` yourself.
 - **`pidof templogd` prints nothing.** Same reason: the process is `sh` running a script. Use the pid file or `ps | grep [t]emplogd` (the brackets stop grep from matching itself).
 - **Daemon that forks under respawn.** init sees its child exit, starts another, which forks and exits... Many copies. Daemons started by init or start-stop-daemon `-b` stay in the foreground.
 - **Both methods at once.** Two templogd processes, two lines per reading.
+- **Believing the "OK".** With `-b`, start-stop-daemon returns 0 as soon as it is in the background, even if the program does not exist. Check with `status` or `ps`.
+- **No `-b` for a program that never ends.** The script never ends either, so `rcS` waits forever: no later script runs, and there is no login on the serial port.
 - **Files without the execute bit.** Scripts copied from Windows or with plain `scp` may not be executable: "Permission denied". `make push` runs `chmod 755`.
 - **Looking for logs in the wrong place.** `dmesg` shows kernel messages only; `logger` lines are in `/var/log/messages` (syslogd). `logread` needs `CONFIG_LOGREAD` and `syslogd -C`; `journalctl` needs systemd. Neither is on the board.
 - **Service vs driver.** `S30myled` loads a kernel *driver* (no process; `rmmod` stops it). `S92practice` starts a user-space *process* (a pid; a signal stops it). Both are "init scripts", but stopping them means different things.

@@ -2,7 +2,7 @@
 
 Interactive pages that show an idea before you write it. Open one in a browser, on the laptop or the phone. They need no server.
 
-**Start with `index.html`**, the main page. It lists a warm-up and the 21 lessons in the order of the short path, opens the one where you stopped, and lets you mark an exercise as done. The marks are kept in that browser only.
+**Start with `index.html`**, the main page. It lists a warm-up and the 22 lessons in the order of the short path, opens the one where you stopped, and lets you mark an exercise as done. The marks are kept in that browser only.
 
 | Page | Goes with |
 |---|---|
@@ -26,6 +26,7 @@ Interactive pages that show an idea before you write it. Open one in a browser, 
 | `task-notify.html` | FreeRTOS 04 |
 | `sysfs.html` | Linux 01 |
 | `gpio-lines.html` | Linux 02 |
+| `boot.html` | Linux 03 |
 | `char-driver.html` | Linux 04 |
 | `device-tree.html` | Linux 05 |
 | `driver-irq.html` | Linux 06 |
@@ -86,6 +87,7 @@ The page has the same six parts. What differs is how `example.c` runs:
 | FreeRTOS | real tasks on the real kernel | `make EX=01-tasks example` on the laptop | gdb, and the program's log |
 | STM32 | ST's real register names. `example.h` is a pretend chip: plain variables, and a function that plays the hardware | `make example` on the laptop | gdb. Also compile it against ST's headers, so the names and bits are right |
 | Linux 01, 02 | a normal program | `make push-example`, then run it on the board | gdb, and an emulated Zynq board (QEMU) with Linux 6.8 and simulated pins |
+| Linux 03 | a shell script, `example.sh`. The page sets `shell: true` in `Kit.lesson` | `make push-example`, then run it on the board | `bash -x`, and an emulated Zynq board with BusyBox init, built like Buildroot's |
 | Linux 04–06 | a real module, `example/example.c`, with its own one-line `Makefile` | `make push-example`, then load it on the board | an emulated ARM board (QEMU) with Linux 6.12 |
 
 - The page says where the example runs, and what is pretended.
