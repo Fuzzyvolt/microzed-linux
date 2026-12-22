@@ -6,6 +6,8 @@
 #   make push-solution   same with xadc_read_solution
 #   make native          build both for the laptop, reading ./fake-iio
 #                        (create it first: sh make-fake-iio.sh)
+#   make example         laptop: build and run the lesson's example (network speeds)
+#   make push-example    build it for the board, then copy it there (/root/ex01/example)
 #   make clean
 #
 # Override on the command line, for example: make push BOARD=10.0.0.135
@@ -45,8 +47,19 @@ native:
 	gcc $(CFLAGS) -DIIO_DIR='"$(CURDIR)/fake-iio"' -o xadc_read_native xadc_read.c
 	gcc $(CFLAGS) -DIIO_DIR='"$(CURDIR)/fake-iio"' -o xadc_read_solution_native solution.c
 
+# The lesson's example. Every Linux has /sys/class/net, so it runs on both.
+example:
+	gcc $(CFLAGS) -o example_native example.c
+	./example_native
+
+push-example:
+	$(CC) $(CFLAGS) -o example example.c
+	ssh root@$(BOARD) mkdir -p /root/ex01
+	scp -O example root@$(BOARD):/root/ex01/
+
 clean:
+	rm -f example example_native
 	rm -f xadc_read xadc_read_solution xadc_read_native xadc_read_solution_native
 	rm -rf fake-iio
 
-.PHONY: all solution push push-solution native clean
+.PHONY: all solution push push-solution native example push-example clean

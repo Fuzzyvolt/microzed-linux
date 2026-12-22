@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pins from a program playground</title>
+<meta name="claude:search" content="An interactive lesson on using GPIO pins from a normal Linux program in C, with libgpiod version 1 and poll: asking the kernel for a line, “Device or resource busy”, sleeping until a button is pressed, timeouts, the queue of events and contact bounce. You step through a complete staircase light line by line, break it on purpose, repair a machine with a watchdog, answer practice questions and get hints for writing blink and button yourself. Dark grey page with blue programs and a coral button.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Mono:wght@500;700&family=Red+Hat+Text:wght@400;600&display=swap">
+<link rel="stylesheet" href="kit.css">
+<style>.say{min-height:5.6em}</style>
+</head>
+<body>
+<header class="in"><h1>Pins from a program</h1><p>Goes with Linux exercise 02</p></header>
+<nav class="in" id="nav" aria-label="Parts of the lesson"></nav>
+<main class="in" id="main"></main>
+<script src="kit.js"></script>
+<script>
+{
+const { cells, lanes, term, prog, vars: table, btn, row, slider, rnd } = Kit;
+const pick = (id, list, now) => row(...list.map(([v, t]) => btn(id, t, '', { v, pressed: v === now })));
+const wide = (...h) => `<div style="width:100%;align-self:start;display:grid;gap:10px">${h.join('')}</div>`;
+
+/* ---------- see it: one owner ---------- */
+const seeOwner = {
+  id: 'owner', name: 'One owner',
+  init: () => ({ drv: 1, app: 0, msg: 0 }),
+  view(s) {
+    const who = s.drv ? 'the driver' : s.app ? 'your program' : 'nobody';
+    const say = s.msg === 1 ? 'The kernel says no, because the driver has the pin already. That protects you: two owners would fight over the LED.'
+      : s.app ? 'The kernel gives the pin to your program. Nobody else can have it, until the program ends or gives it back.'
+      : s.drv ? 'On your MicroZed, a driver takes the LED when Linux starts. Now start a program that wants it too.' : 'The driver is gone, and the pin is free. Try again.';
+    return { pic: wide(table('who has the pin', [['line 47, LED D3', who, true]]), term(s.msg === 1 ? ['# ./blink', 'Device or resource busy'] : s.app ? ['# ./blink', 'Blinking'] : s.drv ? ['# '] : ['# /etc/init.d/S30myled stop'], { top: true, h: 74 })),
+      say, line: 'gpiod_line_request_output(…)',
+      ctl: row(btn('run', 'Start the program', 'go', { off: s.app }), s.app ? btn('end', 'End the program') : btn('stop', 'Stop the driver', '', { off: !s.drv })),
+      low: `<section><h2>Ask the kernel</h2><p>On a microcontroller you write to a register, and the pin changes. Under Linux, a program <b>asks</b> for a pin. The kernel calls a pin a <b>line</b>, and a group of them a <b>chip</b>. On your board all of them are in gpiochip0.</p><p><b>libgpiod</b> is the library for this. Your board has version 1. Version 2 has other function names, so watch out when you look something up.</p></section>
+<section><h2>Who has it?</h2><p><code>gpioinfo gpiochip0</code> lists every line and its owner. The name you see there is the one your program gave when it asked.</p></section>` };
+  },
+  on: { run(s) { s.msg = s.drv ? 1 : 0; s.app = s.drv ? 0 : 1; }, stop(s) { s.drv = 0; s.msg = 0; }, end(s) { s.app = 0; } }
+};
+
+/* ---------- see it: ask or sleep ---------- */
+const seeSleep = {
+  id: 'sleep', name: 'Sleep',
+  init: () => ({ how: 'ask', at: 6 }),
+  view(s) {
+    const ask = s.how === 'ask', t = s.at;
+    return { pic: lanes({ to: 10, h: 40, rows: [
+        { name: 'button', kind: 'write', run: [[t, t + .5]] },
+        { name: 'program', kind: 'read', run: ask ? [[0, 10]] : [[t, t + .5]], blocked: ask ? [] : [[0, t, t > 3 ? 'sleeps' : ''], [t + .5, 10, t < 6 ? 'sleeps' : '']] }], ticks: [[0, '0'], [5, '5'], [10, '10 s']] })
+        + table('in 10 seconds', [['the CPU works', ask ? '10 s' : 'almost 0 s', ask], ['left for others', ask ? 'nothing' : 'almost all']]),
+      say: ask ? 'The program asks “pressed now?” again and again, thousands of times a second. It works, but the CPU has no time for anything else.' : `The program tells the kernel “wake me when something happens”, and sleeps. The press at ${t} s wakes it.`,
+      line: ask ? 'while (!pressed()) { }' : 'poll(&p, 1, -1);',
+      ctl: pick('how', [['ask', 'Ask all the time'], ['poll', 'Sleep with poll']], s.how) + slider('at', 1, 9), sliders: { at: { value: t, label: `The button is pressed at ${t} s` } },
+      low: `<section><h2>Three numbers for poll</h2><ul><li><b>What</b> to wait for: p holds a number that stands for the button. Linux calls it a file descriptor.</li><li><b>How many</b> things to wait for: 1 here. It can also be a button and the network at the same time.</li><li><b>How long:</b> in milliseconds. −1 means: as long as it takes.</li></ul></section>
+<section><h2>And three answers</h2><ul><li><b>1:</b> something happened. Go and get it.</li><li><b>0:</b> the time is over, and nothing happened.</li><li><b>−1:</b> it didn’t work.</li></ul></section>` };
+  },
+  on: { how(s, v) { s.how = v; }, at(s, v) { s.at = v; } }
+};
+
+/* ---------- see it: the queue ---------- */
+const FULL = 16;   /* libgpiod v1: the kernel keeps 16 events per line, and drops new ones. Measured on Linux 6.8. */
+const up = i => i % 2 ? '↓' : '↑';
+const seeQueue = {
+  id: 'queue', name: 'Queue',
+  init: () => ({ n: 0, q: [], last: '' }),
+  edge(s) { if (s.q.length < FULL) s.q.push(up(s.n)); else s.lost = (s.lost || 0) + 1; s.n++; },
+  view(s) {
+    const pin = s.n % 2, end = s.q[s.q.length - 1], f = i => Array.from({ length: 8 }, (_, j) => s.q[i + j] || '');
+    const wrong = !!s.lost && end === '↓' && pin;
+    return { pic: wide(cells({ cells: f(0), hit: s.q.length ? { 0: 'read' } : {} }), cells({ cells: f(8), from: 8 }), table('the button', [['really', pin ? 'pressed' : 'let go', wrong], ['you have read', s.last || '–']])),
+      say: wrong ? 'The queue was full, so the new press is lost. The last event in it says ↓, let go. But somebody is pressing the button.'
+        : s.lost ? `The queue is full: ${s.lost} ${s.lost === 1 ? 'event is' : 'events are'} lost. The kernel keeps the 16 oldest ones.`
+        : s.q.length === FULL ? 'Sixteen events. Now it’s full. Press once more.'
+        : s.q.length ? `${s.q.length} ${s.q.length === 1 ? 'event is' : 'events are'} waiting. ↑ is pressed, ↓ is let go. Each one also holds its time, so nothing is lost while you’re busy.`
+        : s.last ? 'All read. poll sleeps again.' : 'Your program is busy with something else. Press the button in the meantime.',
+      line: 'gpiod_line_event_read(…)',
+      ctl: row(btn('press', pin ? 'Let go' : 'Press', 'go'), btn('seven', '7 times fast'), btn('get', 'Read one', '', { off: !s.q.length })),
+      low: `<section><h2>Events wait for you</h2><p>The kernel notes each change of the pin, with the time, and keeps it until you read it. The oldest one comes first. Each read takes one out.</p><p>Is your program busy for a long time? Then old presses come later. And when 16 are waiting, new ones are lost. After a long break, ask for the pin itself with <code>gpiod_line_<wbr>get_value</code>.</p></section>` };
+  },
+  on: { press(s) { seeQueue.edge(s); }, seven(s) { for (let i = 0; i < 14; i++) seeQueue.edge(s); }, get(s) { s.last = s.q.shift() === '↑' ? 'pressed' : 'let go'; s.lost = 0; } }
+};
+
+/* ---------- the whole example, line by line ---------- */
+/* Exactly example.c in linux/02-gpio-libgpiod. Change both together. */
+const SRC = String.raw`#include <gpiod.h>
+#include <poll.h>
+#include <stdio.h>
+
+#define LED 47
+#define BUTTON 51
+#define DOWN \
+GPIOD_LINE_EVENT_RISING_EDGE
+#define request_edges \
+gpiod_line_request_both_edges_events
+
+static struct gpiod_line *led;
+
+static void light(int on)
+{
+    gpiod_line_set_value(led, on);
+    puts(on ? "on" : "off");
+}
+
+int main(void)
+{
+    struct gpiod_chip *chip;
+    struct gpiod_line *button;
+    struct gpiod_line_event ev;
+    struct pollfd p;
+    int wait = -1;
+
+    chip = gpiod_chip_open_by_name(
+        "gpiochip0");
+    if (chip == NULL)
+        return 1;
+    led = gpiod_chip_get_line(
+        chip, LED);
+    button = gpiod_chip_get_line(
+        chip, BUTTON);
+    if (led == NULL)
+        return 1;
+    if (button == NULL)
+        return 1;
+
+    if (gpiod_line_request_output(
+            led, "stairs", 0) < 0 ||
+        request_edges(
+            button, "stairs") < 0) {
+        perror("stairs");
+        return 1;
+    }
+    p.fd = gpiod_line_event_get_fd(
+        button);
+    p.events = POLLIN;
+
+    for (;;) {
+        int n = poll(&p, 1, wait);
+        if (n < 0)
+            return 1;
+        if (n == 0) {
+            light(0);
+            wait = -1;
+            continue;
+        }
+        gpiod_line_event_read(
+            button, &ev);
+        if (ev.event_type == DOWN) {
+            light(1);
+            wait = -1;
+        } else {
+            wait = 3000;
+        }
+    }
+}`.split('\n');
+const at = (text, from = 0) => SRC.findIndex((l, i) => i >= from && l.includes(text));
+const MEANS = {
+  '#include <gpiod.h>': 'The library for pins, libgpiod.',
+  '#include <poll.h>': 'For poll, which waits.',
+  '#include <stdio.h>': 'For puts and perror, which print.',
+  '#define LED 47': 'LED D3 is line 47.',
+  '#define BUTTON 51': 'Button PB1 is line 51.',
+  '#define DOWN \\': 'A short name for the next line. The \\ means: this goes on in the next line.',
+  'GPIOD_LINE_EVENT_RISING_EDGE': 'The pin went from 0 to 1. On your board that means: pressed.',
+  '#define request_edges \\': 'Another short name, for a very long function name.',
+  'gpiod_line_request_both_edges_events': 'Asks for the pin as an input. Both edges: we want to know about pressing and letting go.',
+  'static struct gpiod_line *led;': 'Stands for the LED’s pin. It’s outside of main, so that light can use it too.',
+  'static void light(int on)': 'Switches the light, and prints what it did.',
+  'gpiod_line_set_value(led, on);': 'Sets the pin to 1 or 0.',
+  'puts(on ? "on" : "off");': 'Prints “on” if on isn’t 0, otherwise “off”.',
+  'int main(void)': 'The program starts here.',
+  'struct gpiod_chip *chip;': 'Stands for the whole group of pins.',
+  'struct gpiod_line *button;': 'Stands for the button’s pin.',
+  'struct gpiod_line_event ev;': 'Room for one event: what happened, and when.',
+  'struct pollfd p;': 'Tells poll what to wait for.',
+  'int wait = -1;': 'How long poll may sleep. −1 is: until something happens.',
+  'chip = gpiod_chip_open_by_name(': 'Opens the group of pins.',
+  '"gpiochip0");': 'Its name. The file for it is /dev/gpiochip0.',
+  'if (chip == NULL)': 'No such chip, or not allowed.',
+  'return 1;': 'End the program. Anything but 0 means: something went wrong.',
+  'led = gpiod_chip_get_line(': 'Picks one pin of the chip. It isn’t ours yet.',
+  'chip, LED);': 'Number 47 of this chip.',
+  'button = gpiod_chip_get_line(': 'The same for the button.',
+  'chip, BUTTON);': 'Number 51.',
+  'if (led == NULL)': 'There’s no pin with this number.',
+  'if (button == NULL)': 'The same check for the button.',
+  'if (gpiod_line_request_output(': 'Now ask for the LED, as an output. This fails if somebody else has it.',
+  'led, "stairs", 0) < 0 ||': '"stairs" is the name that gpioinfo will show. 0: the LED starts dark. || means “or”.',
+  'request_edges(': 'Ask for the button, and for its events.',
+  'button, "stairs") < 0) {': 'Below 0 means that it didn’t work.',
+  'perror("stairs");': 'Prints the reason in words, such as “stairs: Device or resource busy”.',
+  'p.fd = gpiod_line_event_get_fd(': 'The file descriptor: a number that stands for the button’s events.',
+  'button);': 'Of this pin.',
+  'p.events = POLLIN;': 'POLLIN: wake me when there’s something to read.',
+  'for (;;) {': 'Forever.',
+  'int n = poll(&p, 1, wait);': 'Sleep, until the button does something or the time is over. n says which one it was.',
+  'if (n < 0)': 'poll itself didn’t work.',
+  'if (n == 0) {': 'Nobody touched the button, and the time is over.',
+  'light(0);': 'Light off.',
+  'wait = -1;': 'From now on, sleep until something happens.',
+  'continue;': 'Go back to the start of the loop. There’s no event to read.',
+  'gpiod_line_event_read(': 'Takes the oldest event out of the queue.',
+  'button, &ev);': 'From the button, into ev.',
+  'if (ev.event_type == DOWN) {': 'Was it pressed, or let go?',
+  'light(1);': 'Light on.',
+  '} else {': 'Let go.',
+  'wait = 3000;': 'Now poll sleeps for 3 seconds at most. If nothing happens until then, it returns 0.'
+};
+const means = i => MEANS[SRC[i].trim()] || '';
+const STEPS = (() => {
+  const out = [], v = { n: '–', wait: '–', ev: '–', pb: 'let go', led: 'off', t: '0 s' }, log = ['# ./example'];
+  const M = at('int main'), m = t => at(t, M), L = m('for (;;)'), w = (t, from) => at(t, from);
+  const rec = (ln, say, chg = [], o = {}) => out.push({ ln, say, main: ln >= L && SRC[ln].includes('poll('), chg, v: { ...v }, log: [...log], ...o });
+  v.wait = -1; rec(m('int wait'), 'Nothing to time yet.', ['wait']);
+  rec(m('chip = gpiod'), 'Open the group of pins.'); rec(m('chip == NULL'), 'It worked.');
+  rec(m('led = gpiod'), 'Pick the LED’s pin.'); rec(m('button = gpiod'), 'And the button’s.');
+  rec(m('led == NULL'), 'Both exist.'); rec(m('button == NULL'), 'Go on.');
+  rec(m('request_output'), 'Ask the kernel for the LED. It’s free, so now it’s ours.'); rec(m('request_edges('), 'Then ask for the button.');
+  rec(m('p.fd'), 'Get the number that stands for the button.'); rec(m('p.events'), 'We want to hear when there’s something to read.');
+  const wake = (t, n, pb, say) => { v.t = t; v.n = n; v.pb = pb; rec(m('int n = poll'), say, ['n']); rec(m('n < 0'), 'No error.'); rec(m('n == 0'), n ? 'An event came, so skip this.' : 'The time is over, and nobody pressed.'); };
+  const light = on => { rec(m(`light(${on})`), `Call light with ${on}.`); v.led = on ? 'on' : 'off'; rec(at('set_value'), on ? 'The LED goes on.' : 'The LED goes off.', ['led']); log.push(on ? 'on' : 'off'); rec(at('puts('), 'And say so.'); };
+  const read = down => { v.ev = down ? 'pressed' : 'let go'; rec(m('event_read('), 'Take the event out of the queue.', ['ev']); rec(m('ev.event_type'), down ? 'It’s a press.' : 'It’s not a press, so go to else.'); };
+  wake('5 s', 1, 'pressed', 'The program sleeps for 5 seconds. Then someone presses the button, and poll returns 1.'); read(true); light(1); v.wait = -1; rec(w('wait = -1;', m('light(1)')), 'As long as the button is held, there’s nothing to time.');
+  wake('7 s', 1, 'let go', 'Two seconds later the button is let go. That’s an event too.'); read(false); v.wait = 3000; rec(m('wait = 3000'), 'The light stays on. But from now on, poll waits for 3 seconds at most.', ['wait']);
+  wake('9 s', 1, 'pressed', 'Someone presses again, after only 2 seconds. poll returns early, with 1.'); read(true); light(1); v.wait = -1; rec(w('wait = -1;', m('light(1)')), 'The 3 seconds are cancelled. The light doesn’t go off in between.', ['wait']);
+  wake('10 s', 1, 'let go', 'Let go again.'); read(false); v.wait = 3000; rec(m('wait = 3000'), 'The 3 seconds start from here.', ['wait']);
+  wake('13 s', 0, 'let go', 'This time nothing happens for 3 seconds. poll returns 0.'); light(0); v.wait = -1; rec(w('wait = -1;', m('light(0)')), 'Nothing to time any more.', ['wait']); rec(m('continue;'), 'There’s no event, so don’t read one. Back to poll, and sleep.');
+  return out;
+})();
+const codePic = (p, start) => {
+  const v = start ? { n: '–', wait: '–', ev: '–', pb: 'let go', led: 'off', t: '0 s' } : p.v, c = start ? [] : p.chg;
+  return wide(`<div class="split">${table('in the program', [['n', v.n, c.includes('n')], ['wait', v.wait, c.includes('wait')], ['ev', v.ev, c.includes('ev')]])}${table('on the board', [['time', v.t], ['button', v.pb], ['LED', v.led, c.includes('led')]])}</div>`, term(start ? ['# '] : p.log, { h: 104 }));
+};
+
+/* ---------- break it ---------- */
+const notRead = {
+  id: 'not-read', name: 'Not read',
+  init: () => ({ read: 0 }),
+  view: s => ({
+    pic: lanes({ to: 10, h: 40, rows: [{ name: 'button', kind: 'write', run: [[3, 3.4]] }, { name: 'program', kind: 'read', run: s.read ? [[3, 3.4]] : [[3, 10]], blocked: s.read ? [[0, 3, 'sleeps'], [3.4, 10, 'sleeps']] : [[0, 3, 'sleeps']] }], ticks: [[0, '0'], [5, '5'], [10, '10 s']] })
+      + table('after the press', [['events waiting', s.read ? 0 : 1, !s.read], ['poll returns', s.read ? 'on the next one' : 'at once, always', !s.read]]),
+    say: s.read ? 'The event is taken out, the queue is empty, and poll sleeps until the next one.' : 'One press, and the program never sleeps again. The event is still in the queue, so poll says each time: there’s something to read.',
+    line: s.read ? 'gpiod_line_event_read(…)' : '// gpiod_line_event_read(…)',
+    ctl: pick('read', [[0, 'Forget to read'], [1, 'Read it']], s.read),
+    low: '<section><h2>What you’d notice</h2><p>It starts well. After the first press, <code>top</code> shows your program with nearly all the time of one CPU core, and everything else gets slow. On the emulated board, poll returned 20,000 times in under two seconds.</p><p>poll only tells you that something is there. It takes nothing away. That’s your job.</p></section>' }),
+  on: { read(s, v) { s.read = v; } }
+};
+/* Times in ms: [when, 1 = pressed]. The first press bounces when it closes and when it opens. The second one is clean. */
+const EDGES = [[10, 1], [12, 0], [14, 1], [15, 0], [17, 1], [60, 0], [61, 1], [62, 0], [100, 1], [140, 0]];
+const counted = d => EDGES.filter(([t, on], i) => on && (!i || t - EDGES[i - 1][0] >= d)).map(e => e[0]);
+const bounce = {
+  id: 'bounce', name: 'Bounce',
+  init: () => ({ d: 0 }),
+  view(s) {
+    const c = counted(s.d), highs = EDGES.filter(e => e[1]).map(([t]) => [t, EDGES.find(e => e[0] > t)[0]]);
+    return { pic: lanes({ to: 160, h: 40, rows: [{ name: 'pin', kind: 'write', run: highs }, { name: 'counted', kind: 'read', run: c.map(t => [t, t + 2]) }], ticks: [[0, '0'], [80, '80'], [160, '160 ms']] }) + table('the counter', [['real presses', 2], ['counted', c.length, c.length !== 2]]),
+      say: c.length > 2 ? `Someone pressed twice, and the program counted ${c.length}. The metal in the button jumps for a moment, and each jump looks like a press.` : c.length < 2 ? 'Now it’s too much. The second press came only 38 ms after the last change, and it’s ignored.' : `A press only counts if the pin was quiet for ${s.d} ms before. Two presses, two counted.`,
+      line: s.d ? `if (quiet >= ${s.d}) count++;` : 'if (pressed) count++;',
+      ctl: slider('d', 0, 50), sliders: { d: { value: s.d, label: s.d ? `The pin must be quiet for ${s.d} ms` : 'Count every press' } },
+      low: `<section><h2>Use the time in the event</h2><p>Compare the time of this event with the time of the one before: <code>ev.ts</code>. The kernel noted it when the pin changed. Your own clock would show when you <b>read</b> it, and that can be much later.</p><p>20 ms is a usual value. Buttons differ, so measure yours.</p></section>
+<section><h2>Why the staircase doesn’t care</h2><p>Switching the light on three times is the same as once. A counter isn’t so lucky, and neither is a button that switches between on and off.</p></section>` };
+  },
+  on: { d(s, v) { s.d = v; } }
+};
+
+/* ---------- at work: a machine with a watchdog ---------- */
+const DOG = 5;
+const work = {
+  id: 'at-work', name: 'At work',
+  init: () => ({ wait: -1, at: 9 }),
+  view(s) {
+    const w = s.wait > 0 ? s.wait / 1000 : s.wait, b = s.at, feeds = [0];
+    /* The program feeds the watchdog each time poll returns. */
+    if (w > 0) for (let t = 0; t < 12;) { t = t < b && b < t + w ? b : t + w; if (t < 12) feeds.push(t); } else if (w < 0) feeds.push(b);
+    let dead = 0; if (w) for (let i = 0; i < feeds.length && !dead; i++) if ((feeds[i + 1] ?? 12) - feeds[i] > DOG) dead = feeds[i] + DOG;
+    const ok = !dead && w > 0, end = dead || 12, awake = feeds.filter(t => t < end);
+    return { pic: lanes({ to: 12, h: 40, rows: [{ name: 'button', kind: 'write', run: [[b, b + .3]] }, { name: 'program', kind: 'read', run: w ? awake.map(t => [t, Math.min(end, t + .3)]) : [[0, 12]], broken: dead ? [[dead, 12, dead < 8 ? 'RESET' : '']] : [] }], ticks: [[0, '0'], [6, '6'], [12, '12 s']] })
+        + table('a filling machine', [['watchdog allows', DOG + ' s'], ['the machine', dead ? `resets at ${dead} s` : 'runs', !!dead], ['the CPU', w ? 'mostly sleeps' : 'never sleeps', !w]]),
+      say: !w ? 'It feeds the watchdog all the time, and it never sleeps. So one CPU core is always busy, and the machine gets warm.'
+        : dead ? `Nobody pressed for ${DOG} seconds, so nobody fed the watchdog. It thinks that the program hangs, and resets the machine.` : 'It wakes up each second, feeds the watchdog, and sleeps again. A press wakes it at once.',
+      line: `n = poll(&p, 1, ${s.wait});`,
+      ctl: '<span class="lab">How long poll may sleep, in ms</span>' + row(...[[-1, '−1'], [0, '0'], [1000, '1000'], [8000, '8000']].map(([v, t]) => btn('wait', t, '', { v, pressed: v === s.wait }))) + slider('at', 1, 11),
+      sliders: { at: { value: b, label: `The button is pressed at ${b} s` } },
+      low: `<section><h2>Find the right value</h2><p>A filling machine waits for its start button. A <b>watchdog</b> is a clock that resets the machine if the program doesn’t report for 5 seconds. This program reports each time poll returns.</p><details><summary>Check your answer</summary><p><b>1000.</b> With −1 and 8000, it only works if somebody happens to press in time. With 0, the program never sleeps.</p></details></section>
+<section><h2>Why it’s hard to find</h2><p>With 8000, it runs well on your desk, because you keep pressing the button. In the factory, it resets in every break.</p></section>` };
+  },
+  on: { wait(s, v) { s.wait = v; }, at(s, v) { s.at = v; } }
+};
+
+/* ---------- your turn ---------- */
+const quiz = Kit.quiz({
+  ask() {
+    const kind = rnd(5);
+    if (kind === 0) {
+      const wait = [-1, 0, 1000, 3000][rnd(4)], b = [0, 2, 5][rnd(3)], ans = b && (wait < 0 || b * 1000 < wait) ? 1 : wait < 0 ? 'never' : 0;
+      return { kind, wait, b, ans, choices: [[1, '1'], [0, '0'], ['never', 'It keeps sleeping']], text: `No event is waiting. ${b ? `The button is pressed in ${b} seconds.` : 'Nobody touches the button.'} What does poll return?` };
+    }
+    if (kind === 1) {
+      const own = rnd(3), want = [47, 51][rnd(2)], busy = own === 0 || own === 1 && want === 51;
+      return { kind, own, want, ans: busy ? 'no' : 'yes', choices: [['yes', 'Yes'], ['no', 'No, it’s busy']], text: `Your program asks for line ${want}. Does it get it?` };
+    }
+    if (kind === 2) { const k = [1, 2, 3, 5, 8, 9, 12][rnd(7)], n = Math.min(FULL, 2 * k); return { kind, k, ans: n, choices: [...new Set([k, n, 2 * k, FULL])].sort((x, y) => x - y).map(v => [v, String(v)]), text: `Your program is busy, and someone presses the button ${k === 1 ? 'once' : k + ' times'}. How many events wait afterwards?` }; }
+    if (kind === 3) { const a = 2 + rnd(3), b = a + 1 + rnd(4), again = rnd(2), t = b + 1; return { kind, a, b, again, t, ans: (again ? t < b + 3 : t < a + 3) ? 'on' : 'off', choices: [['on', 'On'], ['off', 'Off']], text: `The staircase light, 3 seconds. Is it on at ${t} s?` }; }
+    const n = 3 + rnd(2), times = [100]; while (times.length < n) times.push(times[times.length - 1] + [3, 8, 60, 90][rnd(4)]);
+    const ans = times.filter((t, i) => !i || t - times[i - 1] >= 20).length;
+    return { kind, times, ans, choices: [1, 2, 3, 4].slice(0, n).map(v => [v, String(v)]), text: 'A press only counts if the pin was quiet for 20 ms before. How many presses count?' };
+  },
+  pic(q, z) {
+    if (q.kind === 0) return prog([`n = poll(&p, 1, ${q.wait});`]);
+    if (q.kind === 1) return table('who has the pin', [['line 47', ['the driver', 'nobody', 'nobody'][q.own], z.done && q.want === 47], ['line 51', ['the driver', 'another program', 'nobody'][q.own], z.done && q.want === 51]]);
+    if (q.kind === 2) return prog(['sleep(60);   /* busy */', 'n = poll(&p, 1, 0);']);
+    if (q.kind === 3) return table('the button', [[`${q.a - 1} s`, 'pressed'], [`${q.a} s`, 'let go'], ...(q.again ? [[`${q.b} s`, 'pressed and let go']] : [])]);
+    return table('the pin goes to 1 at', q.times.map((t, i) => [`${t} ms`, z.done ? !i || t - q.times[i - 1] >= 20 ? 'counts' : 'too soon' : '']));
+  },
+  why(q) {
+    if (q.kind === 0) return q.ans === 1 ? 'the press comes before the time is over. poll doesn’t wait any longer.' : q.ans === 'never' ? '−1 means no time limit, and nothing happens.' : q.wait === 0 ? '0 means: don’t wait at all.' : 'the time is over, and nothing has happened until then.';
+    if (q.kind === 1) return q.ans === 'yes' ? q.own === 1 ? 'the other program only has line 51.' : 'nobody has it.' : `${q.own ? 'another program' : 'the driver'} has it. One owner for each line.`;
+    if (q.kind === 2) return 2 * q.k > FULL ? `${2 * q.k} would be right, but the queue only holds 16. The rest is lost.` : 'each press gives two events: pressed and let go.';
+    if (q.kind === 3) return q.again ? `it was let go at ${q.b} s, so it’s on until ${q.b + 3} s.` : `it was let go at ${q.a} s, so it goes off at ${q.a + 3} s.`;
+    return 'only the ones with at least 20 ms since the last change count. The rest is bounce.';
+  },
+  ready: '<p>Then go to “Write it”, above.</p>'
+});
+const TASKS = [
+  { name: 'blink: ask', sig: '/* blink.c */\nint main(int argc,\n         char *argv[])', what: 'Open the chip, pick the line, and ask for it as an output. If it’s busy, say what to do about it.', pic: table('what can go wrong', [['no such chip', 'NULL'], ['no such line', 'NULL'], ['somebody has it', 'below 0']]),
+    nudge: 'Three calls, and each one can fail. What’s still open when the third one fails?', steps: ['gpiod_chip_open_by_name(chip_name). On NULL: perror, and return 1.', 'gpiod_chip_get_line(chip, led_line_number). On NULL: the same, but close the chip first.', 'gpiod_line_request_output(led, CONSUMER, 0). Below 0: if errno is EBUSY, print the hint about S30myled. Close the chip, and return 1.'] },
+  { name: 'blink: loop', sig: 'for (i = 0; i < BLINK_COUNT; i++)', what: 'Blink ten times: 250 ms on, 250 ms off. Then give everything back.', pic: lanes({ to: 1000, h: 40, rows: [{ name: 'LED', kind: 'read', run: [[0, 250], [500, 750]] }], ticks: [[0, '0'], [500, '500'], [1000, '1000 ms']] }),
+    nudge: 'How long is one round? And how often do you have to wait in it?', steps: ['Set the line to 1, then usleep(HALF_PERIOD_US).', 'Set it to 0, and sleep again.', 'After the loop: gpiod_line_release(led), then gpiod_chip_close(chip). Delete the TODO line that prints.'] },
+  { name: 'print_event', sig: 'static void print_event(\n    const struct gpiod_line_event\n        *event)', what: 'Print one event: the time, and whether the button was pressed or let go.', pic: term(['28.180337552  rising  (pressed)', '28.290564562  falling (released)'], { top: true, h: 60 }),
+    nudge: 'event is a pointer. And how do you print 5 nanoseconds so that it doesn’t look like half a second?', steps: ['Compare event->event_type with GPIOD_LINE_EVENT_RISING_EDGE.', 'The time has two parts: event->ts.tv_sec and event->ts.tv_nsec. Both are long.', 'Print them with "%ld.%09ld". 09 fills up with zeros: 5 becomes 000000005.'] },
+  { name: 'button: wait', sig: '/* button.c */\nint main(int argc,\n         char *argv[])', what: 'Wait for the button until it was pressed 5 times. Every 10 s without an event, print a line.', pic: table('poll returns', [['1', 'read, print, count'], ['0', 'still waiting'], ['-1, EINTR', 'poll again'], ['-1, other', 'stop']]),
+    nudge: 'It’s the example’s loop with an end. Which edges do you count, and which ones do you only print?', steps: ['Open the chip and pick the line, as in blink. Ask with gpiod_line_request_both_edges_events.', 'Get the number with gpiod_line_event_get_fd. Put it into poll_entry.fd, and POLLIN into poll_entry.events.', 'while (presses < PRESSES_TO_EXIT): call poll with POLL_TIMEOUT_MS.', 'Below 0: if errno is EINTR, a signal woke it, so continue. Otherwise print the error and break. 0: print that you’re still waiting.', '1: read the event, call print_event, and add 1 to presses on a rising edge.', 'At the end, release the line and close the chip.'] }
+];
+const write = Kit.write({
+  tasks: TASKS,
+  run: [['On the laptop', ['cd ~/microzed-linux/practice/linux', 'cd 02-gpio-libgpiod', 'make push']], ['On the board', ['/etc/init.d/S30myled stop', '/root/ex02/blink', '/root/ex02/button']], ['When you’re done, on the board', ['/etc/init.d/S30myled start']]],
+  intro: 'Two small programs: first <code>blink.c</code>, then <code>button.c</code>. Your own driver has the LED and the button, so stop it first.',
+  after: 'LED D3 should blink ten times. For the button, press PB1 five times. If it bounces, fewer are enough. When both work, <code>diff -u blink.c blink_solution.c</code> compares your code with the model.',
+  low: '<section><h2>What’s different from the example</h2><ul><li>The programs <b>end</b>. So give the lines back, and close the chip.</li><li>You say <b>why</b> it didn’t work, with errno.</li><li>You also handle EINTR: poll was woken by a signal, and that’s no error.</li></ul></section>'
+});
+
+Kit.lesson({
+short: {
+  is: 'A Linux program asks the kernel for a pin, with libgpiod. Then it can switch it, or sleep until it changes, with poll.',
+  problem: ['You want a button to switch a light, without writing a driver. On a microcontroller you’d read the pin again and again in the main loop.', 'Under Linux, other programs need the CPU too. So your program sleeps, and the kernel wakes it when the button is pressed. And because many programs run at once, the kernel makes sure that each pin has only one owner.'],
+  where: ['LED D3 and button PB1 on your MicroZed', 'Relays, buttons and door contacts on a Raspberry Pi', 'poll itself: every program that waits for the network or a serial port'],
+  first: [['sysfs', 'a program that uses the hardware'], ['gpio-tick', 'what a GPIO pin is'], 'How to copy a program to the board and run it.'],
+  then: ['Switch an LED from a normal C program', 'Wait for a button without using the CPU', 'Choose a time limit for poll']
+},
+recap: {
+  main: 'Ask for the pin. Sleep in poll. Read the event. Again.', file: 'button.c',
+  lines: [['p.fd = gpiod_line_event_get_fd(\n    button);\np.events = POLLIN;', 'What to wait for: something to read from the button.'], ['int n = poll(&p, 1, wait);', 'Sleep. 1: something happened. 0: the time is over. Below 0: an error.'], ['gpiod_line_event_read(\n    button, &ev);', 'Take the event out. Otherwise poll returns at once, forever.']],
+  rules: ['Each pin has <b>one</b> owner. Busy means: somebody else has it.', 'Never ask in a loop. Sleep in poll, with a time limit if there’s other work.', 'One press can look like several. Compare the times of the events.', 'The kernel keeps 16 events. When it’s full, new ones are lost.']
+},
+parts: [
+  { id: 'see-it', name: 'See it', steps: [seeOwner, seeSleep, seeQueue] },
+  Kit.code({ lines: SRC, steps: STEPS, means, pic: codePic, big: 'Next wake-up',
+    intro: 'A light for a staircase. It’s on while you hold the button, and for 3 seconds after you let go. Run it line by line, or tap any line.',
+    low: `<section><h2>Play with it</h2><p>This is <code>example.c</code> in <code>linux/02-gpio-libgpiod</code>. On the laptop:</p><pre class="prog"><span>make push-example</span></pre><p>Then on the board. Stop it with Ctrl+C:</p><pre class="prog"><span>/etc/init.d/S30myled stop</span><span>/root/ex02/example</span></pre></section>
+<section><h2>Try this</h2>
+<details><summary>Start it twice, in two windows. What does the second one say?</summary><p>“stairs: Device or resource busy”. The first one has both pins.</p></details>
+<details><summary>Set wait to 0 where it says 3000. What happens?</summary><p>poll doesn’t wait at all, and returns 0 at once. The light goes off as soon as you let go.</p></details>
+<details><summary>Where’s the clock in this program?</summary><p>There’s none. poll measures the 3 seconds while the program sleeps.</p></details></section>
+<section><h2>Tested on</h2><p>An emulated Zynq board with Linux 6.8 and simulated pins, not a real MicroZed. The filling machine is made up.</p></section>` }),
+  { id: 'break-it', name: 'Break it', steps: [notRead, bounce] },
+  work,
+  { id: 'your-turn', name: 'Your turn', steps: [quiz, write] }
+] });
+}
+</script>
+</body>
+</html>

@@ -50,14 +50,14 @@ const Kit = (() => {
   }
 
   /* The same slots as a straight row. extra: {text, name, broken} is what sits behind the array.
-     hit: {slot: 'write'|'read'} outlines a slot. */
-  function cells({ cells, marks = [], extra, broken = false, hit = {} }) {
+     hit: {slot: 'write'|'read'} outlines a slot. from: the number of the first slot, for a second row. */
+  function cells({ cells, marks = [], extra, broken = false, hit = {}, from = 0 }) {
     const n = cells.length;
     const under = i => marks.filter(m => m.at === i);
     return `<div class="cells" style="grid-template-columns:repeat(${n},minmax(0,1fr))${extra ? ' 6px minmax(0,1.35fr)' : ''}">`
       + cells.map((c, i) => `<div class="${c === '' || c === '?' ? 'off' : broken ? 'broken' : 'on'} ${hit[i] ? 'hit-' + hit[i] : ''}">${esc(c)}</div>`).join('')
       + (extra ? `<i></i><div class="${extra.broken ? 'broken' : extra.text === '' || extra.text === '?' ? 'off' : 'on'}">${esc(extra.text)}</div>` : '')
-      + cells.map((c, i) => `<span ${n > 8 && under(i).length ? `style="color:var(--${under(i)[0].kind});font-weight:700"` : ''}>${i}${n > 8 ? '' : under(i).map(m => `<b style="background:var(--${m.kind})">${m.name}</b>`).join('')}</span>`).join('')
+      + cells.map((c, i) => `<span ${n > 8 && under(i).length ? `style="color:var(--${under(i)[0].kind});font-weight:700"` : ''}>${i + from}${n > 8 ? '' : under(i).map(m => `<b style="background:var(--${m.kind})">${m.name}</b>`).join('')}</span>`).join('')
       + (extra ? `<i></i><span>${esc(extra.name)}</span>` : '') + '</div>';
   }
 
@@ -264,6 +264,8 @@ const Kit = (() => {
     'irq-priority': box(4, 34, 48, 12, 'r') + box(12, 21, 32, 12, 'q') + box(20, 8, 16, 12, 'w'),
     'mutex': line('M18 26V17A10 10 0 0 1 38 17V26', 'li') + box(12, 26, 32, 23, 'i'),
     'task-notify': line('M32 4L20 25H30L24 38', 'lw') + box(8, 42, 40, 9, 'r'),
+    'sysfs': line('M10 8h22l12 12v28H10z', 'li') + box(17, 28, 20, 5, 'q') + box(17, 37, 12, 5, 'w'),
+    'gpio-lines': box(5, 14, 20, 28, 'i') + line('M25 20h20M25 36h20', 'lq') + dot(47, 20, 6, 'w') + dot(47, 36, 6, 'r'),
     'char-driver': line('M13 6H34L43 15V50H13Z', 'li') + line('M20 25H36M20 33H36M20 41H29', 'lq'),
     'device-tree': line('M13 12V44H26M13 28H26', 'lq') + box(6, 5, 15, 11, 'i') + box(28, 22, 21, 11, 'q') + box(28, 39, 21, 11, 'i'),
     'driver-irq': line('M4 40H28', 'lq') + line('M30 8V48', 'lw') + box(34, 32, 19, 15, 'r'),
@@ -384,6 +386,8 @@ const Kit = (() => {
     ['irq-priority', 'Interrupt priorities', 'C kata 17', 'Which interrupt may cut in, and which may call FreeRTOS'],
     ['mutex', 'Mutex', 'FreeRTOS 03', 'Two tasks share something, one at a time'],
     ['task-notify', 'Task notifications', 'FreeRTOS 04', 'Wake one task without a queue'],
+    ['sysfs', 'Hardware as files', 'Linux 01', 'Read a sensor from a normal program'],
+    ['gpio-lines', 'Pins from a program', 'Linux 02', 'Switch an LED, and sleep until a button is pressed'],
     ['char-driver', 'Character driver', 'Linux 04', 'A kernel module you can read like a file'],
     ['device-tree', 'Device tree and drivers', 'Linux 05', 'How a driver finds its hardware'],
     ['driver-irq', 'Interrupts in a driver', 'Linux 06', 'Let a program sleep until something happens']

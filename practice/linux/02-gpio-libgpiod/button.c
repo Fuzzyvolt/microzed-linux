@@ -11,6 +11,7 @@
  *     /etc/init.d/S30myled stop
  *
  * Fill in the TODOs, then compare: diff -u button.c button_solution.c
+ * Stuck? Hints: practice/visual/gpio-lines.html, "Your turn".
  */
 #include <errno.h>
 #include <poll.h>
@@ -42,8 +43,8 @@ static int parse_line_number(const char *text, unsigned int *line)
 
 static void print_event(const struct gpiod_line_event *event)
 {
-	/* TODO: print event->ts (tv_sec, tv_nsec) and whether event_type is
-	 *       GPIOD_LINE_EVENT_RISING_EDGE or GPIOD_LINE_EVENT_FALLING_EDGE. */
+	/* TODO: print the time of the event, and whether it is a rising edge
+	 *       (pressed) or a falling edge (released). README, "Expected output". */
 	(void)event;
 }
 
@@ -66,21 +67,13 @@ int main(int argc, char *argv[])
 
 	/* TODO: open the chip and get the line (same as blink). */
 
-	/* TODO: request the line for events on both edges:
-	 *       gpiod_line_request_both_edges_events(line, CONSUMER).
-	 *       Handle EBUSY like in blink. */
+	/* TODO: ask for events on both edges. Handle a busy line as in blink. */
 
-	/* TODO: get the event file descriptor: gpiod_line_event_get_fd(line). */
+	/* TODO: wait for events until there were PRESSES_TO_EXIT presses.
+	 *       Print each event. Print "still waiting" after POLL_TIMEOUT_MS
+	 *       without one. A signal (EINTR) is not an error: wait again. */
 
-	/* TODO: loop until presses == PRESSES_TO_EXIT:
-	 *   - fill poll_entry (fd, events = POLLIN, revents = 0)
-	 *   - ready = poll(&poll_entry, 1, POLL_TIMEOUT_MS)
-	 *   - ready < 0:  EINTR -> poll again; anything else -> error, stop
-	 *   - ready == 0: timeout, print "still waiting"
-	 *   - ready > 0:  gpiod_line_event_read(line, &event), print_event(),
-	 *                 count a press on a rising edge */
-
-	/* TODO: release the line and close the chip. */
+	/* TODO: give the line back and close the chip. */
 
 	(void)event;
 	(void)poll_entry;

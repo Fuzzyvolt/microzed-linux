@@ -2,7 +2,7 @@
 
 Interactive pages that show an idea before you write it. Open one in a browser, on the laptop or the phone. They need no server.
 
-**Start with `index.html`**, the main page. It lists a warm-up and the 19 lessons in the order of the short path, opens the one where you stopped, and lets you mark an exercise as done. The marks are kept in that browser only.
+**Start with `index.html`**, the main page. It lists a warm-up and the 21 lessons in the order of the short path, opens the one where you stopped, and lets you mark an exercise as done. The marks are kept in that browser only.
 
 | Page | Goes with |
 |---|---|
@@ -24,6 +24,8 @@ Interactive pages that show an idea before you write it. Open one in a browser, 
 | `queue-from-isr.html` | FreeRTOS 02 |
 | `mutex.html` | FreeRTOS 03 |
 | `task-notify.html` | FreeRTOS 04 |
+| `sysfs.html` | Linux 01 |
+| `gpio-lines.html` | Linux 02 |
 | `char-driver.html` | Linux 04 |
 | `device-tree.html` | Linux 05 |
 | `driver-irq.html` | Linux 06 |
@@ -83,7 +85,8 @@ The page has the same six parts. What differs is how `example.c` runs:
 | C katas | plain C | `make example` on the laptop | gdb |
 | FreeRTOS | real tasks on the real kernel | `make EX=01-tasks example` on the laptop | gdb, and the program's log |
 | STM32 | ST's real register names. `example.h` is a pretend chip: plain variables, and a function that plays the hardware | `make example` on the laptop | gdb. Also compile it against ST's headers, so the names and bits are right |
-| Linux | a real module, `example/example.c`, with its own one-line `Makefile` | `make push-example`, then load it on the board | an emulated ARM board (QEMU) with Linux 6.12 |
+| Linux 01, 02 | a normal program | `make push-example`, then run it on the board | gdb, and an emulated Zynq board (QEMU) with Linux 6.8 and simulated pins |
+| Linux 04–06 | a real module, `example/example.c`, with its own one-line `Makefile` | `make push-example`, then load it on the board | an emulated ARM board (QEMU) with Linux 6.12 |
 
 - The page says where the example runs, and what is pretended.
 - Shorten long lines by breaking them, not by shortening the kernel's or ST's names.
@@ -131,6 +134,7 @@ A new lesson also goes in the list `lessons` in `kit.js`, in the order of the sh
 - `tap(s, n)` is called when someone taps a slot or a bit in the picture.
 - `tick(s)` runs again and again while `s.run` is true, and returns the delay in ms.
 - Don't call a field of your state `run`, unless it's the play flag that goes with `tick`: the kit sets it to false when you change tabs.
+- In `Kit.quiz`, an answer that looks like a number must be a number: `ans: 1`, not `ans: '1'`. The buttons give back numbers.
 - In `Kit.quiz`, don't use `start` as the name of a field in a question. It means "tap the bits, then Check".
 - `Kit.write` has `name`, `label`, `intro`, `first` and `after` to change its texts. Outside `c-katas/`, use `run` instead of `folder`: `[['On the laptop', ['cd ~/microzed-linux/practice/stm32/01-blinky', 'make flash']]]`.
 - `Kit.code` has `big` for the text of its second button ("Whole call"), for programs where another stop makes more sense, such as the next task switch.

@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hardware as files playground</title>
+<meta name="claude:search" content="An interactive lesson on reading hardware from a normal Linux program in C, through the text files in /sys (sysfs) and IIO: what happens when you read one, raw, offset and scale, finding a sensor by its name, fopen, fgets, strtod and readdir. You step through one read, run a complete C program line by line, break it on purpose, repair a fridge alarm, answer practice questions and get hints for reading the Zynq chip's temperature yourself. Dark grey page with blue programs and a white kernel.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Mono:wght@500;700&family=Red+Hat+Text:wght@400;600&display=swap">
+<link rel="stylesheet" href="kit.css">
+<style>
+.say{min-height:5.6em}
+/* the program above, the driver below, and what goes between them (as in char-driver.html) */
+.world{width:100%;align-self:start}
+.world .bar{height:28px;border-radius:6px;padding:0 10px;margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;font-weight:600;font-size:14px;white-space:nowrap}
+.bar.u{background:var(--read);color:var(--onmark)}.bar.k{background:var(--ink);color:var(--bg)}
+.world .cells{margin-bottom:2px}.world .cells div{height:38px;font-size:18px}
+.world .trip{height:32px;display:grid;place-items:center;font:700 14px "Red Hat Mono",monospace;white-space:pre}
+</style>
+</head>
+<body>
+<header class="in"><h1>Hardware as files</h1><p>Goes with Linux exercise 01</p></header>
+<nav class="in" id="nav" aria-label="Parts of the lesson"></nav>
+<main class="in" id="main"></main>
+<script src="kit.js"></script>
+<script>
+{
+const { cells, lanes, term, prog, vars: table, btn, row, slider, rnd, esc } = Kit;
+const world = html => `<div class="world">${html}</div>`;
+const user = (name, right = 'program') => `<div class="bar u"><span>${esc(name)}</span><span>${esc(right)}</span></div>`;
+const driver = (name, right = 'kernel') => `<div class="bar k"><span>${esc(name)}</span><span>${esc(right)}</span></div>`;
+const trip = t => `<div class="trip">${esc(t) || ' '}</div>`;
+const slots = (t, n) => Array.from({ length: n }, (_, i) => i < t.length ? t[i] === '\n' ? '↵' : t[i] === '\0' ? '\\0' : t[i] : '');
+const all = (n, kind) => Object.fromEntries([...Array(n).keys()].map(i => [i, kind]));
+const pick = (id, list, now) => row(...list.map(([v, t]) => btn(id, t, '', { v, pressed: v === now })));
+const deg = m => (m / 1000).toFixed(1) + ' °C';
+
+/* ---------- see it: one read ---------- */
+const RAWS = [480, 483, 479, 488, 492];
+const seeAsk = {
+  id: 'ask', name: 'Ask',
+  init: () => ({ at: 0, n: 0 }),
+  view(s) {
+    const raw = RAWS[s.n % RAWS.length], t = raw + '\n', a = s.at;
+    const say = [`A greenhouse has a temperature sensor. ${s.n ? 'We ask once more.' : 'in_temp_raw looks like a file, but there’s no data stored in it.'}`,
+      'cat opens it and reads. Linux knows that a driver is behind this name, and calls it.',
+      `Only now the driver asks the sensor, over the wires. The sensor says ${raw}.`,
+      `The driver writes the number as text: ${raw === 480 ? 'the characters 4, 8, 0' : 'one character for each digit'} and the end of the line.`,
+      `cat gets the 4 bytes and prints them. Ask again, and the driver measures again.`][a];
+    return { pic: world(user('cat in_temp_raw') + cells({ cells: slots(a === 4 ? t : '', 4), hit: a === 4 ? all(4, 'read') : {} })
+        + trip(a === 1 ? '↓ read' : a === 4 ? '↑ 4 bytes' : '') + driver('driver of the sensor')
+        + cells({ cells: slots(a >= 3 ? t : '', 4), hit: a === 3 ? all(4, 'write') : {} })
+        + trip(a === 2 ? `↑ ${raw}` : '') + table('the sensor', [['measures now', a >= 2 ? raw : '?', a === 2]])),
+      say, line: 'cat in_temp_raw',
+      ctl: row(a === 4 ? btn('again', 'Read it again', 'go') : btn('next', 'Next step', 'go'), btn('back', 'Back', '', { off: !a })),
+      low: `<section><h2>One small file for each value</h2><p>These files are in the folder <code>/sys</code>. The whole thing is called <b>sysfs</b>. They exist only while Linux runs, and each holds one value, as text. ↵ is the end of the line: also one byte.</p><p>So a normal program can use the hardware with <code>fopen</code> and <code>fgets</code>. No registers, and no driver of your own.</p></section>
+<section><h2>Who wrote the driver?</h2><p>Someone else, for most chips. Look there first, before you write one yourself. On the MicroZed, Linux already has a driver for the temperature sensor inside the Zynq.</p></section>` };
+  },
+  on: { next(s) { s.at++; }, back(s) { s.at--; }, again(s) { s.at = 0; s.n++; } }
+};
+
+/* ---------- see it: raw, offset, scale ---------- */
+const OFF = -400, SC = 62.5;
+const seeRaw = {
+  id: 'raw', name: 'Real units',
+  init: () => ({ raw: 720 }),
+  view(s) {
+    const sum = s.raw + OFF, m = sum * SC;
+    return { pic: table('three files', [['in_temp_raw', s.raw], ['in_temp_offset', OFF], ['in_temp_scale', SC]]) + table('you calculate', [['raw + offset', sum], ['× scale', m], ['÷ 1000', deg(m)]]),
+      say: `${s.raw} is only what the sensor counts. (${s.raw} − 400) × 62.5 = ${m}. That’s in thousandths of a degree, so it’s ${deg(m)}.`,
+      line: '(raw + offset) * scale', ctl: slider('raw', 300, 1100), sliders: { raw: { value: s.raw, label: `The sensor says ${s.raw}` } },
+      low: `<section><h2>Why three files?</h2><p>The raw number depends on the chip. The driver knows the chip, so it tells you how to turn the number into something real. Then your program also works with another sensor.</p><p>First add the offset, <b>then</b> multiply by the scale. No offset file? Then it’s 0.</p></section>
+<section><h2>Which unit?</h2><p>Linux uses <b>milli</b> here: 1000 means 1 °C, or 1 V. This family of drivers is called <b>IIO</b>, industrial I/O. It’s for sensors and for ADCs, which turn a voltage into a number.</p></section>` };
+  },
+  on: { raw(s, v) { s.raw = v; } }
+};
+
+/* ---------- see it: find it by name ---------- */
+const seeName = {
+  id: 'name', name: 'Which one',
+  init: () => ({ two: 0 }),
+  view: s => ({
+    pic: world(term(s.two ? ['# cat iio:device0/name', 'tsl2561', '# cat iio:device1/name', 'bme280'] : ['# cat iio:device0/name', 'bme280', '# cat iio:device1/name', 'No such file or directory'], { top: true, h: 118, mark: ['bme280'] })
+      + table('the folder of our sensor', [['yesterday', 'iio:device0'], ['now', s.two ? 'iio:device1' : 'iio:device0', !!s.two]])),
+    say: s.two ? 'A light sensor was added, and its driver came first. It got number 0. A program that always reads iio:device0 now shows the wrong sensor.' : 'Each device gets a folder. Our temperature sensor, a bme280, is the only one, so it’s number 0. But that isn’t a promise.',
+    line: 'strcmp(text, "bme280") == 0', ctl: pick('two', [[0, 'One sensor'], [1, 'Add a light sensor']], s.two),
+    low: `<section><h2>Look for the name, not the number</h2><p>The number only says which driver was ready first. That can change with every new device, and even with a new version of Linux.</p><p>So look into every folder, read its file <code>name</code>, and take the one that fits. <code>strcmp</code> compares two texts and gives 0 if they’re the same.</p></section>` }),
+  on: { two(s, v) { s.two = v; } }
+};
+
+/* ---------- the whole example, line by line ---------- */
+/* Exactly example.c in linux/01-xadc-iio. Change both together. */
+const SRC = String.raw`#include <dirent.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define NET "/sys/class/net"
+
+static int read_value(
+    const char *card,
+    const char *file,
+    char *text, int size)
+{
+    char path[300];
+    snprintf(path, sizeof(path),
+        NET "/%s/%s", card, file);
+
+    FILE *f = fopen(path, "r");
+    if (f == NULL)
+        return -1;
+    char *ok = fgets(text, size, f);
+    fclose(f);
+    if (ok == NULL)
+        return -1;
+    text[strcspn(text, "\n")] = 0;
+    return 0;
+}
+
+int main(void)
+{
+    struct dirent *e;
+    char text[32];
+    double mbit;
+
+    DIR *d = opendir(NET);
+    if (d == NULL)
+        return 1;
+    for (;;) {
+        e = readdir(d);
+        if (e == NULL)
+            break;
+        char *card = e->d_name;
+        if (card[0] == '.')
+            continue;
+        int bad = read_value(card,
+            "speed", text, 32);
+        if (bad) {
+            printf("%s: no speed\n",
+                card);
+            continue;
+        }
+        mbit = strtod(text, NULL);
+        printf("%s: %.1f MB/s\n",
+            card, mbit / 8);
+    }
+    closedir(d);
+    return 0;
+}`.split('\n');
+const at = (text, from = 0) => SRC.findIndex((l, i) => i >= from && l.includes(text));
+const MEANS = {
+  '#include <dirent.h>': 'For looking into a folder: opendir, readdir and closedir.',
+  '#include <stdio.h>': 'For files and for printing: fopen, fgets, snprintf, printf.',
+  '#include <stdlib.h>': 'For strtod, which turns text into a number.',
+  '#include <string.h>': 'For strcspn, which finds a character in a text.',
+  '#define NET "/sys/class/net"': 'In this folder, Linux has one folder for each network connection. It’s the same on your laptop and on the board.',
+  'static int read_value(': 'Reads one small file. Returns 0 if that worked, and -1 if not.',
+  'const char *card,': 'The name of the connection, such as eth0.',
+  'const char *file,': 'Which value you want, such as speed.',
+  'char *text, int size)': 'Where to put the text, and how much room there is.',
+  'char path[300];': 'Room for the full name of the file.',
+  'snprintf(path, sizeof(path),': 'Like printf, but it writes into an array. It never writes more than the size you give.',
+  'NET "/%s/%s", card, file);': 'C joins two texts that stand next to each other. The two %s are replaced by card and file.',
+  'FILE *f = fopen(path, "r");': 'Opens the file for reading. You get a pointer to it, or NULL if that didn’t work.',
+  'if (f == NULL)': 'There’s no such file.',
+  'return -1;': 'Tell the caller that it didn’t work.',
+  'char *ok = fgets(text, size, f);': 'Reads one line into text. At this moment the driver is asked. NULL means: no answer.',
+  'fclose(f);': 'Closes the file. We do it before we look at the result, so it happens in every case.',
+  'if (ok == NULL)': 'The file is there, but the driver had nothing to say.',
+  'text[strcspn(text, "\\n")] = 0;': 'fgets keeps the end of the line. strcspn finds its place, and a 0 there ends the text.',
+  'return 0;': 'It worked.',
+  'int main(void)': 'The program starts here.',
+  'struct dirent *e;': 'Will point to one entry of the folder. d_name in it is the name.',
+  'char text[32];': 'Room for one value.',
+  'double mbit;': 'The speed in megabits per second. double can hold numbers with a decimal point.',
+  'DIR *d = opendir(NET);': 'Opens a folder, so that you can go through it. NULL if there’s no such folder.',
+  'if (d == NULL)': 'Did it work?',
+  'return 1;': 'End the program. Anything but 0 means: something went wrong.',
+  'for (;;) {': 'Again and again, until break.',
+  'e = readdir(d);': 'Gives the next entry of the folder. The order can be any.',
+  'if (e == NULL)': 'NULL means: that was the last one.',
+  'break;': 'Leave the loop.',
+  'char *card = e->d_name;': 'A shorter name for it. e-> because e is a pointer.',
+  "if (card[0] == '.')": 'Every folder also lists “.”, itself, and “..”, the one above. We skip both.',
+  'continue;': 'Go on with the next entry.',
+  'int bad = read_value(card,': 'Read the file speed of this connection.',
+  '"speed", text, 32);': 'The text goes into text, and there’s room for 32 characters.',
+  'if (bad) {': 'Not 0, so it didn’t work.',
+  'printf("%s: no speed\\n",': 'No answer isn’t the end of the world. Say so, and go on.',
+  'card);': 'This replaces the %s.',
+  'mbit = strtod(text, NULL);': 'Turns the text into a number. The second argument can tell you where the number ended. Here we don’t ask.',
+  'printf("%s: %.1f MB/s\\n",': '%.1f prints a double with 1 digit after the point.',
+  'card, mbit / 8);': 'A byte has 8 bits, so 100 megabits are 12.5 megabytes.',
+  'closedir(d);': 'Close the folder too.'
+};
+const means = i => (SRC[i].trim() === 'return 0;' && i > at('int main') ? 'The end. 0 means: all is well.' : MEANS[SRC[i].trim()]) || '';
+const FOUND = ['.', '..', 'lo', 'eth0'];
+const STEPS = (() => {
+  const out = [], v = { card: '–', text: '–', mbit: '–', path: '' }, log = ['$ ./example']; let i = -1;
+  const M = at('int main'), m = t => at(t, M), r = t => at(t);
+  const rec = (ln, say, chg = []) => out.push({ ln, say, main: ln >= M && SRC[ln].includes('readdir'), i, chg, v: { ...v }, log: [...log] });
+  rec(m('DIR *d'), 'Open the folder with the network connections.'); rec(m('d == NULL'), 'It’s there, so go on.'); rec(m('for (;;)'), 'Now look at the entries, one after the other.');
+  for (const name of FOUND) {
+    i++; v.text = '–'; v.mbit = '–'; v.card = '–';
+    rec(m('readdir'), `The next entry is “${name}”.`); rec(m('e == NULL'), 'Not NULL, so there is one.');
+    v.card = name; rec(m('char *card'), 'Give it a short name.', ['card']);
+    rec(m("== '.'"), name[0] === '.' ? 'It starts with a dot: it’s only the folder itself, or the one above.' : 'It’s a real one.');
+    if (name[0] === '.') { rec(m('continue;'), 'Skip it.'); continue; }
+    const eth = name === 'eth0';
+    rec(m('int bad'), `Ask for the speed of ${name}.`); v.path = name;
+    rec(r('snprintf'), `The full name is /sys/class/net/${name}/speed.`); rec(r('fopen'), 'The file is there, so f isn’t NULL.'); rec(r('f == NULL'), 'Go on.');
+    if (eth) v.text = '100↵';
+    rec(r('fgets'), eth ? 'The driver answers with 4 bytes: 1, 0, 0 and the end of the line.' : 'lo is the laptop or board talking to itself. It has no speed, so the driver gives an error, and fgets returns NULL.', eth ? ['text'] : []);
+    rec(r('fclose'), 'Close it, whatever happened.'); rec(r('ok == NULL'), eth ? 'We got an answer.' : 'No answer.');
+    if (!eth) { rec(at('return -1;', r('ok == NULL')), 'So return -1. The file is closed already.'); rec(m('if (bad)'), 'bad is -1.'); log.push('lo: no speed'); rec(m('no speed'), 'Say so.'); rec(at('continue;', m('no speed')), 'And go on with the next one. One bad file doesn’t stop the program.'); continue; }
+    v.text = '100'; rec(r('strcspn'), 'Cut off the end of the line. Now text is just “100”.', ['text']); rec(r('return 0;'), 'It worked.');
+    rec(m('if (bad)'), 'bad is 0, so skip this.'); v.mbit = 100; rec(m('strtod'), 'From text to a number. Now you can calculate with it.', ['mbit']);
+    log.push('eth0: 12.5 MB/s'); rec(m('MB/s'), '100 megabits per second are 12.5 megabytes per second.');
+  }
+  i = 4; Object.assign(v, { card: '–', text: '–', mbit: '–' }); rec(m('readdir'), 'No more entries, so e is NULL.'); rec(m('e == NULL'), 'NULL: that was all.'); rec(m('break;'), 'Leave the loop.'); rec(m('closedir'), 'Close the folder.'); rec(m('return 0;'), 'Done.');
+  return out;
+})();
+const codePic = (p, start) => world('<div style="min-height:84px">' + cells({ cells: FOUND, marks: !start && p.i >= 0 && p.i < 4 ? [{ name: 'e', kind: 'read', at: p.i }] : [] }) + '</div>'
+  + `<div class="split" style="margin-top:0">${table('in the program', [['card', start ? '–' : p.v.card, !start && p.chg.includes('card')], ['mbit', start ? '–' : p.v.mbit, !start && p.chg.includes('mbit')]])}${table('from the file', [['text', start ? '–' : p.v.text, !start && p.chg.includes('text')]])}</div>`
+  + term(start ? ['$ '] : p.log, { h: 84 }));
+
+/* ---------- break it ---------- */
+const NAME = 'pump';
+const newline = {
+  id: 'newline', name: 'End of line',
+  init: () => ({ cut: 0 }),
+  view: s => ({
+    pic: world(user('text, from the file', '') + cells({ cells: slots(s.cut ? NAME + '\0' : NAME + '\n\0', 6), hit: s.cut ? {} : { 4: 'write' } }) + trip('') + user('what you look for', '') + cells({ cells: slots(NAME + '\0', 6), hit: s.cut ? {} : { 4: 'write' } })),
+    say: s.cut ? 'Without the end of the line, both texts are the same, up to the \\0 that ends them. strcmp gives 0: found.' : 'The program says “no pump here”, but it’s there. At place 4, one text has the end of the line and the other one is finished. So they differ.',
+    line: s.cut ? 'text[strcspn(text, "\\n")] = 0;' : 'fgets(text, size, f);',
+    ctl: pick('cut', [[0, 'Keep the ↵'], [1, 'Cut it off']], s.cut),
+    low: '<section><h2>What you’d notice</h2><p>You print the name, and it looks right. The extra line on the screen is easy to miss. So print it between two marks: <code>printf("[%s]\\n", text);</code></p><p>For numbers it doesn’t matter: strtod stops at the end of the line by itself.</p></section>' }),
+  on: { cut(s, v) { s.cut = v; } }
+};
+const CASES = { h: { raw: 88, sc: '0.625', u: '%', milli: 1, what: 'humidity' }, t: { raw: 400, sc: '62.5', u: '°C', milli: 1000, what: 'temperature' } };
+const atoi = {
+  id: 'atoi', name: 'Whole numbers',
+  init: () => ({ f: 'atoi', c: 'h' }),
+  view(s) {
+    const c = CASES[s.c], used = s.f === 'atoi' ? Math.trunc(+c.sc) : +c.sc, right = c.raw * c.sc / c.milli, got = c.raw * used / c.milli, bad = s.f === 'atoi';
+    const show = v => `${s.c === 'h' ? v : v.toFixed(1)} ${c.u}`;
+    return { pic: table('in the file', [['raw', c.raw], ['scale', c.sc]]) + table('in your program', [['scale', used, bad], ['raw × scale', show(got), bad], ['really', show(right)]]),
+      say: !bad ? `strtod understands the point, so the scale stays ${c.sc}. The ${c.what} is right.` : s.c === 'h' ? 'atoi stops at the point. 0.625 becomes 0, and so does every result. At least you see that something is wrong.' : 'atoi makes 62 out of 62.5. The result is only a little wrong, 0.2 degrees. Nobody notices, and that’s worse.',
+      line: bad ? 'scale = atoi(text);' : 'scale = strtod(text, NULL);',
+      ctl: pick('f', [['atoi', 'atoi'], ['strtod', 'strtod']], s.f) + pick('c', [['h', 'Humidity'], ['t', 'Temperature']], s.c),
+      low: '<section><h2>Two ways from text to a number</h2><ul><li><code>atoi</code> reads a whole number, and stops at the first other character.</li><li><code>strtod</code> also reads a point. Its name means “string to double”.</li></ul><p>And if there’s no number at all? Both give 0. That looks like a real value. Only strtod can tell you the difference, with its second argument.</p></section>' };
+  },
+  on: { f(s, v) { s.f = v; }, c(s, v) { s.c = v; } }
+};
+const FULL = 1021;   /* 1024 files at most, and 0, 1 and 2 are taken. Measured: open number 1022 fails. */
+const leak = {
+  id: 'leak', name: 'Left open',
+  init: () => ({ close: 0, min: 5 }),
+  view(s) {
+    const sec = s.min * 60, dead = !s.close && sec > FULL, open = s.close ? 3 : Math.min(1024, 3 + sec), end = FULL / 60;
+    return { pic: lanes({ to: 30, h: 38, now: s.min, rows: [{ name: 'values', kind: 'read', run: [[0, s.close ? s.min : Math.min(s.min, end)]], broken: dead ? [[end, s.min]] : [] }], ticks: [[0, 'start'], [15, '15'], [30, '30 min']] }) + table('the program', [['times read', s.close ? sec : Math.min(sec, FULL)], ['files open', open, dead], ['allowed', 1024]]),
+      say: s.close ? 'Every file is closed again, so there are never more than a few open. This runs for years.' : dead ? 'After 17 minutes, Linux says no: too many open files. fopen returns NULL, for this file and for every other one.' : `The program reads once a second, and forgets fclose. After ${s.min} minute${s.min === 1 ? '' : 's'}, ${open} files are open. Nobody notices yet.`,
+      line: s.close ? 'fclose(f);' : '// fclose(f);',
+      ctl: pick('close', [[0, 'Forget fclose'], [1, 'Close it']], s.close) + slider('min', 1, 30), sliders: { min: { value: s.min, label: `After ${s.min} minute${s.min === 1 ? '' : 's'}` } },
+      low: `<section><h2>What you’d notice</h2><p>It passes every test on your desk, because nobody tests for 17 minutes. Then the display stands still, with an old value.</p><p>1024 is the usual limit for one program. Three are taken from the start: the keyboard, the screen, and the place for errors.</p></section>
+<section><h2>Where to look</h2><p>Is the program still running? Then <code>ls /proc/$(pidof name)/fd</code> lists all its open files, with the program’s name in place of <code>name</code>. Hundreds of times the same one? That’s the leak.</p><p>The usual place for it: a <code>return</code> between fopen and fclose, for an error that hardly ever comes.</p></section>` };
+  },
+  on: { close(s, v) { s.close = v; }, min(s, v) { s.min = v; } }
+};
+
+/* ---------- at work: a fridge alarm ---------- */
+const WAYS = {
+  scale: ['raw * scale + offset', r => r * SC + OFF], none: ['raw * scale', r => r * SC], right: ['(raw + offset) * scale', r => (r + OFF) * SC]
+};
+const work = {
+  id: 'at-work', name: 'At work',
+  init: () => ({ way: 'scale', raw: 480 }),
+  view(s) {
+    const real = (s.raw + OFF) * SC, got = WAYS[s.way][1](s.raw), warm = real > 8000, rings = got > 8000, ok = warm === rings;
+    return { pic: table('a fridge for vaccines', [['really inside', deg(real)], ['the program says', deg(got), Math.abs(got - real) > 1], ['alarm above', '8.0 °C'], ['alarm', rings ? 'RINGS' : 'quiet', !ok]]),
+      say: ok && s.way === 'right' ? warm ? 'The fridge is too warm, and the alarm rings. That’s what it’s for.' : 'All is well, and it’s quiet. Move the slider: when does it ring?'
+        : ok ? 'It rings, and the fridge really is too warm. But this alarm always rings, so nobody listens any more.' : `It’s ${deg(real)} inside, all is well, and the alarm rings anyway. The program thinks it’s ${deg(got)}.`,
+      line: WAYS[s.way][0],
+      ctl: '<span class="lab">How the program calculates</span>' + pick('way', [['scale', 'Scale first'], ['none', 'No offset'], ['right', 'Offset first']], s.way) + slider('raw', 432, 560),
+      sliders: { raw: { value: s.raw, label: `The sensor says ${s.raw}` } },
+      low: `<section><h2>Find the right way</h2><p>The fridge must stay between 2 and 8 °C. The sensor is the one from “See it”: offset −400, scale 62.5.</p><details><summary>Check your answer</summary><p><b>Offset first.</b> Then it rings above 8 °C, from 529 on. The other two are about 25 degrees too high.</p></details></section>
+<section><h2>Test with a value you know</h2><p>A program can read the right files and still be wrong. So hold it against something you can check: a thermometer, or a calculation on paper. One known value finds all of these mistakes.</p></section>` };
+  },
+  on: { way(s, v) { s.way = v; }, raw(s, v) { s.raw = v; } }
+};
+
+/* ---------- your turn ---------- */
+const mix = list => { const a = [...list]; for (let i = a.length - 1; i > 0; i--) { const j = rnd(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const THINGS = ['light', 'pump', 'heater', 'battery', 'wind'];
+const quiz = Kit.quiz({
+  ask() {
+    const kind = rnd(5);
+    if (kind === 0) {
+      const scale = [50, 100, 200][rnd(3)], offset = -100 * (1 + rnd(4)), raw = -offset + 20 * (1 + rnd(12)), c = x => (x / 1000).toFixed(1);
+      return { kind, raw, offset, scale, ans: +c((raw + offset) * scale), choices: mix([...new Set([(raw + offset) * scale, raw * scale + offset, raw * scale].map(c))]).map(v => [v, v + ' °C']), text: 'You read these three files. How warm is it?' };
+    }
+    if (kind === 1) { const names = mix(THINGS).slice(0, 3), i = rnd(3); return { kind, names, i, ans: i, choices: [0, 1, 2].map(v => [v, `iio:device${v}`]), text: `Your program needs the ${names[i]} sensor. Which folder is it today?` }; }
+    if (kind === 2) { const w = THINGS[rnd(5)], cut = rnd(2); return { kind, w, cut, ans: cut ? 'yes' : 'no', choices: [['yes', 'Yes'], ['no', 'No']], text: `The file holds “${w}” and the end of the line. Is strcmp(text, "${w}") equal to 0?` }; }
+    if (kind === 3) { const v = [`${1 + rnd(90)}.${1 + rnd(9)}`, `0.${1 + rnd(9)}`, String(2 + rnd(900)), 'off'][rnd(4)], f = ['atoi', 'strtod'][rnd(2)], ans = v === 'off' ? '0' : f === 'atoi' ? String(Math.trunc(+v)) : v; return { kind, v, f, ans: +ans, choices: mix([...new Set([ans, v === 'off' ? '-1' : v, '0', v === 'off' ? 'off' : String(Math.trunc(+v) + 1)])]).map(x => [x, x]), text: `The file holds ${v}. What does ${f} give?` }; }
+    const w = rnd(3); return { kind, w, ans: w, choices: [[0, 'There’s no such file'], [1, 'The driver has no answer'], [2, 'All is well']], text: ['fopen returned NULL. The path is spelled wrong. What does that mean?', 'fopen worked, but fgets returned NULL. What does that mean?', 'fopen worked, and fgets gave you “-1” and the end of the line. What does that mean?'][w] };
+  },
+  pic(q, z) {
+    if (q.kind === 0) return table('files', [['raw', q.raw], ['offset', q.offset], ['scale', q.scale]]);
+    if (q.kind === 1) return table('the file name in each folder', q.names.map((n, i) => [`iio:device${i}`, n, z.done && i === q.i]));
+    if (q.kind === 2) return prog(['fgets(text, size, f);', ...(q.cut ? ['text[strcspn(text, "\\n")] = 0;'] : [])]) + (z.done ? cells({ cells: slots(q.w + (q.cut ? '\0' : '\n\0'), 9), hit: q.cut ? {} : { [q.w.length]: 'write' } }) : '');
+    if (q.kind === 3) return prog(['fgets(text, size, f);', `x = ${q.f}(text${q.f === 'atoi' ? '' : ', NULL'});`]);
+    return prog(['f = fopen(path, "r");', 'ok = fgets(text, size, f);']);
+  },
+  why(q) {
+    if (q.kind === 0) return `(${q.raw} − ${-q.offset}) × ${q.scale} = ${(q.raw + q.offset) * q.scale}, in thousandths of a degree.`;
+    if (q.kind === 1) return `its name is in iio:device${q.i}. Tomorrow it can be another number.`;
+    if (q.kind === 2) return q.cut ? 'the end of the line is cut off, so the texts are the same.' : 'fgets keeps the end of the line, so text is one character longer.';
+    if (q.kind === 3) return q.v === 'off' ? 'that isn’t a number, and both give 0. It looks like a real value.' : q.f === 'atoi' ? q.v.includes('.') ? 'atoi stops at the point.' : 'a whole number is no problem for atoi.' : q.v.includes('.') ? 'strtod also reads the part after the point.' : 'strtod reads whole numbers too.';
+    return ['fopen looks for the file, and it isn’t there.', 'the file exists, but reading it gave an error. That’s the driver’s answer.', 'you got a line of text, and −1 can be a real value, such as −1 degree.'][q.w];
+  },
+  ready: '<p>Then go to “Write it”, above.</p>'
+});
+const TASKS = [
+  { name: 'read_number', sig: 'static int read_number(\n    const char *device_dir,\n    const char *attribute,\n    double *value)', what: 'The file is read already, and its text is in text. Turn it into a number, and notice when it isn’t one.', pic: table('text', [['"123.040771484"', '0'], ['"-2219"', '0'], ['"off"', '-1']]),
+    nudge: 'strtod can tell you where it stopped reading. Where does it stop if there’s no number at all?', steps: ['Make a pointer: char *end;', 'Call strtod(text, &end), and store the result in *value.', 'If end still points to the start of text, nothing was read: print an error and return -1.', 'Otherwise return 0.'] },
+  { name: 'find_iio_device', sig: 'static int find_iio_device(\n    const char *wanted_name,\n    char *device_dir,\n    size_t dir_size)', what: 'Look through IIO_DIR for the folder whose file name holds wanted_name. Put its path into device_dir.', pic: table('IIO_DIR', [['iio:device0/name', 'adcsim'], ['iio:device1/name', 'xadc']]),
+    nudge: 'The example goes through a folder and prints. Here you compare instead, and stop when you’ve found it. Is the folder closed on every way out?', steps: ['opendir(IIO_DIR). If it’s NULL, return -1.', 'Loop with readdir. Skip what begins with a dot.', 'Build the path of the file name with snprintf, and read it with read_text_file. That one cuts off the end of the line for you.', 'If strcmp says it’s the one: write its folder into device_dir with snprintf, remember that you’ve found it, and leave the loop.', 'closedir, then return 0 or -1.'] },
+  { name: 'print_temperature', sig: 'static int print_temperature(\n    const char *device_dir)', what: 'Read the raw value, the offset and the scale. Calculate, and print degrees with one decimal.', pic: table('in_temp0_…', [['raw', 2600], ['offset', -2219], ['scale', '123.040771484'], ['°C', '?']]),
+    nudge: 'What comes first, the offset or the scale? And in which unit is the result?', steps: ['Read in_temp0_offset and in_temp0_scale like in_temp0_raw. Return -1 if one fails.', 'Add the offset to raw, then multiply by the scale. Divide by 1000.', 'Print it as in the README, and return 0. With the numbers above, it’s 46.9 °C.'] },
+  { name: 'print_vccint', sig: 'static int print_vccint(\n    const char *device_dir)', what: 'The same for a voltage inside the chip. Print volts with three decimals.', pic: table('in_voltage0_vccint_…', [['raw', 1367], ['scale', '0.732421875'], ['V', '?']]),
+    nudge: 'Look for the files on the board with ls. Which one is missing, and what does that mean?', steps: ['Read raw and scale. There’s no offset file, so the offset is 0.', 'raw * scale is in millivolts. Divide by 1000.', 'Print it, and return 0. With the numbers above, it’s 1.001 V.'] }
+];
+const write = Kit.write({
+  tasks: TASKS,
+  run: [['On the laptop', ['cd ~/microzed-linux/practice/linux', 'cd 01-xadc-iio', 'sh make-fake-iio.sh', 'make native', './xadc_read_native']], ['Then on the board', ['make push', 'ssh root@10.0.0.134 \\', '    /root/ex01/xadc_read']]],
+  intro: 'Write your code in <code>xadc_read.c</code>. You can try it without the board first: <code>make-fake-iio.sh</code> makes a folder with files like the real ones. It should say 46.9 °C and 1.001 V.',
+  after: 'On the board, the temperature should rise when you put a finger on the big chip. When it works, <code>diff -u xadc_read.c solution.c</code> compares your code with the model.',
+  low: '<section><h2>What’s different from the example</h2><ul><li>You look for <b>one</b> device by its name, instead of printing all of them.</li><li>You get <b>three</b> numbers and calculate with them.</li><li>You check whether the text really is a number.</li></ul><p><code>read_text_file</code> is there already. It’s the example’s read_value, for any path.</p></section>'
+});
+
+Kit.lesson({
+short: {
+  is: 'Linux shows many devices as small text files in /sys. You read a sensor with fopen and fgets, and the driver measures at that moment.',
+  problem: ['You want to know how warm the chip is. On a microcontroller you’d read a register. Under Linux, a normal program can’t: the hardware belongs to the kernel.', 'But the kernel often has a driver already, and the driver offers its values as files. Then you need no driver of your own, only a few lines of C.'],
+  where: ['The temperature and the voltages inside the Zynq on your MicroZed', 'Battery, fans and network on every Linux laptop', 'Sensors on an I²C bus that Linux already knows'],
+  first: [['c-warm-up', 'pointers and structs'], ['adc-dma', 'what an ADC is'], 'How to copy a program to the board and run it.'],
+  then: ['Read a value from the hardware in a normal C program', 'Turn a raw number into degrees or volts', 'Find the right device, also when the numbers change']
+},
+recap: {
+  main: 'Open, read one line, close. Then: raw plus offset, times scale.', file: 'xadc_read.c',
+  lines: [['FILE *f = fopen(path, "r");\nif (f == NULL)\n    return -1;', 'Open the file, and check that it’s there.'], ['fclose(f);\nif (ok == NULL)\n    return -1;', 'Close it first, then look whether the driver answered.'], ['text[strcspn(text, "\\n")] = 0;', 'Cut off the end of the line. Otherwise strcmp never fits.'], ['mbit = strtod(text, NULL);', 'From text to a number, also with a point.']],
+  rules: ['The file holds no data. Each read asks the driver again.', 'Look for the <b>name</b>. The number of a device can change.', '(raw + offset) × scale, in <b>milli</b> units. No offset file means 0.', 'Close every file, on every way out.']
+},
+parts: [
+  { id: 'see-it', name: 'See it', steps: [seeAsk, seeRaw, seeName] },
+  Kit.code({ lines: SRC, steps: STEPS, means, pic: codePic, big: 'Next entry',
+    intro: 'How fast is each network connection? This program goes through a folder in /sys and asks. Run it line by line, or tap any line.',
+    low: `<section><h2>Play with it</h2><p>This is <code>example.c</code> in <code>linux/01-xadc-iio</code>. It runs on the laptop too, because every Linux has these files:</p><pre class="prog"><span>make example</span></pre><p>For the board, use <code>make push-example</code>. You’ll see other connections and other speeds, maybe in another order.</p></section>
+<section><h2>Try this</h2>
+<details><summary>Pull out the network cable. What does it say?</summary><p>It depends on the driver: an old speed, or −1 for “I don’t know”, which gives −0.1 MB/s. The file <code>carrier</code> is the honest one: 1 with a cable, 0 without. Ask it first.</p></details>
+<details><summary>Print <code>address</code> instead of the speed. What do you have to change?</summary><p>Ask for "address", and print text. Leave out strtod, because it isn’t a number. Now lo has an answer too.</p></details>
+<details><summary>Can you do it without C?</summary><p>Yes: <code>cat /sys/class/net/eth0/speed</code>. For a quick look, the shell is enough.</p></details></section>
+<section><h2>Tested on</h2><p>An emulated Zynq board with Linux 6.8, not a real MicroZed. The greenhouse and the fridge are made up.</p></section>` }),
+  { id: 'break-it', name: 'Break it', steps: [newline, atoi, leak] },
+  work,
+  { id: 'your-turn', name: 'Your turn', steps: [quiz, write] }
+] });
+}
+</script>
+</body>
+</html>
