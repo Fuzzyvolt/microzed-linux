@@ -15,10 +15,15 @@ const Kit = (() => {
     ['n', /\b(?:0[xX][\da-fA-F]+|\d+(?:\.\d+)?)[uUlLfF]*\b|\b(?:true|false|NULL)\b/], ['f', /\b[A-Za-z_]\w*(?=\()/], ['', /\w+/]
   ];
   const ANY = new RegExp(TOKENS.map(t => `(${t[1].source})`).join('|'), 'g');
+  /* Shell scripts (Kit.lesson({ shell: true })): the words that C doesn't have, and # comments. */
+  const SHELL = /^(?:then|fi|elif|done|esac|in)$/;
+  let shell = false;
   function colour(text) {
+    if (shell && text.includes('\n')) return text.split('\n').map(colour).join('\n');
+    if (shell && /^\s*#/.test(text)) return `<i class="c">${esc(text)}</i>`;
     let out = '', end = 0;
     for (const m of text.matchAll(ANY)) {
-      const cls = TOKENS[m.slice(1).findIndex(g => g !== undefined)][0];
+      const cls = TOKENS[m.slice(1).findIndex(g => g !== undefined)][0] || (shell && SHELL.test(m[0]) ? 'k' : '');
       out += esc(text.slice(end, m.index)) + (cls ? `<i class="${cls}">${esc(m[0])}</i>` : esc(m[0]));
       end = m.index + m[0].length;
     }
@@ -266,6 +271,7 @@ const Kit = (() => {
     'task-notify': line('M32 4L20 25H30L24 38', 'lw') + box(8, 42, 40, 9, 'r'),
     'sysfs': line('M10 8h22l12 12v28H10z', 'li') + box(17, 28, 20, 5, 'q') + box(17, 37, 12, 5, 'w'),
     'gpio-lines': box(5, 14, 20, 28, 'i') + line('M25 20h20M25 36h20', 'lq') + dot(47, 20, 6, 'w') + dot(47, 36, 6, 'r'),
+    'boot': box(8, 8, 26, 9, 'q') + box(8, 23, 34, 9, 'i') + box(8, 38, 26, 9, 'q') + line('M46 14V42M40 36L46 42L52 36', 'lw'),
     'char-driver': line('M13 6H34L43 15V50H13Z', 'li') + line('M20 25H36M20 33H36M20 41H29', 'lq'),
     'device-tree': line('M13 12V44H26M13 28H26', 'lq') + box(6, 5, 15, 11, 'i') + box(28, 22, 21, 11, 'q') + box(28, 39, 21, 11, 'i'),
     'driver-irq': line('M4 40H28', 'lq') + line('M30 8V48', 'lw') + box(34, 32, 19, 15, 'r'),
@@ -388,6 +394,7 @@ const Kit = (() => {
     ['task-notify', 'Task notifications', 'FreeRTOS 04', 'Wake one task without a queue'],
     ['sysfs', 'Hardware as files', 'Linux 01', 'Read a sensor from a normal program'],
     ['gpio-lines', 'Pins from a program', 'Linux 02', 'Switch an LED, and sleep until a button is pressed'],
+    ['boot', 'Starting at boot', 'Linux 03', 'Let your program start by itself, and stop it cleanly'],
     ['char-driver', 'Character driver', 'Linux 04', 'A kernel module you can read like a file'],
     ['device-tree', 'Device tree and drivers', 'Linux 05', 'How a driver finds its hardware'],
     ['driver-irq', 'Interrupts in a driver', 'Linux 06', 'Let a program sleep until something happens']
@@ -407,7 +414,7 @@ const Kit = (() => {
   }
 
   function lesson(def) {
-    L = def;
+    L = def; shell = !!def.shell;
     if (def.short) L.parts.unshift(overview(def.short));
     if (def.recap) L.parts.at(-1).steps.push(recap(def.recap));
     links();

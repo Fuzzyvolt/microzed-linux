@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Starting at boot playground</title>
+<meta name="claude:search" content="An interactive lesson on starting your own program when a small Linux board boots: BusyBox init, /etc/inittab, the numbered scripts in /etc/init.d, start-stop-daemon, pid files, respawn, and stopping cleanly with trap. It explains the shell from zero for people who know C. You step through a complete start script line by line, break it on purpose, repair a weather station, answer practice questions and get hints for writing your own script. Dark grey page with blue programs.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Mono:wght@500;700&family=Red+Hat+Text:wght@400;600&display=swap">
+<link rel="stylesheet" href="kit.css">
+<style>.say{min-height:5.6em}</style>
+</head>
+<body>
+<header class="in"><h1>Starting at boot</h1><p>Goes with Linux exercise 03</p></header>
+<nav class="in" id="nav" aria-label="Parts of the lesson"></nav>
+<main class="in" id="main"></main>
+<script src="kit.js"></script>
+<script>
+{
+const { lanes, term, prog, vars: table, btn, row, slider, rnd } = Kit;
+const pick = (id, list, now) => row(...list.map(([v, t]) => btn(id, t, '', { v, pressed: v === now })));
+const wide = (...h) => `<div style="width:100%;align-self:start;display:grid;gap:10px">${h.join('')}</div>`;
+const two = n => String(n).padStart(2, '0');
+
+/* ---------- see it: the order at boot ---------- */
+const BOOT = [['S01syslogd', 'the log'], ['S30myled', 'LED and button'], ['S40network', 'the network'], ['S40pl', 'the FPGA part'], ['S90httpd', 'web page'], ['S95adcserve', 'sample server']];
+const order = n => [...BOOT, [`S${two(n)}station`, 'yours']].sort((a, b) => a[0] < b[0] ? -1 : 1);
+const seeBoot = {
+  id: 'boot', name: 'The order',
+  init: () => ({ n: 92 }),
+  view(s) {
+    const list = order(s.n), me = list.findIndex(e => e[1] === 'yours'), before = t => list.findIndex(e => e[0] === t) < me;
+    return { pic: wide(table('/etc/init.d, from top to bottom', list.map(([a, b]) => [a, b, b === 'yours']))),
+      say: !before('S01syslogd') ? 'Too early. The log isn’t running yet, so your first messages are lost. And nothing tells you.'
+        : !before('S40network') ? 'The log is there, but the network isn’t. Fine for a program that only reads a sensor.'
+        : me === list.length - 1 ? 'Last of all. Everything else is ready, and nothing waits for you.' : 'The log and the network are ready when your program starts.',
+      line: '/etc/init.d/rcS', ctl: slider('n', 0, 99), sliders: { n: { value: s.n, label: `The number of your script: ${two(s.n)}` } },
+      low: `<section><h2>Who starts what?</h2><p>The kernel starts exactly one program, <b>init</b>. Everything else comes from there. init reads the file <code>/etc/inittab</code>, which says: run <code>rcS</code>. And rcS runs each script in <code>/etc/init.d</code> that begins with S, one after the other.</p><p>The order is only the <b>name</b>, sorted like in a phone book. That’s what the number is for.</p></section>
+<section><h2>What does it tell your script?</h2><p>One word: <code>start</code>. When the board shuts down, the same scripts run again, backwards, with the word <code>stop</code>. So your script must understand both.</p><p>Your board has a few more scripts than this list. <code>ls /etc/init.d</code> shows them.</p></section>` };
+  },
+  on: { n(s, v) { s.n = v; } }
+};
+
+/* ---------- see it: script or respawn ---------- */
+const seeWays = {
+  id: 'ways', name: 'Two ways',
+  init: () => ({ way: 'script', at: 8 }),
+  view(s) {
+    const re = s.way === 'respawn', t = s.at;
+    return { pic: lanes({ to: 20, h: 44, rows: [{ name: 'program', kind: 'read', run: re ? [[1, t], [t + 1, 20]] : [[1, t]], broken: re ? [] : [[t, 20, t < 14 ? 'dead' : '']] }], ticks: [[0, 'boot'], [10, '10'], [20, '20 s']] })
+        + table('who looks after it', [['started by', re ? 'init itself' : 'rcS, once'], ['after a crash', re ? 'back in 1 s' : 'nothing happens', !re]]),
+      say: re ? `The program crashes at ${t} s. init notices, because it started the program itself. One second later it starts it again.` : `The program crashes at ${t} s, and it stays dead. rcS ran once, at boot, and it’s long gone. Nobody looks.`,
+      line: re ? '::respawn:/usr/bin/station' : '/etc/init.d/S92station start',
+      ctl: pick('way', [['script', 'A script'], ['respawn', 'respawn']], s.way) + slider('at', 3, 17), sliders: { at: { value: t, label: `The program crashes at ${t} s` } },
+      low: `<section><h2>One line in /etc/inittab</h2><p><code>respawn</code> means: start it, and whenever it ends, start it again. No script and no number. It comes after all the S scripts.</p><p>Changed the file? <code>kill -HUP 1</code> tells init to read it again. init always has number 1.</p></section>
+<section><h2>Which one?</h2><ul><li><b>A script</b> can also prepare things, and you can stop the program by hand.</li><li><b>respawn</b> is for a program that must always run. Stop it by hand, and it’s back in a second.</li></ul><p>Never both for the same program. Then it runs twice.</p></section>` };
+  },
+  on: { way(s, v) { s.way = v; }, at(s, v) { s.at = v; } }
+};
+
+/* ---------- see it: the pid file ---------- */
+const seePid = {
+  id: 'pid', name: 'Pid file',
+  init: () => ({ at: 0 }),
+  view(s) {
+    const a = s.at, run = a >= 1 && a < 4, file = a >= 2 && a < 5;
+    return { pic: wide(table('running', [['init', 1], ['syslogd', 38], [run ? 'station' : '–', run ? 412 : '', a === 1 || a === 4]]), table('/var/run/station.pid', [['in the file', file ? 412 : a ? '–' : 'no file', a === 2 || a === 5]])),
+      say: ['Linux gives each running program a number, the process ID or pid. How will “stop” find your program later?', 'start runs the program. It gets the next free number, 412 today.', 'The number goes into a small file. Then the script ends, and the program keeps running.',
+        'Hours later, somebody runs the script with “stop”. That’s a new run, and it remembers nothing. So it reads the file: 412.', 'It asks number 412 to stop. The program ends.', 'And it deletes the file, because the number means nothing any more.'][a],
+      line: ['ps', 'start-stop-daemon -S …', '-m -p /var/run/station.pid', 'cat /var/run/station.pid', 'start-stop-daemon -K …', 'rm /var/run/station.pid'][a],
+      ctl: row(btn('next', a === 5 ? 'Start over' : 'Next step', 'go'), btn('back', 'Back', '', { off: !a })),
+      low: `<section><h2>Asking, not killing</h2><p>Stopping means sending a <b>signal</b>. The usual one is called TERM, and it’s a polite request: the program may tidy up first. <code>kill 412</code> sends it.</p><p><code>kill -9</code> is the other kind. The program is gone at once, and can’t do anything about it. Only use that if nothing else works.</p></section>` };
+  },
+  on: { next(s) { s.at = (s.at + 1) % 6; }, back(s) { s.at--; } }
+};
+
+/* ---------- the whole example, line by line ---------- */
+/* Exactly example.sh in linux/03-init-script. Change both together. */
+const SRC = String.raw`PROG=/usr/sbin/httpd
+PIDFILE=/var/run/logweb.pid
+OPTS="-f -p 8080 -h /var/log"
+
+start() {
+    printf "Starting logweb: "
+    start-stop-daemon -S -b -m \
+        -p $PIDFILE -x $PROG \
+        -- $OPTS
+    if [ $? -eq 0 ]; then
+        echo "OK"
+    else
+        echo "FAIL"
+    fi
+}
+
+stop() {
+    printf "Stopping logweb: "
+    start-stop-daemon -K \
+        -p $PIDFILE -x $PROG
+    if [ $? -eq 0 ]; then
+        rm $PIDFILE
+        echo "OK"
+    else
+        echo "not running"
+    fi
+}
+
+case "$1" in
+start)
+    start
+    ;;
+stop)
+    stop
+    ;;
+*)
+    echo "use start or stop"
+    exit 1
+    ;;
+esac`.split('\n');
+const at = (text, from = 0) => SRC.findIndex((l, i) => i >= from && l.includes(text));
+const MEANS = {
+  'PROG=/usr/sbin/httpd': 'A variable. No type, and no spaces around the =. Everything is text. httpd is a small web server that your board has already.',
+  'PIDFILE=/var/run/logweb.pid': 'Where to keep the number of the program. /var/run is empty after each boot.',
+  'OPTS="-f -p 8080 -h /var/log"': 'What to tell the web server. -f: stay in front, don’t go to the background yourself. Port 8080, and show the folder /var/log.',
+  'start() {': 'A function. Its () are always empty.',
+  'printf "Starting logweb: "': 'Prints without starting a new line. As in C, but without ( ) and commas.',
+  'start-stop-daemon -S -b -m \\': '-S: start it. -b: in the background, so that the script can go on. -m: write its number into the file. The \\ means: goes on in the next line.',
+  '-p $PIDFILE -x $PROG \\': '-p: the file for the number. -x: the program. $PROG is replaced by what’s in the variable.',
+  '-- $OPTS': 'Everything after -- is for the program itself.',
+  'if [ $? -eq 0 ]; then': '$? is what the last command returned. 0 means that it worked, like return 0 from main. [ ] compares, and -eq is ==.',
+  'echo "OK"': 'Prints a line.',
+  'else': 'As in C.',
+  'echo "FAIL"': 'For example, because it’s running already.',
+  'fi': 'The end of if. It’s “if” backwards.',
+  'stop() {': 'The second function.',
+  'printf "Stopping logweb: "': 'Again without a new line.',
+  'start-stop-daemon -K \\': '-K: stop it. It sends the polite signal, TERM.',
+  '-p $PIDFILE -x $PROG': 'Both must fit: the number from the file, and the name of the program with that number.',
+  'rm $PIDFILE': 'Delete the file. The number is worth nothing now.',
+  'echo "not running"': 'No file, or the number belongs to something else.',
+  'case "$1" in': 'The switch of the shell. $1 is the first word after the script’s name, like argv[1].',
+  'start)': 'If it’s “start”.',
+  'start': 'Calls the function. No ( ) here.',
+  'stop)': 'If it’s “stop”.',
+  'stop': 'Calls the other function.',
+  '*)': 'Anything else, like default.',
+  'echo "use start or stop"': 'Help for people.',
+  'exit 1': 'End the script. Not 0 means: that didn’t work.',
+  'esac': 'The end of case. It’s “case” backwards.'
+};
+const means = i => MEANS[SRC[i].trim()] || '';
+const STEPS = (() => {
+  const out = [], v = { one: '', q: '–', run: '–', file: '–' }, log = [];
+  const C = at('case "$1"'), S = at('stop() {'), rec = (ln, say, chg = [], o = {}) => out.push({ ln, say, main: !!o.main, chg, v: { ...v }, log: [...log] });
+  const print = t => { log[log.length - 1] += t; };
+  const head = (word, say) => {
+    v.one = word; v.q = '–'; log.push('# ./logweb ' + word); rec(at('PROG='), say, ['one'], { main: true });
+    rec(at('PIDFILE='), 'Then the file for the number.'); rec(at('OPTS='), 'And the options.');
+    rec(at('start() {'), 'Only remembered. Nothing in it runs yet.'); rec(S, 'The same for stop.');
+    rec(C, `$1 is “${word}”.`); rec(at(word + ')', C), 'This one fits.'); rec(at('    ' + word, at(word + ')', C)), `So call ${word}.`);
+  };
+  head('start', 'The board boots, and rcS runs our script with the word start.');
+  log.push(''); print('Starting logweb: '); rec(at('printf "Starting'), 'Say what we’re doing.');
+  v.run = 412; v.file = 412; v.q = 0; rec(at('start-stop-daemon -S'), 'Start the web server in the background. It’s number 412, and that goes into the file.', ['run', 'file', 'q']);
+  rec(at('$? -eq'), 'The command returned 0.'); print('OK'); rec(at('echo "OK"'), 'Done. The script ends, the web server goes on, and rcS can run the next script.');
+  head('start', 'Later, somebody starts it a second time.');
+  log.push(''); print('Starting logweb: '); rec(at('printf "Starting'), 'The same as before.');
+  v.q = 1; print('… is already running'); rec(at('start-stop-daemon -S'), 'It looks into the file first: 412. That’s a web server, and it’s running. So it doesn’t start another one.', ['q']);
+  rec(at('$? -eq'), 'It returned 1, so go to else.'); log.push('FAIL'); rec(at('echo "FAIL"'), 'Nothing is broken. It just wasn’t needed.');
+  head('stop', 'Now stop it. When the board shuts down, this happens by itself.');
+  log.push(''); print('Stopping logweb: '); rec(at('printf "Stopping'), 'Say what we’re doing.');
+  v.run = '–'; v.q = 0; print('stopped … (pid 412)'); rec(at('start-stop-daemon -K'), 'Read the number, check that it’s a web server, and ask it to stop.', ['run', 'q']);
+  rec(at('$? -eq', S), 'It worked.'); v.file = '–'; rec(at('rm $PIDFILE'), 'Tidy up.', ['file']); log.push('OK'); rec(at('echo "OK"', S), 'That’s all.');
+  return out;
+})();
+const codePic = (p, start) => {
+  const v = start ? { one: '–', q: '–', run: '–', file: '–' } : p.v, c = start ? [] : p.chg;
+  return wide(`<div class="split">${table('in the script', [['$1', v.one, c.includes('one')], ['$?', v.q, c.includes('q')]])}${table('on the board', [['httpd', v.run, c.includes('run')], ['pid file', v.file, c.includes('file')]])}</div>`, term(start ? ['# '] : p.log, { h: 124 }));
+};
+
+/* ---------- break it ---------- */
+const stuck = {
+  id: 'stuck', name: 'In front',
+  init: () => ({ b: 0 }),
+  view: s => ({
+    pic: wide(term(s.b ? ['Starting syslogd: OK', 'Starting station: OK', 'Starting adcserve', '', 'buildroot login:'] : ['Starting syslogd: OK', 'Starting station: '], { top: true, h: 124 }), table('the boot', [['S95adcserve', s.b ? 'started' : 'never starts', !s.b], ['login', s.b ? 'yes' : 'never', !s.b]])),
+    say: s.b ? 'The program runs in the background. The script ends at once, and the boot goes on.' : 'The station program never ends. So the script never ends, rcS waits forever, and the boot stops here. You can’t even log in.',
+    line: s.b ? 'start-stop-daemon -S -b -m …' : 'start-stop-daemon -S -m …',
+    ctl: pick('b', [[0, 'Without -b'], [1, 'With -b']], s.b),
+    low: `<section><h2>How to get back in</h2><p>SSH may still work, because its script has a lower number than 92 and ran before. If not, put the SD card into the laptop, and delete your script there.</p><p>So always try a new script <b>by hand</b> first: <code>/etc/init.d/S92station start</code>. Does the prompt come back at once? Then it’s safe to boot with it.</p></section>` }),
+  on: { b(s, v) { s.b = v; } }
+};
+const WHO = { none: 'nobody', web: 'the web server', st: 'station' };
+const stale = {
+  id: 'stale', name: 'Old number',
+  init: () => ({ how: 'num', who: 'web' }),
+  view(s) {
+    const name = s.how === 'name', hit = s.who === 'none' ? 0 : name && s.who === 'web' ? 0 : 1, bad = hit && s.who === 'web';
+    return { pic: wide(table('/var/run/station.pid', [['in the file', 412]]), table('who is 412 now?', [['412', WHO[s.who], bad]]), table('stop', [['sends TERM to', hit ? WHO[s.who] : 'nobody', bad]])),
+      say: s.who === 'st' ? 'The normal case: 412 is still our program, so both ways are right.'
+        : s.who === 'none' ? 'Our program crashed, and the file is still there. There’s no 412, so nothing is stopped. The script should delete the file.'
+        : name ? '412 is a web server and not our program. So the file is old. Stop nothing, and delete the file.' : 'Our program crashed yesterday, and its file stayed. In the meantime, the web server got number 412. Now “stop” hits the web server.',
+      line: name ? 'grep station …/412/cmdline' : 'kill -0 412',
+      ctl: '<span class="lab">What the script checks</span>' + pick('how', [['num', 'Only the number'], ['name', 'Also the name']], s.how) + '<span class="lab">Who is number 412 now?</span>' + pick('who', [['web', 'Web server'], ['none', 'Nobody'], ['st', 'station']], s.who),
+      low: `<section><h2>It happened on your board</h2><p>In project 08, the file for adcserve had a number that didn’t exist any more: “killing process 323: No such process”. That’s why S95adcserve now stops it by name.</p></section>
+<section><h2>Who is it really?</h2><p>For each running program there’s a folder in <code>/proc</code>. The file <code>/proc/412/<wbr>cmdline</code> says how number 412 was started.</p><p>The example lets <code>-x</code> compare the name. But that doesn’t work if your program is itself a <b>shell script</b>: then the name of the program is /bin/sh. In that case, look into cmdline yourself.</p></section>` };
+  },
+  on: { how(s, v) { s.how = v; }, who(s, v) { s.who = v; } }
+};
+const slow = {
+  id: 'slow', name: 'Slow stop',
+  init: () => ({ w: 0, at: 3 }),
+  view(s) {
+    const t = s.at, end = s.w ? t : 10;
+    return { pic: lanes({ to: 14, h: 40, rows: [{ name: 'TERM', kind: 'write', run: [[t, t + .4]] }, { name: 'station', kind: 'read', run: [[0, .4], [end, end + .5]], blocked: [[.4, end, end > 5 ? 'sleep 10' : '']] }], ticks: [[0, '0'], [7, '7'], [14, '14 s']] }) + table('stop', [['asked at', t + ' s'], ['ended at', end + ' s', end !== t]]),
+      say: s.w ? 'The sleep runs in the background, and the script waits for it. A signal ends the waiting, so the program tidies up at once.' : `The signal comes at ${t} s. But the shell waits for sleep to end before it does anything else. So the program lives on for ${10 - t} s.`,
+      line: s.w ? 'sleep 10 &   wait $!' : 'sleep 10',
+      ctl: pick('w', [[0, 'sleep 10'], [1, 'sleep and wait']], s.w) + slider('at', 1, 9), sliders: { at: { value: t, label: `“stop” comes at ${t} s` } },
+      low: `<section><h2>Tidy up with trap</h2><p>In a shell script, <code>trap</code> says what to do when a signal comes, like an interrupt handler:</p><pre class="prog"><span>trap bye TERM</span></pre><p>From then on, TERM calls the function <code>bye</code>. It can write to the log, and it must end the program with <code>exit 0</code>.</p></section>
+<section><h2>What &amp; and $! mean</h2><ul><li><code>&amp;</code> at the end: run it in the background, and go on.</li><li><code>$!</code> is the pid of that command.</li><li><code>wait $!</code> sleeps until it ends, or until a signal comes.</li></ul><p>And why does it matter? “restart” means stop, then start. If the old one still runs for 7 seconds, you have two of them.</p></section>` };
+  },
+  on: { w(s, v) { s.w = v; }, at(s, v) { s.at = v; } }
+};
+
+/* ---------- at work: a weather station ---------- */
+const FULL = 28;   /* minutes until 3 lines a second fill both log files (2 x 200 KB). Measured: 243 bytes a second. */
+const work = {
+  id: 'at-work', name: 'At work',
+  init: () => ({ way: 'script', out: 40 }),
+  view(s) {
+    const o = s.out, w = s.way, n = w === 'script' ? 1 : w === 'fast' ? o * 60 * 3 : Math.round(o * 60 / 11) * 3, back = w !== 'script', kept = w !== 'fast' || o <= FULL, ok = back && kept;
+    return { pic: lanes({ to: 90, h: 40, rows: [{ name: 'sensor', kind: 'write', run: [[0, 10], [10 + o, 90]] }, { name: 'station', kind: 'read', run: back ? [[0, 10], [10 + o, 90]] : [[0, 10]], broken: back ? [] : [[10, 90, 'dead']] }], ticks: [[0, '0'], [45, '45'], [90, '90 min']] })
+        + table('afterwards', [['measures again', back ? 'yes' : 'no', !back], ['lines in the log', w === 'script' ? 'a few' : `about ${n.toLocaleString('en')}`, !kept], ['log from before', kept ? 'still there' : 'lost', !kept]]),
+      say: w === 'script' ? 'The program ended when the sensor was gone. The cable is fixed after an hour, but nobody starts the program again.'.replace('an hour', o + ' minutes')
+        : ok && w === 'fast' ? `It works again. But init tried once a second, with 3 lines in the log each time. What if it takes longer than ${FULL} minutes?`
+        : !ok ? 'It measures again. But thousands of lines have pushed everything else out of the log. Why did the cable fail? You’ll never know.' : 'It tries every 11 seconds. The station comes back by itself, and the log still shows what happened before.',
+      line: { script: '/etc/init.d/S92station start', fast: '::respawn:/usr/bin/station', slow: 'sleep 10; exit 1' }[w],
+      ctl: '<span class="lab">How the program is started</span>' + pick('way', [['script', 'Script'], ['fast', 'respawn'], ['slow', 'respawn, and wait']], w) + slider('out', 5, 70),
+      sliders: { out: { value: o, label: `The sensor is gone for ${o} minutes` } },
+      low: `<section><h2>Find the right way</h2><p>A weather station stands on a mountain. Its program ends with an error when the sensor doesn’t answer. Now a cable is loose for a while.</p><details><summary>Check your answer</summary><p><b>respawn, and wait.</b> The program sleeps for 10 seconds before it gives up. So init can only restart it every 11 seconds.</p></details></section>
+<section><h2>init never gives up</h2><p>BusyBox init has no limit for restarts. A program that fails at once is started again each second, all night. Each round writes three lines: started, the error, ended.</p><p>The log only keeps the last two files of 200 KB. New lines push the old ones out. On your board the log is also in memory, so it’s empty after each boot.</p></section>` };
+  },
+  on: { way(s, v) { s.way = v; }, out(s, v) { s.out = v; } }
+};
+
+/* ---------- your turn ---------- */
+const mix = list => { const a = [...list]; for (let i = a.length - 1; i > 0; i--) { const j = rnd(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const quiz = Kit.quiz({
+  ask() {
+    const kind = rnd(6);
+    if (kind === 0) { const list = mix(['S01syslogd', 'S30myled', 'S40network', 'S40pl', 'S90httpd', 'S95adcserve', `S${two(5 + rnd(20))}station`, `S${50 + rnd(39)}camera`]).slice(0, 4), down = rnd(2), ans = [...list].sort()[down ? 3 : 0]; return { kind, list, down, ans, choices: list.map(v => [v, v]), text: down ? 'The board shuts down. Which script runs first?' : 'The board boots. Which script runs first?' }; }
+    if (kind === 1) { const re = rnd(2), how = rnd(3); return { kind, re, how, ans: re ? 'yes' : 'no', choices: [['yes', 'Yes'], ['no', 'No']], text: `The program ${['crashes', 'gets kill from you', 'ends with exit 0'][how]}. Is it running 5 seconds later?` }; }
+    if (kind === 2) { const c = rnd(3), r = [0, 1, 0][c]; return { kind, c, ans: ['OK', 'FAIL', 'OK'][c], r, choices: [['OK', 'OK'], ['FAIL', 'FAIL']], text: ['The program did return 0; in main. What does the script print?', 'The program did return 1; in main. What does the script print?', 'true is a program that always works. What does the script print?'][c] }; }
+    if (kind === 3) { const pid = 200 + rnd(700), who = rnd(3), name = rnd(2); return { kind, pid, who, name, ans: who === 0 ? 'station' : who === 1 && !name ? 'httpd' : 'nobody', choices: [['station', 'station'], ['httpd', 'httpd'], ['nobody', 'Nobody']], text: `The script checks ${name ? 'the number and the name' : 'only the number'}. Who gets the signal from “stop”?` }; }
+    if (kind === 4) { const n = [10, 20, 30][rnd(3)], t = 2 + rnd(n - 4), w = rnd(2), ans = w ? 0 : n - t; return { kind, n, t, w, ans, choices: [...new Set([0, n - t, t, n])].sort((a, b) => a - b).map(v => [v, v ? v + ' s' : 'At once']), text: `TERM comes ${t} s after the sleep began. How long until the program ends?` }; }
+    const mine = [20, 45, 92][rnd(3)], o = [['S01syslogd', 1], ['S30myled', 30], ['S90httpd', 90], ['S95adcserve', 95]][rnd(4)], b = rnd(3) === 0; return { kind, mine, o, b, ans: b || o[1] < mine ? 'yes' : 'no', choices: [['yes', 'Yes'], ['no', 'No']], text: `S${mine}station starts a program that never ends${b ? '' : ', and -b is missing'}. Does ${o[0]} run?` };
+  },
+  pic(q, z) {
+    if (q.kind === 0) return table('/etc/init.d', (z.done ? [...q.list].sort() : q.list).map((n, i) => [n, z.done ? (q.down ? 4 - i : i + 1) + '.' : '']));
+    if (q.kind === 1) return prog([q.re ? '::respawn:/usr/bin/station' : '/etc/init.d/S92station start']);
+    if (q.kind === 2) return prog([q.c === 2 ? 'true' : './program', 'if [ $? -eq 0 ]; then', '    echo "OK"', 'else', '    echo "FAIL"', 'fi']);
+    if (q.kind === 3) return table('station.pid', [['in the file', q.pid]]) + table('running', [[['station', 'httpd', 'httpd'][q.who], q.who === 2 ? q.pid + 7 : q.pid]]);
+    if (q.kind === 4) return prog(['trap "exit 0" TERM', 'while true; do', '    ./measure', ...(q.w ? [`    sleep ${q.n} &`, '    wait $!'] : [`    sleep ${q.n}`]), 'done']);
+    return prog([`start-stop-daemon -S${q.b ? ' -b' : ''} -m \\`, '    -p $PIDFILE -x $PROG']);
+  },
+  why(q) {
+    if (q.kind === 0) return q.down ? 'at shutdown, the order is backwards.' : 'the names are sorted, and the lowest comes first.';
+    if (q.kind === 1) return q.re ? 'init starts it again after one second, whatever the reason was.' : 'nobody looks after it. rcS ran only once.';
+    if (q.kind === 2) return q.r ? 'anything but 0 means that it didn’t work.' : 'in the shell, 0 means that it worked.';
+    if (q.kind === 3) return q.who === 0 ? 'the number is right, and it’s our program.' : q.who === 2 ? `there’s no number ${q.pid} any more. The file is old.` : q.name ? 'the number fits, but the name doesn’t. The file is old.' : `${q.pid} belongs to httpd now, and the script doesn’t notice.`;
+    if (q.kind === 4) return q.w ? 'the signal ends wait, and then exit 0 runs.' : `the shell waits for sleep first, and that takes ${q.n - q.t} s more.`;
+    return q.b ? 'the program is in the background, so the boot goes on.' : q.ans === 'yes' ? 'it has the lower number, so it ran before the boot got stuck.' : 'the boot is stuck at your script, and this one comes later.';
+  },
+  ready: '<p>Then go to “Write it”, above.</p>'
+});
+const TASKS = [
+  { name: 'templogd: loop', sig: '# templogd\nwhile true; do', what: 'Every 10 seconds, run xadc_read and send what it prints to the log. Also say when you start.', pic: term(['templogd: started (pid 412), …', 'templogd: Die temperature: 46.9 C'], { top: true, h: 60 }),
+    nudge: 'logger writes to the log. How does the output of one program get into another one?', steps: ['Before the loop: logger -t $TAG "started (pid $$), every $INTERVAL s". $$ is the script’s own pid.', '[ -x "$XADC_READ" ] is true if the program is there. Otherwise, log an error.', 'Run it with "$XADC_READ" 2>&1 | logger -t $TAG. The | sends the output on, and 2>&1 adds the errors to it.'] },
+  { name: 'templogd: stop', sig: '# templogd\ntrap on_stop TERM INT', what: 'When TERM comes, log “stopping” and end at once, also in the middle of a sleep.', pic: table('kill 412', [['log', 'stopping (pid 412)'], ['ends', 'at once']]),
+    nudge: 'What does the shell do with a signal while sleep is running? “Slow stop” in Break it shows it.', steps: ['Write a function on_stop: logger, then exit 0. Put the trap line below it, before the loop.', 'Replace the sleep by: sleep "$INTERVAL" &, then SLEEP_PID=$!, then wait "$SLEEP_PID".', 'In on_stop, also kill that sleep. Otherwise it stays for up to 10 seconds.'] },
+  { name: 'is_running', sig: '# S92practice\nis_running() {', what: 'Does the pid file name a running templogd? Return 0 for yes and 1 for no.', pic: table('the pid file', [['no file', '1'], ['412, not running', '1'], ['412 is httpd', '1'], ['412 is templogd', '0']]),
+    nudge: 'templogd is a shell script. So which name does Linux know it by, and where can you still find “templogd”?', steps: ['[ ! -f "$PIDFILE" ]: no file, so return 1.', 'PID=$(cat "$PIDFILE"). $( ) takes the output of a command.', '[ ! -r "/proc/$PID/cmdline" ]: no such program, so return 1.', 'grep -q "$NAME" "/proc/$PID/cmdline" returns 0 if the name is in there. As the last line of the function, it’s also the function’s result.'] },
+  { name: 'start', sig: '# S92practice\nstart() {', what: 'Start templogd in the background, but only if it isn’t running already.', pic: term(['Starting templogd: OK', 'Starting templogd: already running (pid 412)'].map(t => t.replace('already running (pid 412)', 'already …')), { top: true, h: 60 }),
+    nudge: 'Why can’t start-stop-daemon see by itself that templogd is running, as it did in the example?', steps: ['if is_running; then: say so with the pid, and return 0. A function can stand directly after if.', 'Then start-stop-daemon as in the example, without the part after --.', 'Print OK or FAIL.'] },
+  { name: 'stop', sig: '# S92practice\nstop() {', what: 'Stop templogd, and wait until it’s really gone. Then delete the pid file.', pic: table('stop', [['not running', 'say so, rm the file'], ['running', 'TERM, wait, rm']]),
+    nudge: 'The script’s “restart” calls stop, then start. What if the old one is still tidying up?', steps: ['Not running? Say so, delete a leftover file with rm -f, and return 0.', 'start-stop-daemon -K -p "$PIDFILE". No -x here, because templogd is a script. is_running has checked the name already.', 'Count up to 5: while is_running && [ $TRIES -lt 5 ]; do sleep 1, then TRIES=$((TRIES + 1)); done.', 'Still running? Print FAIL and return 1. Otherwise delete the file and print OK.'] },
+  { name: 'status', sig: '# S92practice\nstatus() {', what: 'Say whether it’s running. Return 0 if it is, and 3 if it isn’t.', pic: term(['# /etc/init.d/S92practice status', 'templogd is running (pid 412)'], { top: true, h: 60 }),
+    nudge: 'You’ve written the hard part already.', steps: ['if is_running: print the name and the pid, and return 0.', 'Otherwise print “not running”, and return 3. That’s the usual number for it.'] }
+];
+const write = Kit.write({
+  tasks: TASKS,
+  run: [['On the laptop', ['cd ~/microzed-linux/practice/linux', 'cd 03-init-script', 'make check', 'make push']], ['On the board', ['/etc/init.d/S92practice start', '/etc/init.d/S92practice status', 'tail /var/log/messages']]],
+  intro: 'Two shell scripts. <code>templogd</code> is the program: it logs the temperature of the chip every 10 seconds, with xadc_read from exercise 01. <code>S92practice</code> starts and stops it.',
+  after: 'Try start, status and stop by hand first. Does the prompt come back at once after start? Then type reboot, and look for the log lines afterwards. The README goes on with respawn. The model is in the folder <code>solution</code>.',
+  low: '<section><h2>What’s different from the example</h2><ul><li>The program is a <b>shell script</b>. So -x can’t compare its name, and you check it yourself.</li><li>stop <b>waits</b>, so that restart works.</li><li>You also write the program, with a loop and a trap.</li></ul></section>'
+});
+
+Kit.lesson({
+shell: true,
+short: {
+  is: 'When the board boots, init runs the scripts in /etc/init.d, sorted by name. Put yours there, and your program starts by itself.',
+  problem: ['Your program works when you type its name. But a product has no keyboard. It gets power, and it must run.', 'And later somebody must be able to stop it, or start it again after a crash. A small script does that. It’s written in shell, the language that you type at the prompt.'],
+  where: ['S30myled, S40pl, S90httpd and S95adcserve on your MicroZed', 'Routers, cameras and other small Linux devices', 'Big systems use systemd instead. The questions are the same: when, in which order, and what after a crash?'],
+  first: [['c-warm-up', 'what a function and a return value are'], ['sysfs', 'the program that you’ll start'], 'No shell needed. Tap any line in “Code” to see what it means.'],
+  then: ['Read and write a small start script', 'Choose between a script and respawn', 'Stop the right program, and stop it cleanly']
+},
+recap: {
+  main: 'Start in the background, keep the number, stop by number and name.', file: 'S92practice',
+  lines: [['start-stop-daemon -S -b -m \\\n    -p $PIDFILE -x $PROG \\', 'Start, in the background, and write the number into the file.'], ['if [ $? -eq 0 ]; then', 'Did the last command work? 0 means yes.'], ['start-stop-daemon -K \\\n    -p $PIDFILE -x $PROG', 'Ask it to stop. Number and name must both fit.'], ['case "$1" in', 'What does the caller want: start or stop?']],
+  rules: ['The name decides the order: S01 first, S99 last.', 'A script must <b>end</b>. Without -b, the boot stops there.', 'A pid file can be old. Check who has that number now.', '<b>respawn</b> restarts after every end, once a second. Wait before you give up.', 'Try it by hand before you boot with it.']
+},
+parts: [
+  { id: 'see-it', name: 'See it', steps: [seeBoot, seeWays, seePid] },
+  Kit.code({ lines: SRC, steps: STEPS, means, pic: codePic, big: 'Next run',
+    intro: 'A script for a small web server that shows the board’s log. It runs three times: start, start again, stop. Go line by line, or tap any line.',
+    low: `<section><h2>Play with it</h2><p>This is <code>example.sh</code> in <code>linux/03-init-script</code>. On the laptop:</p><pre class="prog"><span>make push-example</span></pre><p>Then on the board:</p><pre class="prog"><span>/root/ex03/logweb start</span></pre><p>And on the laptop, read the board’s log over the network:</p><pre class="prog"><span>curl 10.0.0.134:8080/messages</span></pre><p>Everybody in your home network can read it now, so stop it afterwards.</p></section>
+<section><h2>Try this</h2>
+<details><summary>Write htppd instead of httpd in PROG. What does it say?</summary><p>“OK”, and nothing is running. With -b, start-stop-daemon only knows that it went to the background, not whether the program exists. So look with <code>ps</code>.</p></details>
+<details><summary>How would it start at each boot?</summary><p>Copy it to /etc/init.d, with a name such as S91logweb. The number must be higher than the one of S01syslogd, so that there’s a log to show.</p></details>
+<details><summary>Add “restart”. What do you write?</summary><p>One more case: <code>restart)</code>, then stop and start in two lines, then <code>;;</code>.</p></details></section>
+<section><h2>Tested on</h2><p>An emulated Zynq board with Linux 6.8 and the same BusyBox as in your Buildroot, not a real MicroZed. The weather station is made up.</p></section>` }),
+  { id: 'break-it', name: 'Break it', steps: [stuck, stale, slow] },
+  work,
+  { id: 'your-turn', name: 'Your turn', steps: [quiz, write] }
+] });
+}
+</script>
+</body>
+</html>

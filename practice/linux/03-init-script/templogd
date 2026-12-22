@@ -7,24 +7,22 @@
 # (Why? README, "Concept".)
 #
 # Compare when done: diff -u templogd solution/templogd
+# Stuck? Hints: practice/visual/boot.html, "Your turn".
 
 XADC_READ=${XADC_READ:-/usr/bin/xadc_read}
 INTERVAL=${INTERVAL:-10}
 TAG=templogd
 
-# TODO: a function that logs "stopping" and exits 0, and a "trap" that
-#       calls it on TERM and INT.
+# TODO: when TERM or INT comes, log "stopping" and end with 0.
 
 # TODO: log one "started" line with the pid ($$) and the interval.
 
 while true; do
-	# TODO: if $XADC_READ is executable, run it and pipe its output
-	#       (stdout and stderr) into: logger -t $TAG
-	#       otherwise log an error line.
+	# TODO: run $XADC_READ and send its output, errors too, to the log.
+	#       If the program is not there, log an error instead.
 	echo "TODO: run $XADC_READ and log its output"
 
-	# TODO (after the rest works): plain "sleep" delays the trap until it
-	#       ends. Try "sleep $INTERVAL &" followed by "wait $!" and see
-	#       how fast "kill" works with each.
+	# TODO (after the rest works): a signal must end the program at once,
+	#       not only after this sleep.
 	sleep "$INTERVAL"
 done

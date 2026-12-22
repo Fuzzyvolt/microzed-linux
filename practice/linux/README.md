@@ -36,7 +36,7 @@ Do them in order. 03 uses the program from 01. 04 is the first kernel module; 05
 Every Makefile has the same targets:
 - `make`: build your version (the starter you edit)
 - `make solution`: build the model solution instead
-- `make push-example` (all except 03): build the lesson's example and copy it to the board, as `/root/exNN/example` (01 and 02) or into the folder `/root/exNN/example/` (04, 05 and 06). In 01, `make example` runs it on the laptop. The lesson pages are in [`../visual/`](../visual/README.md), with the hints: start there if the topic is new.
+- `make push-example`: build the lesson's example and copy it to the board, as `/root/exNN/example` (01 and 02), as `/root/ex03/logweb` (03) or into the folder `/root/exNN/example/` (04, 05 and 06). In 01, `make example` runs it on the laptop. The lesson pages are in [`../visual/`](../visual/README.md), with the hints: start there if the topic is new.
 - `make push` / `make push-solution`: build, then `scp -O` to the board, into `/root/exNN/` (03 installs into `/usr/bin` and `/etc/init.d`)
 
 ## GPIO ownership (exercise 02)
@@ -90,7 +90,7 @@ The kit was written without the board and without your Buildroot tree. In detail
 - 04, 05 and 06: the starters, solutions and examples were built for 32-bit ARM against Linux 6.12.70, and run on an emulated ARM board (QEMU).
 - 01: run on the laptop against a fake IIO tree (`make native`), and on an emulated Zynq board (QEMU, Linux 6.8) with the real XADC driver. The emulated sensor always gives 0.
 - 02: the libgpiod v1 programs ran on the same emulated board with simulated pins (gpio-sim), not on GPIO hardware. The v2 program was only syntax-checked.
-- 03: tested in a BusyBox 1.30 shell on a PC (start, stop, restart, status, stale pid file). Not tested: init respawn, syslogd output on the board.
+- 03: ran on the same emulated board with BusyBox 1.37.0 as the first process, built with Buildroot's settings: at boot, by hand, with respawn, and with syslogd.
 - 05: `add-practice-node.sh` tested on a small test `.dtb`, not on the board's `system.dtb`. The `.dtb` file name (`system.dtb`) is Buildroot's default for Zynq; check your `extlinux.conf`.
 - Board facts taken from Buildroot's defaults, not from your board: `S01syslogd` present, no `logread`, `FEATURE_KILL_REMOVED=y`. The first command of exercise 03 checks them.
 
